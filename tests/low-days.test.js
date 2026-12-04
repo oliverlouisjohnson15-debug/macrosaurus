@@ -101,8 +101,8 @@ test('the strip labels each day and the low days read as low', () => {
   db.targets = [{ id: 't1', effective_date: A.shiftISO(today, -30), kcal: 2000, protein_g: 160, carbs_g: 200, fat_g: 65 }];
   db.last_checkin = today;
   const r = render(A.WeeklyShapeScreen, { db, update() {}, onBack() {}, onOpen() {} });
-  const lows = (r.html.match(/, low day"/g) || []).length;
-  const highs = (r.html.match(/, high day"/g) || []).length;
+  const lows = (r.html.match(/, low day[",]/g) || []).length;
+  const highs = (r.html.match(/, high day[",]/g) || []).length;
   assert.strictEqual(lows, 2, 'two low days in the next seven: ' + r.text.slice(0, 300));
   assert.strictEqual(highs, 1);
   assert.ok(/1850/.test(r.html) && /2300/.test(r.html), 'low days at 1850, the high day at 2300');

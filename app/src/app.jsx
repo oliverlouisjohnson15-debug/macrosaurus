@@ -3897,10 +3897,12 @@ function recentHighDates(db, todayISO, days = 14) {
 function pendingCyclingChange(db, next, todayISO, windowStart) {
   const p = db.profile || {};
   const prev = p.cycling || {};
-  const key = c => JSON.stringify([!!c.enabled, (c.highDays || []).slice().sort((a, b) => a - b), (c.lowDays || []).slice().sort((a, b) => a - b), +c.deltaPct || 0, c.lowPct == null ? null : +c.lowPct, +c.lowFatShare || 0]);
+  const key = c => JSON.stringify([!!c.enabled, (c.highDays || []).slice().sort((a, b) => a - b), (c.lowDays || []).slice().sort((a, b) => a - b), +c.deltaPct || 0, c.lowPct == null ? null : +c.lowPct, +c.lowFatShare || 0,
+    [0, 1, 2, 3, 4, 5, 6].map(d => E.cyclingLevel(Object.assign({}, c, { enabled: true }), d)), c.bigPct == null ? null : +c.bigPct]);
   if (key(prev) === key(next)) return null;
   const snap = (c, from) => Object.assign({ effective_date: from, enabled: !!c.enabled, highDays: (c.highDays || []).slice(), lowDays: (c.lowDays || []).slice(), deltaPct: +c.deltaPct || 0.15 },
-    c.lowPct != null ? { lowPct: +c.lowPct } : null, c.lowFatShare ? { lowFatShare: +c.lowFatShare } : null);
+    c.lowPct != null ? { lowPct: +c.lowPct } : null, c.lowFatShare ? { lowFatShare: +c.lowFatShare } : null,
+    c.levels && Object.keys(c.levels).length ? { levels: Object.assign({}, c.levels) } : null, c.bigPct != null ? { bigPct: +c.bigPct } : null);
   // A change made today supersedes anything dated after it (a clock that ran ahead).
   const hist = E.cyclingHistoryTidy(p.cyclingHistory).filter(h => !h.effective_date || h.effective_date <= todayISO);
   // The first edit back-fills the outgoing plan with an open start (null = since the beginning),
@@ -14271,8 +14273,8 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
 // still read off the sign.
 function cycLabel(et) {
   const k = et.cycKind;
-  if (k === 'high') return 'High day';
-  if (k === 'low') return 'Low day';
+  if (k === 'high') return et.cycLevel === 2 ? 'Very high day' : 'High day';
+  if (k === 'low') return et.cycLevel === -2 ? 'Very low day' : 'Low day';
   if (k === 'normal') return et.cyc > 0 ? 'From your low days' : 'Towards your high days';
   return et.cyc > 0 ? 'High day' : 'Low day';
 }
@@ -17899,13 +17901,27 @@ const COACH_MODES = [
 ];
 // Labels say what the preset DOES. "Training" used to mean Mon/Wed/Fri whatever you actually
 // trained, which is what "Match my training" now does for real.
+// Each preset is a starting point drawn as a little week of bars, not a name to remember
+// (design-plans/42). `levels` marks a day that leans twice as far: very high or very low.
 const PLAN_PRESETS = [
   { id: 'even', label: 'Even', highDays: [] },
   { id: 'weekend', label: 'Weekends high', highDays: [0, 6] },
+  { id: 'bigsat', label: 'One big Saturday', highDays: [6], levels: { 6: 2 } },
+  { id: 'friSat', label: 'Fri high, Sat very high', highDays: [5, 6], levels: { 6: 2 } },
   { id: 'training', label: 'Mon, Wed, Fri high', highDays: [1, 3, 5] },
   { id: 'match', label: 'Match my training', highDays: null },
   { id: 'custom', label: 'Custom', highDays: null },
 ];
+// The five steps a day can be on, low to high. Words first, glyphs as the second cue, so a level is
+// never told apart by colour alone (DESIGN.md, Colour).
+const DAY_LEVELS = [
+  { v: -2, l: 'Very low', short: 'v low', g: '\u25BC\u25BC' },
+  { v: -1, l: 'Low', short: 'low', g: '\u25BC' },
+  { v: 0, l: 'Normal', short: 'norm', g: '' },
+  { v: 1, l: 'High', short: 'high', g: '\u25B2' },
+  { v: 2, l: 'Very high', short: 'v high', g: '\u25B2\u25B2' },
+];
+const dayLevelOf = (v) => DAY_LEVELS.find(x => x.v === v) || DAY_LEVELS[2];
 // The shape your training block implies: the days it trains are high, the days it rests are low.
 // Training counts weekdays from MONDAY (0 = Mon); the nutrition side counts from Sunday because it
 // indexes Date.getDay(), so every day is moved across here and nowhere else. Null when there is no
@@ -17940,9 +17956,14 @@ function weeklyShapeSummary(cyc) {
   const lo = c.enabled ? (c.lowDays || []).filter(d => hi.indexOf(d) === -1).sort((a, b) => a - b) : [];
   if (!hi.length && !lo.length) return 'Even';
   const names = a => a.length === 5 && a.every(d => d >= 1 && d <= 5) ? 'Weekdays' : a.length === 2 && a[0] === 0 && a[1] === 6 ? 'Weekends' : a.map(d => DOW[d]).join(', ');
+  const lv = d => E.cyclingLevel(c, d);
   const parts = [];
-  if (hi.length) parts.push(names(hi) + ' high +' + Math.round((c.deltaPct || 0.15) * 100) + '%');
-  if (lo.length) parts.push(names(lo) + ' low');
+  const vhi = hi.filter(d => lv(d) === 2), h1 = hi.filter(d => lv(d) !== 2);
+  if (h1.length) parts.push(names(h1) + ' high +' + Math.round((c.deltaPct || 0.15) * 100) + '%');
+  if (vhi.length) parts.push(names(vhi) + ' very high +' + Math.round(E.highPctAt(c, 2) * 100) + '%');
+  const vlo = lo.filter(d => lv(d) === -2), l1 = lo.filter(d => lv(d) !== -2);
+  if (l1.length) parts.push(names(l1) + ' low');
+  if (vlo.length) parts.push(names(vlo) + ' very low');
   return (c.followTraining ? 'Training · ' : '') + parts.join(' · ');
 }
 // The check-in window the cycling spread settles over: the current cycle, capped at 7 days so an
@@ -17971,27 +17992,40 @@ function writeMeals(d, list) {
     return Object.assign({}, ex || { id: m.id, user_id: Store.USER }, { name: (m.name || '').trim() || 'Meal', sort_order: i });
   });
 }
-function activePresetOf(cyc) {
-  const hi = (cyc && cyc.enabled) ? (cyc.highDays || []).slice().sort((a, b) => a - b) : [];
-  const lo = (cyc && cyc.enabled) ? (cyc.lowDays || []).filter(d => hi.indexOf(d) === -1) : [];
-  if (cyc && cyc.enabled && cyc.followTraining) return 'match';
-  // A named low day is a shape none of the other presets make, so it is Custom.
-  if (lo.length) return 'custom';
-  const key = JSON.stringify(hi);
-  return hi.length === 0 ? 'even' : key === '[0,6]' ? 'weekend' : key === '[1,3,5]' ? 'training' : 'custom';
+// A plan's shape as one comparable key: which way each weekday leans, and how far.
+function shapeKey(cyc) {
+  return JSON.stringify([0, 1, 2, 3, 4, 5, 6].map(d => E.cyclingLevel(Object.assign({}, cyc, { enabled: true }), d)));
 }
-// Set one weekday to high, normal or low, the way MacroFactor's calorie shifting lets every day of
-// the week be marked. Reads the plan as it is in force, so a switched-off plan still carrying an old
-// high day (the default profile does) starts from an even week, not from it. Editing a day by hand
-// is leaving "Match my training": the week is yours now, and the next block must not overwrite it.
-function setDayKind(cyc, i, kind) {
+function activePresetOf(cyc) {
+  const on = !!(cyc && cyc.enabled);
+  if (on && cyc.followTraining) return 'match';
+  const key = shapeKey(on ? cyc : { highDays: [], lowDays: [] });
+  const hit = PLAN_PRESETS.find(pr => pr.highDays && shapeKey({ highDays: pr.highDays, lowDays: pr.lowDays || [], levels: pr.levels }) === key);
+  return hit ? hit.id : 'custom';
+}
+// Set one weekday to a level, -2 (very low) to 2 (very high), the way MacroFactor's calorie shifting
+// lets every day of the week be marked, with a second step each way. Reads the plan as it is in force,
+// so a switched-off plan still carrying an old high day (the default profile does) starts from an even
+// week, not from it. Editing a day by hand is leaving "Match my training": the week is yours now, and
+// the next block must not overwrite it. `levels` is only written while some day is two steps out.
+function setDayLevel(cyc, i, level) {
   const on = !!(cyc && cyc.enabled);
   const highDays = (on ? (cyc.highDays || []) : []).filter(x => x !== i);
   const lowDays = (on ? (cyc.lowDays || []) : []).filter(x => x !== i);
-  if (kind === 'high') highDays.push(i);
-  if (kind === 'low') lowDays.push(i);
-  return { enabled: highDays.length + lowDays.length > 0, followTraining: false,
+  if (level > 0) highDays.push(i);
+  if (level < 0) lowDays.push(i);
+  const levels = {};
+  if (on) [0, 1, 2, 3, 4, 5, 6].forEach(d => { if (d === i) return; const lv = E.cyclingLevel(cyc, d); if (lv === 2 || lv === -2) levels[d] = lv; });
+  if (level === 2 || level === -2) levels[i] = level;
+  const out = { enabled: highDays.length + lowDays.length > 0, followTraining: false,
     highDays: highDays.sort((a, b) => a - b), lowDays: lowDays.sort((a, b) => a - b) };
+  // Always say what the levels are, even "none": the result is merged over the plan as it stands,
+  // and a missing key there would leave a day's old "very" behind on it.
+  out.levels = Object.keys(levels).length ? levels : undefined;
+  return out;
+}
+function setDayKind(cyc, i, kind) {
+  return setDayLevel(cyc, i, kind === 'high' ? 1 : kind === 'low' ? -1 : 0);
 }
 
 // A one-tap "pull fresh data now" button. Google Health already auto-syncs on app open and on a slow
@@ -18285,13 +18319,34 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
   const activePreset = activePresetOf(cyc);
   const trainShape = trainingShape(db);
   const pickPreset = (id) => {
-    if (id === 'match') { if (trainShape) setCyc({ enabled: true, followTraining: true, highDays: trainShape.highDays, lowDays: trainShape.lowDays }); return; }
-    if (id === 'even') setCyc({ enabled: false, followTraining: false, highDays: [], lowDays: [] });
+    if (id === 'match') { if (trainShape) setCyc({ enabled: true, followTraining: true, highDays: trainShape.highDays, lowDays: trainShape.lowDays, levels: undefined }); return; }
+    if (id === 'even') setCyc({ enabled: false, followTraining: false, highDays: [], lowDays: [], levels: undefined });
     else if (id === 'custom') {
       const had = cyc.enabled && ((cyc.highDays || []).length || (cyc.lowDays || []).length);
       setCyc(had ? { enabled: true, followTraining: false } : { enabled: true, followTraining: false, highDays: [6], lowDays: [] });
     }
-    else setCyc({ enabled: true, followTraining: false, highDays: PLAN_PRESETS.find(x => x.id === id).highDays.slice(), lowDays: [] });
+    else {
+      const pr = PLAN_PRESETS.find(x => x.id === id);
+      setCyc({ enabled: true, followTraining: false, highDays: pr.highDays.slice(), lowDays: (pr.lowDays || []).slice(), levels: pr.levels ? Object.assign({}, pr.levels) : undefined });
+    }
+  };
+  // A preset drawn as the week it makes: seven bars, Monday first, against the usual day. Computed
+  // with the same maths as the tiles (E.cyclingWeek) and today's sizes, so a thumbnail is the shape
+  // you would actually get rather than a picture of one.
+  const presetWeek = (pr) => {
+    if (!base) return null;
+    const shape = pr.id === 'match' ? trainShape : pr.highDays ? pr : null;
+    if (!shape) return null;
+    const cfg = Object.assign({}, cyc, { enabled: true, highDays: shape.highDays || [], lowDays: shape.lowDays || [], levels: shape.levels });
+    const wk = E.cyclingWeek(cfg, base.kcal, E.kcalFloor(p));
+    return [1, 2, 3, 4, 5, 6, 0].map(d => ({ d, delta: wk ? wk.deltas[d] : 0, lv: wk ? wk.levels[d] : 0 }));
+  };
+  const MiniWeek = ({ days }) => {
+    const top = Math.max(1, ...days.map(x => Math.abs(x.delta)));
+    return <span className="flex items-end gap-[2px] h-[22px] mb-1" aria-hidden="true">{days.map(x => {
+      const h = 11 + Math.round((x.delta / top) * 10);
+      return <span key={x.d} style={{ width: 6, height: Math.max(2, h), background: x.lv > 0 ? 'var(--accent)' : x.lv < 0 ? 'var(--carb)' : 'var(--muted)', opacity: x.lv ? 1 : 0.55 }} />;
+    })}</span>;
   };
   const spread = (() => { const pd = pendingCyclingChange(db, cyc, Store.todayISO(), cycWindowStart(db)); return pd ? pd.spreadKcal : 0; })();
   return (<SubScreen title="Weekly shape" onBack={onBack} intro="Shape how your calories sit across the week, and how an off day evens back out. Same weekly total either way.">
@@ -18304,11 +18359,12 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
         nothing on screen. They stay reachable, because setting up the rhythm you are coming back to
         is a fair thing to do from here; they just no longer pretend to be in charge of the row. */}
     <div className={`grid grid-cols-2 gap-2${windowLive ? ' opacity-50' : ''}`}>{PLAN_PRESETS.map(pr => {
-      // Five presets in a two-wide grid: Custom takes the last row to itself rather than leaving a hole.
+      // Six presets in a two-wide grid: Custom takes the last row to itself rather than leaving a hole.
       const off = pr.id === 'match' && !trainShape;
-      return <button key={pr.id} onClick={() => pickPreset(pr.id)} disabled={off} aria-disabled={off}
-        className={`pixel-box py-2.5 px-2 text-[13px] ${pr.id === 'custom' ? 'col-span-2 ' : ''}${activePreset === pr.id ? 'bg-white text-black font-bold' : 'bg-[#1E1E22] text-[#C9C9CF]'}`}
-        style={off ? { opacity: 0.45, cursor: 'default' } : undefined}>{pr.label}</button>;
+      const mw = presetWeek(pr);
+      return <button key={pr.id} onClick={() => pickPreset(pr.id)} disabled={off} aria-disabled={off} aria-pressed={activePreset === pr.id}
+        className={`pixel-box py-2 px-2 text-[13px] flex flex-col items-center justify-center ${pr.id === 'custom' ? 'col-span-2 ' : ''}${activePreset === pr.id ? 'bg-white text-black font-bold' : 'bg-[#1E1E22] text-[#C9C9CF]'}`}
+        style={Object.assign({ minHeight: 48 }, off ? { opacity: 0.45, cursor: 'default' } : null)}>{mw && <MiniWeek days={mw} />}<span className="leading-tight">{pr.label}</span></button>;
     })}</div>
     <div className="text-[11px] text-[var(--muted)] mt-2 leading-snug">
       {activePreset === 'match' && trainShape
@@ -18353,6 +18409,13 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
         // week, a normal day goes UP to take what the low days hand it, and it is still not a high day.
         const pl = ranPlan(iso);
         return !!(pl && (pl.highDays || []).includes(dow(iso)));
+      };
+      // How far a weekday-rhythm day leans, -2..2: off the plan it ran under for a day already
+      // eaten, off the plan as it stands for a day ahead. A window day has no levels.
+      const levelOn = (iso) => {
+        if (winOn(iso)) return 0;
+        if (iso < today) { const pl = ranPlan(iso); return pl ? E.cyclingLevel(pl, dow(iso)) : 0; }
+        return E.cyclingLevel(cyc, dow(iso));
       };
       const ranLow = (iso) => {
         if (shapingPlanOn(db, iso).plan) return false;
@@ -18432,6 +18495,13 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
       // use) assumes each day is eaten on its own target, so the balance is paid down as it really
       // would be and an even week reads even.
       const fc = weekForecastTargets(db, eaten.concat(strip));
+      // The bars on the tiles are drawn against the row's own spread, so the shape reads at a glance
+      // and a flat week reads flat.
+      const kcalsShown = eaten.concat(strip).map(d => fc[d] ? fc[d].eff.kcal : null).filter(x => x != null);
+      const kLo = Math.min(...kcalsShown, base.kcal), kHi = Math.max(...kcalsShown, base.kcal);
+      // What the rhythm did to each weekday on its own, before evening out: the "auto" chip on a
+      // normal day that moved to pay for (or take from) the days you set.
+      const rhythmWk = !windowLive ? E.cyclingWeek(cyc, base.kcal, E.kcalFloor(p)) : null;
       // Why an even row can still sit under the target, named rather than left to be worked out.
       // Every day of a flat row carries the SAME evening-out shift, so seeing six days of 2,104
       // against a 2,135 target reads as a shape somebody chose - which is exactly the thing this
@@ -18461,7 +18531,7 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
         <div className="text-[11px] text-[var(--muted)] mb-2 leading-snug">
           {windowLive
             ? 'Tap a day to make it a big one. The rest come down to keep the total the same.'
-            : 'Tap a day to make it high, low or normal.'}
+            : 'Tap a day to set how it runs: very low to very high.'}
           {eaten.length ? ' The greyed days have been eaten: they keep the numbers they ran under, so nothing you do here can move them.' : ''}
           {stripWindow ? (windowLive ? ' You\'re ' : ' You\'ll be ') + stripWindow.label.toLowerCase() + ' ' + fmtRange(stripWindow.start, stripWindow.end)
             + ', at ' + (E.planRate(stripWindow, p) === 0 ? 'maintenance' : E.planRate(stripWindow, p) + ' kg a week')
@@ -18475,22 +18545,35 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
           const past = iso < today;
           const on = past ? ranHigh(iso) : isHigh(iso), away = awayOn(iso), t = fc[iso];
           const low = !on && (past ? ranLow(iso) : isLow(iso));
+          const lv = levelOn(iso), lvInfo = dayLevelOf(on ? Math.max(1, lv) : low ? Math.min(-1, lv) : 0);
+          const kc = t ? Math.round(t.eff.kcal) : null;
+          const barH = kc == null ? 0 : 4 + Math.round(((kc - kLo) / Math.max(1, kHi - kLo)) * 20);
+          // A normal day the rhythm moved, named with its share, so nobody has to work out why a day
+          // they never touched is not on their usual number.
+          const auto = !on && !low && !past && !winOn(iso) && rhythmWk ? rhythmWk.deltas[dow(iso)] : 0;
           const picked = selDay === iso && !past && !winOn(iso);
           return (<button key={iso} onClick={() => toggle(iso)} disabled={past} aria-disabled={past}
             title={past ? 'Already eaten \u2014 it keeps the plan it ran under' : undefined}
             className="pixel-box py-2 px-0.5 text-center"
-            aria-label={DOW_FULL[dow(iso)] + ' ' + (+iso.slice(8)) + ', ' + (on ? 'high' : low ? 'low' : 'normal') + ' day'}
+            aria-label={DOW_FULL[dow(iso)] + ' ' + (+iso.slice(8)) + ', ' + lvInfo.l.toLowerCase() + ' day' + (kc != null ? ', ' + kc + ' kcal' : '')}
             aria-pressed={picked || undefined}
-            style={{ background: on ? 'var(--accent)' : low ? 'color-mix(in srgb, var(--carb) 22%, var(--surface3))' : 'var(--surface3)', color: on ? 'var(--on-accent)' : 'var(--text)',
+            style={{ background: on ? 'var(--accent)' : low ? 'color-mix(in srgb, var(--carb) ' + (lvInfo.v <= -2 ? 40 : 22) + '%, var(--surface3))' : 'var(--surface3)', color: on ? 'var(--on-accent)' : 'var(--text)',
               boxShadow: 'none', borderColor: away ? 'var(--accent)' : undefined,
               opacity: past ? 0.42 : 1, cursor: past ? 'default' : 'pointer',
               outline: picked ? '2px solid var(--text)' : undefined, outlineOffset: picked ? 2 : undefined }}>
             {/* The date, not just the weekday: a trip runs past seven days, so "Monday" alone stops
                 telling you which Monday and whether it is still part of it. */}
             <div className="text-[11px] opacity-70">{DOW[dow(iso)][0]}{' '}{+iso.slice(8)}</div>
+            {/* The day as a bar: how tall it runs against the rest of the row. Height and the word
+                below carry the level, the fill only backs them up. */}
+            <div className="flex items-end justify-center h-[26px] my-0.5" aria-hidden="true">
+              <span style={{ width: 14, height: barH, background: on ? 'var(--on-accent)' : low ? 'var(--carb)' : 'var(--muted)', opacity: on ? 0.85 : low ? 0.9 : 0.45 }} />
+            </div>
             <div className="text-[11px] tnum font-semibold">{t ? Math.round(t.eff.kcal) : '-'}</div>
-            {/* Which of the three a day is, in words, so a low day is not told apart by colour alone. */}
-            {!winOn(iso) && <div className="text-[11px] uppercase leading-none mt-0.5" style={{ color: low ? 'var(--carb)' : undefined, opacity: on || low ? 1 : 0 }}>{on ? 'high' : low ? 'low' : 'norm'}</div>}
+            {/* Which level a day is, in words (and a mark), so it is not told apart by colour alone.
+                A normal day the rhythm moved says by how much instead: that is the automatic part. */}
+            {!winOn(iso) && <div className="text-[11px] leading-none mt-0.5 tnum whitespace-nowrap" style={{ color: low ? 'var(--carb-ink)' : auto ? 'var(--text2)' : undefined, opacity: on || low || auto ? 1 : 0 }}>
+              {on || low ? lvInfo.short : auto ? (auto > 0 ? '+' : '\u2212') + Math.abs(auto) : 'norm'}</div>}
           </button>);
         })}</div>
         {/* The key. Gold and blue on their own are a colour code nobody was told; the tiles carry the
@@ -18502,14 +18585,31 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
         {/* The picked day: what it is, what it comes to, and the three things it can be. */}
         {selDay && selDay >= today && !winOn(selDay) && fc[selDay] && (() => {
           const i = dow(selDay), t = fc[selDay].eff;
-          const kind = isHigh(selDay) ? 'high' : isLow(selDay) ? 'low' : 'normal';
+          const cur = E.cyclingLevel(cyc, i);
+          // Each step priced before you pick it: what this weekday would move by, from the same maths
+          // as the tiles, so choosing "very high" is choosing a number, not guessing at one.
+          const priceAt = (lv) => {
+            const cfg = Object.assign({}, cyc, setDayLevel(cyc, i, lv));
+            const wk = E.cyclingWeek(cfg, base.kcal, E.kcalFloor(p));
+            return wk ? wk.deltas[i] : 0;
+          };
           return <div className="pixel-box p-3 mt-3" style={{ background: 'var(--surface2)', boxShadow: 'none' }}>
             <div className="flex justify-between items-baseline mb-2">
               <span className="text-[12px] font-semibold">Every {DOW_FULL[i]}</span>
               <span className="text-[11px] tnum" style={{ color: 'var(--text2)' }}>{Math.round(t.kcal)} kcal · P {Math.round(t.protein_g)} · C {Math.round(t.carbs_g)} · F {Math.round(t.fat_g)}</span>
             </div>
-            <Seg value={kind} onChange={k => setCyc(setDayKind(cyc, i, k))}
-              options={[{ v: 'high', l: 'High' }, { v: 'normal', l: 'Normal' }, { v: 'low', l: 'Low' }]} />
+            <div className="flex gap-[3px] p-[3px] m-[2px]" role="radiogroup" aria-label={'How ' + DOW_FULL[i] + ' runs'}
+              style={{ background: 'var(--card)', boxShadow: '0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border)' }}>
+              {DAY_LEVELS.map(o => {
+                const sel = cur === o.v, d = Math.round(priceAt(o.v));
+                return <button key={o.v} role="radio" aria-checked={sel} onClick={() => setCyc(setDayLevel(cyc, i, o.v))}
+                  className="flex-1 px-0.5 py-1 flex flex-col items-center justify-center leading-tight"
+                  style={{ minHeight: 52, background: sel ? 'var(--seg-on)' : 'transparent', color: sel ? 'var(--seg-on-text)' : 'var(--text2)' }}>
+                  <span className="text-[12px]" style={{ fontWeight: 600 }}>{o.l}</span>
+                  <span className="text-[11px] tnum" style={{ opacity: sel ? 1 : 0.8 }}>{d === 0 ? '\u00b10' : (d > 0 ? '+' : '\u2212') + Math.abs(d)}</span>
+                </button>;
+              })}
+            </div>
           </div>;
         })()}
         {/* Who pays for the weekday rhythm, said out loud the way a trip already says it. Read off
@@ -18517,22 +18617,36 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
         {!windowLive && (() => {
           const wk = E.cyclingWeek(cyc, base.kcal, E.kcalFloor(p));
           if (!wk) return null;
-          const of = k => [0, 1, 2, 3, 4, 5, 6].filter(d => wk.kinds[d] === k).map(d => DOW_FULL[d]);
+          const idx = k => [0, 1, 2, 3, 4, 5, 6].filter(d => wk.kinds[d] === k);
+          const of = k => idx(k).map(d => DOW_FULL[d]);
           const hs = of('high'), ls = of('low');
           const pl = (a, one, many) => a.length === 1 ? one : many;
+          // Days at different levels move by different amounts, so a single "each" stops being true:
+          // then every day is named with its own figure.
+          const uneven = k => new Set(idx(k).map(d => wk.deltas[d])).size > 1;
+          const each = k => listOf(idx(k).map(d => DOW_FULL[d] + ' ' + Math.abs(wk.deltas[d])));
           let note;
           if (hs.length && !ls.length) {
-            note = listOf(hs) + ' ' + pl(hs, 'is', 'are') + ' paid for by every other day, ' + Math.abs(wk.normalShare) + ' kcal each.';
+            note = (uneven('high') ? each('high') + ' kcal up: ' + pl(hs, 'it is', 'they are') + ' paid for' : listOf(hs) + ' ' + pl(hs, 'is', 'are') + ' paid for')
+              + ' by every other day, ' + Math.abs(wk.normalShare) + ' kcal each.';
           } else if (hs.length) {
-            note = listOf(ls) + ' ' + pl(ls, 'pays', 'pay') + ' for ' + listOf(hs) + ', giving up ' + wk.lowGive + ' kcal' + pl(ls, '', ' each') + '.';
+            note = uneven('low')
+              ? each('low') + ' kcal down pays for ' + listOf(hs) + '.'
+              : listOf(ls) + ' ' + pl(ls, 'pays', 'pay') + ' for ' + listOf(hs) + ', giving up ' + wk.lowGive + ' kcal' + pl(ls, '', ' each') + '.';
             if (wk.normalShare < 0) note += (wk.lowCapped
               ? ' That is as far as a low day goes, so your normal days chip in ' + Math.abs(wk.normalShare) + ' kcal each. Add a low day, or let them go deeper below, to leave the normal days alone.'
               : ' That takes ' + pl(ls, 'it', 'them') + ' to your floor, so your normal days chip in ' + Math.abs(wk.normalShare) + ' kcal each.');
             else note += ' Your other days stay on your usual ' + base.kcal + ' kcal.';
           } else {
-            note = listOf(ls) + ' ' + pl(ls, 'comes', 'come') + ' down ' + wk.lowGive + ' kcal, and your other days go up ' + wk.normalShare + ' each to make up for ' + pl(ls, 'it', 'them') + '.';
+            note = (uneven('low') ? each('low') + ' kcal down' : listOf(ls) + ' ' + pl(ls, 'comes', 'come') + ' down ' + wk.lowGive + ' kcal')
+              + ', and your other days go up ' + wk.normalShare + ' each to make up for ' + pl(ls, 'it', 'them') + '.';
           }
-          if (wk.bump < wk.bumpAsked) note += ' The high days land at +' + Math.round(wk.bump / base.kcal * 100) + '% rather than +' + Math.round(cyc.deltaPct * 100) + '%: that is everything the other days can give before the floor.';
+          // Read per day, not off the one-step figure, so a very high day that shrank is caught too.
+          const short = idx('high').filter(d => wk.deltas[d] < wk.asked[d] - 1);
+          if (short.length) {
+            const d0 = short[0], got = Math.round(wk.deltas[d0] / base.kcal * 100), want = Math.round(wk.asked[d0] / base.kcal * 100);
+            note += ' The high days land short (' + DOW_FULL[d0] + ' at +' + got + '% rather than +' + want + '%): that is everything the other days can give before the floor.';
+          }
           return <div className="text-[11px] mt-2 leading-snug" style={{ color: 'var(--text2)' }}>{note}</div>;
         })()}
         {/* Named, so the row stops being a set of numbers you have to reverse-engineer. */}
@@ -18564,6 +18678,15 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
           <Field label={`${stripWindow ? (windowLive ? 'Big-day boost while you\'re away' : 'Big-day boost on your trip') : 'High-day boost'}: +${boostPct}%`}>
             <input type="range" min="5" max="35" value={boostPct} onChange={e => setBoost(+e.target.value)} className="w-full accent-[#4A9EEB]" />
           </Field>
+          {/* The second step up gets its own size: a refeed-sized day is a different thing from a
+              little more on a training day, so it is not a multiple you have to work out. */}
+          {!stripWindow && [0, 1, 2, 3, 4, 5, 6].some(d => E.cyclingLevel(cyc, d) === 2) && (() => {
+            const big = Math.round(E.highPctAt(cyc, 2) * 100);
+            const minBig = Math.min(50, boostPct + 5);
+            return <Field label={`Very-high-day boost: +${big}%`} hint="Around +25 to +35% puts a cutting day back near maintenance, which is what most people mean by a refeed.">
+              <input type="range" min={minBig} max="50" value={Math.max(big, minBig)} onChange={e => setCyc({ bigPct: +e.target.value / 100 })} className="w-full accent-[#4A9EEB]" />
+            </Field>;
+          })()}
           {capPct != null && <div className="text-[11px] mt-1 leading-snug" style={{ color: 'var(--fat-ink)' }}>
             Landing at +{capPct}%: that is everything the other days have left to give before they hit the floor. Drop a big day, or spread them out, to buy more.
           </div>}
@@ -18579,6 +18702,9 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
             <Field label={`${mixed ? 'Low days give up to' : 'Low-day cut'}: -${lowVal}%`}>
               <input type="range" min="5" max="35" value={lowVal} onChange={e => setCyc({ lowPct: +e.target.value / 100 })} className="w-full accent-[#4A9EEB]" />
             </Field>
+            {[0, 1, 2, 3, 4, 5, 6].some(d => E.cyclingLevel(cyc, d) === -2) && <div className="text-[12px] -mt-2 mb-3 leading-snug" style={{ color: 'var(--muted)' }}>
+              Very low days {mixed ? 'pay twice a low day\'s share, and go as far as' : 'come down twice as far, up to'} -{Math.round(E.lowCapAt(cyc, -2) * 100)}%.
+            </div>}
             <Field label="Low days come out of" hint={fat ? 'Half the cut comes off fat, half off carbs. Fat never drops below half its usual amount.' : 'Protein and fat hold; the whole cut comes off carbs.'}>
               <Seg value={fat ? 'both' : 'carbs'} onChange={v => setCyc({ lowFatShare: v === 'both' ? 0.5 : 0 })}
                 options={[{ v: 'carbs', l: 'Carbs' }, { v: 'both', l: 'Carbs and fat' }]} />
