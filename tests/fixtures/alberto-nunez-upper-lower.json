@@ -1,0 +1,1336 @@
+{
+ "source": "https://www.boostcamp.app/coaches/alberto-nunez/alberto-nu-ez-upper-lower-program",
+ "title": "Alberto Nuñez Upper Lower Program",
+ "author": "Alberto Nuñez",
+ "note": "Week 1 of each variation. Weeks 1-14 are identical in the source (week 8, labelled a deload, included); week 15 is the only deload and is not shipped.",
+ "variations": [
+  {
+   "name": "Arms and Delts Dominant",
+   "weekdays": [
+    1,
+    2,
+    4,
+    5
+   ],
+   "days": [
+    {
+     "name": "Upper 1",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks)  Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Seated Front Raise (Dumbbell)",
+       "sets": 1,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Cable or Dumbbell. Brief hold at the top",
+       "alternatives": [
+        "Seated Front Raise (Cable)"
+       ]
+      },
+      {
+       "name": "Seated Anterior Delt Press",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Standing Lateral Raise (Cable)",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 17,
+       "rpe": [
+        8,
+        10
+       ],
+       "notes": "Wrist Level & Across Body. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Standing Overhead Tricep Extension (Cable)",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Triceps Lengthened. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Prone Rear Delt Fly (Dumbbell)",
+       "sets": 1,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Brief Hold At Top",
+       "alternatives": []
+      },
+      {
+       "name": "Prone Rear Delt Row (Cable)",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "Cable or Dumbbell. 1 Second Hold In Stretched Position",
+       "alternatives": [
+        "Prone Rear Delt Row (Dumbbell)"
+       ]
+      },
+      {
+       "name": "Standing Bicep Curl (Cable)",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 17,
+       "rpe": 10,
+       "notes": "Biceps In Lengthened Position. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      }
+     ]
+    },
+    {
+     "name": "Lower 1",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks) Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Glute Bridge (Barbell)",
+       "sets": 1,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Brief Hold At Top",
+       "alternatives": []
+      },
+      {
+       "name": "Romanian Deadlift (Barbell)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        8
+       ],
+       "notes": "2 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Hip Dominant Leg Press",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "No Pause",
+       "alternatives": []
+      },
+      {
+       "name": "Seated Leg Curl",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        8,
+        10
+       ],
+       "notes": "2 Second Hold In Stretched Position",
+       "alternatives": [
+        "Lying Hamstring Curl"
+       ]
+      },
+      {
+       "name": "Seated Calf Raise",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        8,
+        10
+       ],
+       "notes": "2-3 Sec Pauses At Bottom & Drive Ankles Forward As Much As Possible",
+       "alternatives": []
+      }
+     ]
+    },
+    {
+     "name": "Upper 2",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks) Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Bench Press (Dumbbell)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Lat Dominant Row (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Incline Bench Press (Dumbbell)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Neutral Grip Lat Pulldown",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Tricep Extension (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Position: On Knees. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Hammer Curl (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Position: Facing Away. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      }
+     ]
+    },
+    {
+     "name": "Lower 2",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks) Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Quad Dominant Leg Press",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "2 Second Hold In Stretched Position",
+       "alternatives": [
+        "Hack Squat"
+       ]
+      },
+      {
+       "name": "Leg Extension",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Brief Hold At Top",
+       "alternatives": []
+      },
+      {
+       "name": "Sissy Squat",
+       "sets": 2,
+       "repsType": "reps_max",
+       "repLow": null,
+       "repHigh": null,
+       "rpe": [
+        9,
+        10
+       ],
+       "notes": "On Hack Squat or As Done In Video. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Standing Lateral Raise (Dumbbell)",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Brief Hold At Top",
+       "alternatives": []
+      },
+      {
+       "name": "Straight Leg Calf Raise",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "2 Second Hold At The Bottom",
+       "alternatives": []
+      },
+      {
+       "name": "Abs Crunch (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "Position: Kneel down. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Chest and Back Dominant",
+   "weekdays": [
+    1,
+    2,
+    4,
+    5
+   ],
+   "days": [
+    {
+     "name": "Upper 1",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks) Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Bench Press (Dumbbell)",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Lat Dominant Row (Cable)",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Incline Bench Press (Dumbbell)",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Neutral Grip Lat Pulldown",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Tricep Extension (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Position: On Knees. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Hammer Curl (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Position: Facing Away. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      }
+     ]
+    },
+    {
+     "name": "Lower 1",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks) Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Glute Bridge (Barbell)",
+       "sets": 1,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Brief Hold At Top",
+       "alternatives": []
+      },
+      {
+       "name": "Romanian Deadlift (Barbell)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        8
+       ],
+       "notes": "2 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Hip Dominant Leg Press",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "No Pause",
+       "alternatives": []
+      },
+      {
+       "name": "Seated Leg Curl",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        8,
+        10
+       ],
+       "notes": "2 Second Hold In Stretched Position",
+       "alternatives": [
+        "Lying Hamstring Curl"
+       ]
+      },
+      {
+       "name": "Seated Calf Raise",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        8,
+        10
+       ],
+       "notes": "2-3 Sec Pauses At Bottom & Drive Ankles Forward As Much As Possible",
+       "alternatives": []
+      }
+     ]
+    },
+    {
+     "name": "Upper 2",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks) Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Seated Front Raise (Dumbbell)",
+       "sets": 1,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Cable or Dumbbell. Brief hold at the top",
+       "alternatives": [
+        "Seated Front Raise (Cable)"
+       ]
+      },
+      {
+       "name": "Seated Anterior Delt Press",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Standing Lateral Raise (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 17,
+       "rpe": [
+        8,
+        10
+       ],
+       "notes": "Wrist Level & Across Body. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Standing Overhead Tricep Extension (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Triceps Lengthened. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Prone Rear Delt Fly (Dumbbell)",
+       "sets": 1,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Brief Hold At Top",
+       "alternatives": []
+      },
+      {
+       "name": "Prone Rear Delt Row (Cable)",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "Cable or Dumbbell. 1 Second Hold In Stretched Position",
+       "alternatives": [
+        "Prone Rear Delt Row (Dumbbell)"
+       ]
+      },
+      {
+       "name": "Standing Bicep Curl (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 17,
+       "rpe": 10,
+       "notes": "Biceps In Lengthened Position. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      }
+     ]
+    },
+    {
+     "name": "Lower 2",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks) Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Quad Dominant Leg Press",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "2 Second Hold In Stretched Position",
+       "alternatives": [
+        "Hack Squat"
+       ]
+      },
+      {
+       "name": "Leg Extension",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Brief Hold At Top",
+       "alternatives": []
+      },
+      {
+       "name": "Sissy Squat",
+       "sets": 2,
+       "repsType": "reps_max",
+       "repLow": null,
+       "repHigh": null,
+       "rpe": [
+        9,
+        10
+       ],
+       "notes": "On Hack Squat or As Done In Video. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Standing Lateral Raise (Dumbbell)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "2 Second Hold At The Bottom",
+       "alternatives": []
+      },
+      {
+       "name": "Straight Leg Calf Raise",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "2 Second Hold At The Bottom",
+       "alternatives": []
+      },
+      {
+       "name": "Standing Chest Fly (Cable)",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Abs Crunch (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "Position: Kneel down. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Quad Dominant",
+   "weekdays": [
+    1,
+    2,
+    4,
+    5
+   ],
+   "days": [
+    {
+     "name": "Lower 1",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks) Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Quad Dominant Leg Press",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "2 Second Hold In Stretched Position",
+       "alternatives": [
+        "Hack Squat"
+       ]
+      },
+      {
+       "name": "Leg Extension",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Brief Hold At Top",
+       "alternatives": []
+      },
+      {
+       "name": "Sissy Squat",
+       "sets": 3,
+       "repsType": "reps_max",
+       "repLow": null,
+       "repHigh": null,
+       "rpe": [
+        9,
+        10
+       ],
+       "notes": "On Hack Squat or As Done In Video. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Straight Leg Calf Raise",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "2 Second Hold At The Bottom",
+       "alternatives": []
+      },
+      {
+       "name": "Abs Crunch (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "Position: Kneel down. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      }
+     ]
+    },
+    {
+     "name": "Upper 1",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks)  Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Seated Front Raise (Dumbbell)",
+       "sets": 1,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Cable or Dumbbell. Brief hold at the top",
+       "alternatives": [
+        "Seated Front Raise (Cable)"
+       ]
+      },
+      {
+       "name": "Seated Anterior Delt Press",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Standing Lateral Raise (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 17,
+       "rpe": [
+        8,
+        10
+       ],
+       "notes": "Wrist Level & Across Body. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Standing Overhead Tricep Extension (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Triceps Lengthened. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Prone Rear Delt Fly (Dumbbell)",
+       "sets": 1,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Brief Hold At Top",
+       "alternatives": []
+      },
+      {
+       "name": "Prone Rear Delt Row (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "Cable or Dumbbell. 1 Second Hold In Stretched Position",
+       "alternatives": [
+        "Prone Rear Delt Row (Dumbbell)"
+       ]
+      },
+      {
+       "name": "Standing Bicep Curl (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 17,
+       "rpe": 10,
+       "notes": "Biceps In Lengthened Position. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      }
+     ]
+    },
+    {
+     "name": "Lower 2",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks) Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Glute Bridge (Barbell)",
+       "sets": 1,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Brief Hold At Top",
+       "alternatives": []
+      },
+      {
+       "name": "Romanian Deadlift (Barbell)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        8
+       ],
+       "notes": "2 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Hip Dominant Leg Press",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "No Pause",
+       "alternatives": []
+      },
+      {
+       "name": "Quad Dominant Split Squat",
+       "sets": 1,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "2 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Seated Leg Curl",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        8,
+        10
+       ],
+       "notes": "2 Second Hold In Stretched Position",
+       "alternatives": [
+        "Lying Hamstring Curl"
+       ]
+      },
+      {
+       "name": "Seated Calf Raise",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        8,
+        10
+       ],
+       "notes": "2-3 Sec Pauses At Bottom & Drive Ankles Forward As Much As Possible",
+       "alternatives": []
+      }
+     ]
+    },
+    {
+     "name": "Upper 2",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks) Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Bench Press (Dumbbell)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Lat Dominant Row (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Incline Bench Press (Dumbbell)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Neutral Grip Lat Pulldown",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Tricep Extension (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Position: On Knees. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Hammer Curl (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Position: Facing Away. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Glute-Ham Dominant",
+   "weekdays": [
+    1,
+    2,
+    4,
+    5
+   ],
+   "days": [
+    {
+     "name": "Lower 1",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks) Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Glute Bridge (Barbell)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Brief Hold At Top",
+       "alternatives": []
+      },
+      {
+       "name": "Romanian Deadlift (Barbell)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        8
+       ],
+       "notes": "2 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Hip Dominant Leg Press",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "No Pause",
+       "alternatives": []
+      },
+      {
+       "name": "Seated Leg Curl",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        8,
+        10
+       ],
+       "notes": "2 Second Hold In Stretched Position",
+       "alternatives": [
+        "Lying Hamstring Curl"
+       ]
+      },
+      {
+       "name": "Seated Calf Raise",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        8,
+        10
+       ],
+       "notes": "2-3 Sec Pauses At Bottom & Drive Ankles Forward As Much As Possible",
+       "alternatives": []
+      },
+      {
+       "name": "Glute Medius Kickback (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "2 Second Hold In Stretched Position",
+       "alternatives": []
+      }
+     ]
+    },
+    {
+     "name": "Upper 1",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks)  Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Seated Front Raise (Dumbbell)",
+       "sets": 1,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Cable or Dumbbell. Brief hold at the top",
+       "alternatives": [
+        "Seated Front Raise (Cable)"
+       ]
+      },
+      {
+       "name": "Seated Anterior Delt Press",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Standing Lateral Raise (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 17,
+       "rpe": [
+        8,
+        10
+       ],
+       "notes": "Wrist Level & Across Body. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Standing Overhead Tricep Extension (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Triceps Lengthened. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Prone Rear Delt Fly (Dumbbell)",
+       "sets": 1,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Brief Hold At Top",
+       "alternatives": []
+      },
+      {
+       "name": "Prone Rear Delt Row (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "Cable or Dumbbell. 1 Second Hold In Stretched Position",
+       "alternatives": [
+        "Prone Rear Delt Row (Dumbbell)"
+       ]
+      },
+      {
+       "name": "Standing Bicep Curl (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 17,
+       "rpe": 10,
+       "notes": "Biceps In Lengthened Position. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      }
+     ]
+    },
+    {
+     "name": "Lower 2",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks) Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Quad Dominant Leg Press",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "2 Second Hold In Stretched Position",
+       "alternatives": [
+        "Hack Squat"
+       ]
+      },
+      {
+       "name": "Leg Extension",
+       "sets": 3,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Brief Hold At Top",
+       "alternatives": []
+      },
+      {
+       "name": "Sissy Squat",
+       "sets": 3,
+       "repsType": "reps_max",
+       "repLow": null,
+       "repHigh": null,
+       "rpe": [
+        9,
+        10
+       ],
+       "notes": "On Hack Squat or As Done In Video. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Straight Leg Calf Raise",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "2 Second Hold At The Bottom",
+       "alternatives": []
+      },
+      {
+       "name": "Abs Crunch (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        9
+       ],
+       "notes": "Position: Kneel down. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      }
+     ]
+    },
+    {
+     "name": "Upper 2",
+     "dayNotes": "Progression Scheme: Hit Top End Of Rep Range Twice(Doesn't Have To Occur On Consecutive Weeks) Then Add The Smallest Load Increment Possible.",
+     "exercises": [
+      {
+       "name": "Bench Press (Dumbbell)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Lat Dominant Row (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Incline Bench Press (Dumbbell)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Neutral Grip Lat Pulldown",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 6,
+       "repHigh": 10,
+       "rpe": [
+        7,
+        10
+       ],
+       "notes": "1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Tricep Extension (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Position: On Knees. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      },
+      {
+       "name": "Hammer Curl (Cable)",
+       "sets": 2,
+       "repsType": "reps_range",
+       "repLow": 10,
+       "repHigh": 15,
+       "rpe": 10,
+       "notes": "Position: Facing Away. 1 Second Hold In Stretched Position",
+       "alternatives": []
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
