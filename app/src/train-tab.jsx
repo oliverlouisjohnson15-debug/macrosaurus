@@ -315,20 +315,31 @@ function WeekStrip({ days }) {
   );
 }
 
-function ProgrammeTile({ p, onOpen }) {
+function ProgrammeTile({ entry, onOpen }) {
+  const p = entry.show;
+  const fam = entry.family;
+  const sets = entry.variants.map(v => v.sets);
+  const lo = Math.min(...sets), hi = Math.max(...sets);
   return (
     <button onClick={onOpen} className="pixel-box text-left w-full p-3 flex flex-col gap-2.5 active:opacity-95" style={{ background: 'var(--card)' }}>
       <WeekStrip days={p.days} />
       {/* Its name, what kind of plan it is, and whose it is - the name now says something, so it
           leads again, with the split right under it so nobody has to open a card to find out. */}
       <div className="min-w-0">
-        <div className="text-[15px] leading-tight" style={{ fontWeight: 700 }}>{p.name}</div>
-        <div className="text-[13px] mt-0.5 leading-tight" style={{ color: 'var(--text2)' }}>{p.type}</div>
-        <div className="text-[12px] mt-1 truncate" style={{ color: 'var(--link)', fontWeight: 600 }}>{programmeBy(p)}</div>
+        <div className="text-[15px] leading-tight" style={{ fontWeight: 700 }}>{fam ? fam.name : p.name}</div>
+        <div className="text-[13px] mt-0.5 leading-tight" style={{ color: 'var(--text2)' }}>{fam ? fam.type : p.type}</div>
+        <div className="text-[12px] mt-1 truncate" style={{ color: 'var(--link)', fontWeight: 600 }}>{programmeBy(fam || p)}</div>
       </div>
       <div className="text-[12px] tnum mt-auto" style={{ color: 'var(--muted)' }}>
-        {p.daysPerWeek} days · {p.sets} sets/wk
+        {p.daysPerWeek} days · {lo === hi ? lo : lo + '-' + hi} sets/wk
       </div>
+      {/* A family is one card: the versions are named here so nobody has to open it to know they
+          exist, and picked inside. */}
+      {fam && (
+        <div className="text-[12px] leading-snug" style={{ color: 'var(--text2)', fontWeight: 600 }}>
+          {entry.variants.length} versions: {entry.variants.map(v => v.variant.short.toLowerCase()).join(', ')}
+        </div>
+      )}
     </button>
   );
 }
@@ -345,12 +356,15 @@ function programmeCards(custom) {
       name: d.name, focus: d.focus || null, kind: d.kind, dayOfWeek: d.dayOfWeek,
       mins: sessionMins(d.exercises),
       lines: d.exercises.map(e => ({
-        names: (e.choice && e.choice.options && e.choice.options.length > 1 ? e.choice.options : [e.exerciseId])
+        // A programme written to be read in its author's words shows them (see Training.lineTitle).
+        names: p.namesAsWritten && e.sourceName && !(e.choice && e.choice.options && e.choice.options.length > 1) ? [e.sourceName]
+          : (e.choice && e.choice.options && e.choice.options.length > 1 ? e.choice.options : [e.exerciseId])
           .map(id => (Training.byId(id, custom) || {}).name || id),
         // A slot ("Incline press") is named as the job it is, and marked as yours to pick: no machine
         // is chosen for you before you have said which kit you use.
         slot: e.slot && Training.slotOf(e.slot) ? Training.slotOf(e.slot).name : null,
         slotKey: e.slot || null,
+        key: e.sourceName || e.exerciseId,
         sets: Training.setsLabel(e.target), reps: Training.repLabel(e.target),
       })),
     })).sort((a, b) => a.dayOfWeek - b.dayOfWeek);
@@ -358,17 +372,68 @@ function programmeCards(custom) {
   });
 }
 
+// The gallery's entries: one per family (see Training.programmeFamilies), each holding the full card
+// of every version, so the preview can swap between them without reading anything again.
+function programmeEntries(cards) {
+  const byKey = {};
+  cards.forEach(c => { byKey[c.key] = c; });
+  return Training.programmeFamilies().map(f => {
+    const variants = f.keys.map(k => byKey[k]).filter(Boolean);
+    return { id: f.id, family: f.family, variants: variants, show: variants[0] };
+  }).filter(e => e.variants.length);
+}
+// What a search or a filter pill is asked about an entry: any version that fits, fits.
+function entryMatches(e, pick, needle) {
+  const fam = e.family;
+  return e.variants.some(p => programmeMatches(p, pick)
+    && (!needle || [p.type, p.name, p.author, p.blurb, p.setting, p.variant && p.variant.label, fam && fam.name, fam && fam.blurb]
+      .filter(Boolean).join(' ').toLowerCase().indexOf(needle) !== -1));
+}
+// Why the preview opened on the version it did, in words. Null when it is simply the first.
+function suggestionWhy(sug, fam) {
+  if (!sug) return null;
+  const v = fam.variants.filter(x => x.key === sug.key)[0];
+  if (!v) return null;
+  const label = v.variant.label.toLowerCase();
+  if (sug.reason === 'priority') return 'Picked ' + label + ' because ' + (Training.MUSCLE_LABEL[sug.muscle] || 'that muscle').toLowerCase() + ' was your priority in ' + sug.blockName + '.';
+  if (sug.reason === 'volume') return 'Picked ' + label + ': ' + sug.blockName + ' gave ' + (v.variant.muscles.length > 1 ? 'those muscles' : (Training.MUSCLE_LABEL[v.variant.muscles[0]] || '').toLowerCase()) + ' the least of what they need.';
+  return null;
+}
+
 // The whole week of one programme, before you commit to it. The recipe hub's preview sheet, for a plan.
-function ProgrammePreview({ p, onStart, onClose, kit, custom }) {
+function ProgrammePreview({ entry, initial, why, onStart, onClose, kit, custom }) {
+  const fam = entry.family;
+  const [pick, setPick] = useState(initial || entry.variants[0].key);
+  const p = entry.variants.filter(v => v.key === pick)[0] || entry.variants[0];
+  const diff = useMemo(() => fam ? Training.variantDiff(p.key) : {}, [fam, p.key]);
   const mins = Math.round(p.days.reduce((a, d) => a + d.mins, 0) / Math.max(1, p.days.length));
   return (
-    <Sheet title={p.name} onClose={onClose} wide z={85}>
+    <Sheet title={fam ? fam.name : p.name} onClose={onClose} wide z={85}>
       <div className="text-[13px] -mt-3"><span style={{ color: 'var(--text2)', fontWeight: 600 }}>{p.type}</span> <span style={{ color: 'var(--link)', fontWeight: 600 }}>· {programmeBy(p)} · a Macrosaurus pick</span></div>
+      {/* The one decision a family asks, first and in the person's words. Every tap swaps the whole
+          sheet below - the week, the sets, the minutes - because each version is a full plan. */}
+      {fam && (
+        <div>
+          <SheetLabel>{fam.question || 'Which version?'}</SheetLabel>
+          <div className="grid grid-cols-2 gap-2 mt-2" role="group" aria-label={fam.question || 'Which version?'}>
+            {entry.variants.map(v => (
+              <button key={v.key} onClick={() => setPick(v.key)} aria-pressed={pick === v.key}
+                className={'ms-chip justify-center' + (pick === v.key ? ' on' : '')} style={{ minHeight: 44 }}>
+                {v.variant.label}
+              </button>
+            ))}
+          </div>
+          <div className="text-[13px] mt-2 leading-snug" style={{ color: 'var(--text2)' }}>
+            {p.variant.pitch} <span className="tnum">{p.sets}</span> sets a week.
+          </div>
+          {why && pick === initial && <div className="text-[12px] mt-1 leading-snug" style={{ color: 'var(--muted)' }}>{why}</div>}
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         <span className="ms-chip on">{p.blurb}</span>
         {p.setting && <span className="ms-chip">{p.setting}</span>}
       </div>
-      {p.about && <p className="text-[15px] leading-snug">{p.about}</p>}
+      {(fam ? fam.about : p.about) && <p className="text-[15px] leading-snug">{fam ? fam.about : p.about}</p>}
       <div className="grid grid-cols-4 gap-2 text-center">
         {[[p.daysPerWeek, 'days/wk'], [p.weeks, 'weeks'], [p.sets, 'sets/wk'], [mins, 'min a day']].map(([v, l]) => (
           <SheetBox key={l} className="py-2.5">
@@ -397,6 +462,9 @@ function ProgrammePreview({ p, onStart, onClose, kit, custom }) {
                     : l.names.length > 1
                     ? l.names.map((n, ni) => <React.Fragment key={ni}>{ni ? <span style={{ color: 'var(--muted)' }}> or </span> : null}{n}</React.Fragment>)
                     : l.names[0]}
+                  {diff[l.key] && <span className="text-[11px] ml-1.5" style={{ color: 'var(--link)', fontWeight: 700 }}>
+                    {diff[l.key].added ? 'added' : '+' + diff[l.key].extra + ' set' + (diff[l.key].extra > 1 ? 's' : '')}
+                  </span>}
                 </span>
                 <span className="tnum shrink-0" style={{ color: 'var(--muted)' }}>{l.sets} × {l.reps}</span>
               </div>
@@ -407,7 +475,7 @@ function ProgrammePreview({ p, onStart, onClose, kit, custom }) {
       {/* Pinned to the foot of the sheet: the week is long, and the one thing to do with it should
           never be a scroll away. */}
       <div className="sticky bottom-0 -mx-4 px-4 pt-3 pb-1 flex flex-col gap-1.5" style={{ background: 'var(--card)', boxShadow: '0 -2px 0 0 var(--border)' }}>
-        <Btn className="w-full" onClick={() => onStart(p.key)}>Start this programme</Btn>
+        <Btn className="w-full" onClick={() => onStart(p.key)}>{fam ? 'Start ' + p.variant.label.toLowerCase() : 'Start this programme'}</Btn>
         <div className="text-[13px] text-center leading-snug" style={{ color: 'var(--muted)' }}>
           {Training.programmeHasSlots(p.key) ? 'Three quick questions: when, your kit, and which days.' : 'Two quick questions: when, and which days.'}
         </div>
@@ -462,6 +530,7 @@ function StartProgrammeSheet({ db, name, by, onStart, onCustomise, onClose, kitF
 function ProgrammeGallery({ db, onStart, onCustomise, onCommunity, onCommunityAll, className }) {
   const t = tdb(db);
   const list = useMemo(() => programmeCards(t.custom), [t.custom]);
+  const entries = useMemo(() => programmeEntries(list), [list]);
   const [pick, setPick] = useState('all');
   const [q, setQ] = useState('');
   // A few of what members are running, under ours: one library rather than two screens that both
@@ -480,9 +549,12 @@ function ProgrammeGallery({ db, onStart, onCustomise, onCommunity, onCommunityAl
   if (!list.length) return null;
   const pills = programmeFilters(list);
   const needle = q.trim().toLowerCase();
-  const shown = list.filter(p => programmeMatches(p, pick)
-    && (!needle || [p.type, p.name, p.author, p.blurb, p.setting].filter(Boolean).join(' ').toLowerCase().indexOf(needle) !== -1));
-  const openP = open ? list.filter(p => p.key === open)[0] : null;
+  const shown = entries.filter(e => entryMatches(e, pick, needle));
+  const openE = open ? entries.filter(e => e.id === open)[0] : null;
+  // A family opens on the version that fits what we know about you, and says why.
+  const sug = openE && openE.family ? Training.suggestVariant(openE.id, { blocks: t.blocks, custom: t.custom }) : null;
+  const startP = starting ? list.filter(p => p.key === starting)[0] : null;
+  const startName = startP ? (startP.family && openE && openE.family ? openE.family.name + ' · ' + startP.variant.label : startP.name) : '';
   return (
     <div className={className}>
       <label className="flex items-center gap-2 pl-3 pr-1 field-focus mb-3" style={{ minHeight: 52, margin: 2 }}>
@@ -497,7 +569,7 @@ function ProgrammeGallery({ db, onStart, onCustomise, onCommunity, onCommunityAl
       )}
       <Section title="Macrosaurus picks" right="Checked line by line" className="!mb-4">
         <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 pt-3">
-          {shown.map(p => <ProgrammeTile key={p.key} p={p} onOpen={() => setOpen(p.key)} />)}
+          {shown.map(e => <ProgrammeTile key={e.id} entry={e} onOpen={() => setOpen(e.id)} />)}
         </div>
         {!shown.length && <div className="text-[13px] py-3" style={{ color: 'var(--muted)' }}>None of ours match. Try All, or another word.</div>}
       </Section>
@@ -512,11 +584,12 @@ function ProgrammeGallery({ db, onStart, onCustomise, onCommunity, onCommunityAl
           Running one of your own? Share it from My programme and it lands here, credited to you.
         </p>
       </Section>
-      {openP && !starting && <ProgrammePreview p={openP} kit={t.prefs.kit} custom={t.custom} onClose={() => setOpen(null)} onStart={(key) => setStarting(key)} />}
-      {starting && openP && (
-        <StartProgrammeSheet db={db} name={openP.name} by={programmeBy(openP)} onClose={() => setStarting(null)} kitFirst={Training.programmeHasSlots(openP.key)}
-          onStart={(iso) => { const key = openP.key; setStarting(null); setOpen(null); onStart(key, iso); }}
-          onCustomise={() => { const key = openP.key; setStarting(null); setOpen(null); onCustomise(key); }} />
+      {openE && !starting && <ProgrammePreview key={openE.id} entry={openE} initial={sug ? sug.key : null} why={openE.family ? suggestionWhy(sug, openE.family) : null}
+        kit={t.prefs.kit} custom={t.custom} onClose={() => setOpen(null)} onStart={(key) => setStarting(key)} />}
+      {startP && openE && (
+        <StartProgrammeSheet db={db} name={startName} by={programmeBy(startP)} onClose={() => setStarting(null)} kitFirst={Training.programmeHasSlots(startP.key)}
+          onStart={(iso) => { const key = startP.key; setStarting(null); setOpen(null); onStart(key, iso); }}
+          onCustomise={() => { const key = startP.key; setStarting(null); setOpen(null); onCustomise(key); }} />
       )}
     </div>
   );
@@ -629,6 +702,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
   // the wizard is still set to the volume model was being told a complete six-set chest week was
   // short on chest - the app disagreeing with a plan it is running, in a bar with no explanation.
   const prog = block ? Training.blockProgress(block, today) : null;
+  const nextUp = block && block.sourceRef && block.sourceRef.kind === 'programme' ? Training.nextVariant(block.sourceRef.name) : null;
   const thisWeek = block && prog ? weekPlan(block, prog.week, t.logs) : [];
   // The swaps you keep making, offered once as something the gym can remember. Only when there is a
   // gym to remember them at and only until you have answered either way.
@@ -868,14 +942,14 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
                     if (!items.length) return (next.session.exercises || []).length + ' movements';
                     const style = Training.styleOf(block.style);
                     const lead = items[0];
-                    const leadEx = Training.byId(Training.atGym(lead.exerciseId, homeGym, t.custom), t.custom);
+                    const leadEx = Training.byId(Training.stationFor(block, lead, homeGym, t.custom).id, t.custom);
                     const effort = style.toFailure
                       ? ((lead.target.rirLast == null ? lead.target.rir : lead.target.rirLast) > 0
                         ? 'stopping short this week'
                         : (lead.target.rir > 0 ? 'last set to failure' : 'to failure'))
                       : lead.target.rir + ' RIR';
                     const leadSlot = Training.lineSlot(block, lead);
-                    const leadName = leadSlot && !leadSlot.answered && Training.slotOf(leadSlot.key) ? Training.slotOf(leadSlot.key).name : (leadEx ? leadEx.name : lead.exerciseId);
+                    const leadName = leadSlot && !leadSlot.answered && Training.slotOf(leadSlot.key) ? Training.slotOf(leadSlot.key).name : Training.lineTitle(block, lead, t.custom, leadEx ? leadEx.id : null);
                     return 'Opens with ' + leadName + ' '
                       + Training.setsLabel(lead.target) + '×' + Training.repLabel(lead.target) + ' · ' + effort
                       + (items.length > 1 ? ', then ' + (items.length - 1) + ' more.' : '.');
@@ -1112,6 +1186,16 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
           <button onClick={() => go('review', { blockId: block.id })} className="pixel-btn w-full h-14 font-bold" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}>
             See how it went
           </button>
+          {/* A programme with versions runs them in turn: the next emphasis is one tap, the same
+              movements, so last block's weights are still there to beat. */}
+          {nextUp && onStartProgramme && (
+            <button onClick={() => onStartProgramme(nextUp.key, today)} className="w-full text-left mt-3 p-3 pixel-box" style={{ background: 'var(--card)', boxShadow: 'none' }}>
+              <div className="text-[14px] font-bold">Next: {nextUp.variant.label.toLowerCase()} focus</div>
+              <div className="text-[12px] mt-0.5 leading-snug" style={{ color: 'var(--muted)' }}>
+                {(Training.familyOf(nextUp.key) || {}).name}, the next version along. Same movements, so your weights carry over.
+              </div>
+            </button>
+          )}
         </Card>
       )}
 

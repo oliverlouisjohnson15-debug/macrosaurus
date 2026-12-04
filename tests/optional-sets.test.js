@@ -51,7 +51,7 @@ test('the optional set is shown, and a movement is finished without it', () => {
   const { ui } = upperDay();
   try {
     assert.ok(ui.has('2-3 x'), 'a closed 2-3 line reads as one: ' + ui.text.slice(0, 600));
-    const head = Array.from(ui.host.querySelectorAll('button')).find(b => /Machine overhead triceps extension/.test(b.textContent) && /2-3 x/.test(b.textContent));
+    const head = Array.from(ui.host.querySelectorAll('button')).find(b => /overhead machine triceps extension|machine overhead triceps extension/i.test(b.textContent) && /2-3 x/.test(b.textContent));
     ui.clickEl(head);
     assert.ok(ui.has('Optional: tick it if you have another set in you'), 'the optional row says what it is');
     assert.ok(ui.has('Set 1 of 2'), 'and is not counted as one of the sets to do');

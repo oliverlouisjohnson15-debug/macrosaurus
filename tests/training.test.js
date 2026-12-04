@@ -1232,9 +1232,12 @@ test('both shipped programmes are four weeks, all-out from the first session', (
     assert.equal(b.style, 'minmax');
     assert.equal(b.shape, 'as-written', 'a written plan is not ours to periodise');
     assert.equal(b.startISO, null, 'having one is not starting it');
-    // No intro week: the last set of the first session is already an all-out set.
+    // No intro week: the first session's opening movement already finishes where its author wrote
+    // it - all-out for every plan but one, whose quad-day leg press is written at RPE 7-9.
     const first = T.weekSessions(b, 1)[0];
-    assert.equal(first.exercises[0].target.rirLast, 0, 'the opening movement should finish at failure');
+    const day0 = p.template.slice().sort((x, y) => x.dayOfWeek - y.dayOfWeek)[0];
+    assert.equal(first.exercises[0].target.rirLast, day0.exercises[0].target.rirLast, 'the opening movement is not eased in');
+    if (!p.family) assert.equal(first.exercises[0].target.rirLast, 0, 'the opening movement should finish at failure');
     // And nothing moves across the four weeks - the weight is what moves, not the prescription.
     const sig = (w) => T.weekSessions(b, w).map(s => s.exercises.map(e =>
       [e.exerciseId, e.target.sets, e.target.repLow, e.target.rir, e.target.rirLast].join('|')).join(',')).join('/');

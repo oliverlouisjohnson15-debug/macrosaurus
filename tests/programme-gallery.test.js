@@ -18,9 +18,11 @@ test('every shipped programme has a card, and a card opens the whole week', () =
   let picked = null, custom = null;
   const ui = mount(A.ProgrammeGallery, { db: emptyAccount(), onStart: (k, iso) => { picked = [k, iso]; }, onCustomise: (k) => { custom = k; } });
   try {
-    for (const p of T.PROGRAMMES) {
-      assert.ok(ui.has(p.name) && ui.has(p.type), p.name + ' says its name and what it is: ' + ui.text.slice(0, 300));
-      assert.ok(ui.has('by ' + p.author), p.name + ' says whose it is');
+    // One card per family: a programme with versions is one card, named for the family.
+    for (const f of T.programmeFamilies()) {
+      const c = f.family || T.programmeOf(f.id);
+      assert.ok(ui.has(c.name) && ui.has(c.type), c.name + ' says its name and what it is: ' + ui.text.slice(0, 300));
+      assert.ok(ui.has('by ' + c.author), c.name + ' says whose it is');
     }
     ui.click('PPL Plus');
     assert.ok(ui.has('Legs B') && ui.has('Quad focus'), 'the preview lists the days and what each is for: ' + ui.text.slice(0, 300));
