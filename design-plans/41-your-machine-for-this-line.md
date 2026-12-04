@@ -214,7 +214,26 @@ for good by the person's own station answer:
    Alberto's templates (`tools/gen-alberto.mjs`).
 7. **`namesAsWritten` for the other programmes**, after a name tidy-up pass.
 
-## Decisions to confirm
+## Built (all seven steps, one change on the branch)
+
+D1 and D2 were confirmed as recommended, and the family is named "Alberto Nuñez Upper/Lower".
+
+- Engine in `app/training.js`: `lineKey`, `stationFor`, `stationAsks`, `rememberStation`,
+  `forgetStation`, `gymStations`, `stationQuestions` and `ensureGym`. `applyGym(rows, gym, custom, block)`
+  looks up the line first, then the movement, then the plan.
+- Session (`train-session.jsx`): a "Which machine here?" box on the card, the station sheet (yours,
+  your other gyms, new machine with maker chips, a library version, search) and "At {gym} · {machine}"
+  under the author's line. After two skips the line stops asking.
+- Preview (`train-build.jsx`): the station shown as the subtitle, and "N machines to pick at the gym".
+- Gym editor (`train.jsx`): "Machines for {programme}" rows, each offering "Machine units" and "Ask me again".
+- Library: `bb_glute_bridge` was added, and Alberto's Seated Anterior Delt Press now maps to `seated_bb_ohp`.
+  Both have cues, and the templates were regenerated.
+- Step 7 went narrower than planned. `namesAsWritten` is on for Quinton Pulliam's `qp5` and `pplh5`.
+  Our own programmes (mac4, mac5, mach5, bb5) keep library names, which already match almost word for
+  word; bb5's shorthand ("French Press (OHTX)") would read worse. Stations work in every programme
+  whatever this flag says, because the key is the line's author name.
+
+## Decisions (confirmed)
 
 - **D1 · Ask in the session, not before.** Recommended, because only the person in the gym can
   answer. The alternative, a "set up your machines" page before week 1, is a 15-question wall for

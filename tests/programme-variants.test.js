@@ -64,7 +64,7 @@ test('a family is one entry with its versions in order; everything else is a fam
   const fams = T.programmeFamilies();
   const an4 = fams.find(f => f.id === 'an4');
   assert.deepEqual(an4.keys, ['an4_arms', 'an4_chest', 'an4_quad', 'an4_glute']);
-  assert.equal(an4.family.name, 'Universe Four');
+  assert.equal(an4.family.name, 'Alberto Nuñez Upper/Lower');
   for (const f of fams.filter(x => x.id !== 'an4')) {
     assert.deepEqual(f.keys, [f.id], f.id + ' stands alone');
     assert.equal(T.familyOf(f.id), null);
@@ -108,12 +108,12 @@ test('the preview opens on the version that fits: the priority you chose, else w
 test('the gallery shows the family as one card that names its versions', () => {
   const ui = mount(A.ProgrammeGallery, { db: emptyAccount(), onStart() {}, onCustomise() {} });
   try {
-    assert.ok(ui.has('Universe Four') && ui.has('by Alberto Nuñez'), ui.text.slice(0, 400));
+    assert.ok(ui.has('Alberto Nuñez Upper/Lower') && ui.has('by Alberto Nuñez'), ui.text.slice(0, 400));
     assert.ok(ui.has('4 versions: arms, chest, quads, glutes'));
     assert.ok(ui.has('48-53 sets/wk'), 'the range across versions');
     assert.ok(!ui.has('Universe Quads'), 'not four near-identical cards');
     ui.click('4 days');
-    assert.ok(ui.has('Universe Four'), 'the days filter finds it');
+    assert.ok(ui.has('Alberto Nuñez Upper/Lower'), 'the days filter finds it');
   } finally { ui.unmount(); }
 });
 
@@ -122,7 +122,7 @@ test('searching for an emphasis finds the family', () => {
   try {
     const input = ui.host.querySelector('input[type="search"]');
     ui.type(input, 'glutes');
-    assert.ok(ui.has('Universe Four'), ui.text.slice(0, 300));
+    assert.ok(ui.has('Alberto Nuñez Upper/Lower'), ui.text.slice(0, 300));
     assert.ok(!ui.has('Express Four'));
   } finally { ui.unmount(); }
 });
@@ -140,7 +140,7 @@ test('picking a version swaps the whole week, marks what it changes, and starts 
     assert.ok(ui.has('Hip Dominant Leg Press') && !ui.has('Wide-stance leg press'), 'every line as Alberto wrote it');
     assert.ok(ui.has('+1 set'), 'and the extra sets');
     ui.click('Start quads');
-    assert.ok(ui.has('Universe Four · Quads'), 'the start sheet confirms which version: ' + ui.text.slice(-500));
+    assert.ok(ui.has('Alberto Nuñez Upper/Lower · Quads'), 'the start sheet confirms which version: ' + ui.text.slice(-500));
     ui.clickEl(ui.findEl('Next: your days'));
     assert.deepEqual(picked, ['an4_quad', A.Store.todayISO()]);
   } finally { ui.unmount(); }
@@ -181,7 +181,7 @@ test('a line reads as Alberto wrote it until somebody replaces the movement', ()
   const lines = T.weekSessions(b, 1).flatMap(s => s.exercises);
   for (const l of lines) assert.equal(T.lineTitle(b, l), l.sourceName, 'his name for ' + l.exerciseId);
   const press = lines.find(l => l.sourceName === 'Hip Dominant Leg Press');
-  assert.equal(T.lineTitle(b, press, null, 'hack_squat'), 'Hack squat', 'a machine this gym uses instead is named for what it is');
+  assert.equal(T.lineTitle(b, press, null, 'hack_squat'), 'Hip Dominant Leg Press', 'a machine this gym uses keeps his line on top');
   const swapped = Object.assign({}, press, { baseExerciseId: press.exerciseId, exerciseId: 'leg_press' });
   assert.equal(T.lineTitle(b, swapped), 'Leg press', 'and so is a swap');
   // Programmes that do not ask for it keep the library's names, as before.

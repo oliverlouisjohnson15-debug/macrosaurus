@@ -1,0 +1,182 @@
+'use strict';
+// Your station: the exact machine a programme line is done on at your gym, asked for in the
+// session the first time the line comes up, kept on the gym by line and by movement.
+// See design-plans/41-your-machine-for-this-line.md.
+const { test } = require('node:test');
+const assert = require('node:assert');
+const { app, mount, accountWith } = require('./helpers/app.js');
+
+const A = app();
+const T = A.Training;
+
+const HS = { id: 'cu_hs_lp', name: 'Hammer Strength leg press', brand: 'Hammer Strength', variantOf: 'leg_press_wide', equipment: 'machine', primary: ['qu', 'gl'], pattern: 'squat', profile: 'mid', custom: true };
+const lines = (b) => T.weekSessions(b, 1).flatMap(s => s.exercises);
+const lineOf = (b, name) => lines(b).find(l => l.sourceName === name);
+
+// ---- the engine --------------------------------------------------------------------------------
+
+test('a line is keyed by its programme family and the author\'s name, so every version shares it', () => {
+  const arms = T.programmeBlock('an4_arms'), quad = T.programmeBlock('an4_quad');
+  assert.equal(T.lineKey(arms, lineOf(arms, 'Hip Dominant Leg Press')), 'an4|Hip Dominant Leg Press');
+  assert.equal(T.lineKey(quad, lineOf(quad, 'Hip Dominant Leg Press')), 'an4|Hip Dominant Leg Press');
+  assert.equal(T.lineKey(arms, { exerciseId: 'leg_press' }), null, 'a line with no author name has no key');
+});
+
+test('only kit that differs gym to gym asks, and an answer stops it asking', () => {
+  const b = T.programmeBlock('an4_glute');
+  const asks = lines(b).filter(l => T.stationAsks(b, l, null, [], {})).map(l => l.sourceName);
+  assert.ok(asks.includes('Hip Dominant Leg Press') && asks.includes('Seated Leg Curl'));
+  assert.ok(!asks.includes('Romanian Deadlift (Barbell)'), 'a barbell is a barbell');
+  assert.ok(!asks.includes('Bench Press (Dumbbell)'), 'and dumbbells are dumbbells');
+  const tr = { gyms: [], prefs: {} };
+  T.rememberStation(tr, b, lineOf(b, 'Seated Leg Curl'), null);
+  assert.ok(!T.stationAsks(b, lineOf(b, 'Seated Leg Curl'), tr.gyms[0], [], {}), '"no particular one" is an answer');
+  const sk = { [T.stationSkipKey(tr.gyms[0], b, lineOf(b, 'Seated Calf Raise'))]: 2 };
+  assert.ok(!T.stationAsks(b, lineOf(b, 'Seated Calf Raise'), tr.gyms[0], [], sk), 'passed over twice, it stops asking');
+});
+
+test('the first answer with no gym saved makes one, and covers the movement in every plan', () => {
+  const b = T.programmeBlock('an4_glute');
+  const tr = { gyms: [], prefs: {} };
+  const r = T.rememberStation(tr, b, lineOf(b, 'Hip Dominant Leg Press'), HS.id, { todayISO: '2026-12-04' });
+  assert.ok(r.created && tr.gyms.length === 1 && tr.gyms[0].name === 'My gym' && tr.prefs.currentGymId === tr.gyms[0].id);
+  assert.deepEqual(tr.gyms[0].lines['an4|Hip Dominant Leg Press'], { use: HS.id, at: '2026-12-04' });
+  assert.equal(tr.gyms[0].machines.leg_press_wide.use, HS.id, 'any plan that asks for a wide-stance leg press here');
+  assert.ok(r.everywhere);
+});
+
+test('two of his lines on one movement are two stations, and neither becomes the movement\'s', () => {
+  const b = T.programmeBlock('an4_arms');
+  const tr = { gyms: [], prefs: {} };
+  const kneel = lineOf(b, 'Tricep Extension (Cable)'), stand = lineOf(b, 'Standing Overhead Tricep Extension (Cable)');
+  assert.equal(kneel.exerciseId, stand.exerciseId, 'the library matched both to one movement');
+  const r = T.rememberStation(tr, b, kneel, 'triceps_pressdown');
+  assert.ok(r.shared && !r.everywhere);
+  assert.equal(tr.gyms[0].machines.overhead_ext_cable, undefined);
+  const g = tr.gyms[0];
+  assert.equal(T.stationFor(b, kneel, g, []).id, 'triceps_pressdown');
+  assert.equal(T.stationFor(b, stand, g, []).id, 'overhead_ext_cable', 'the other line is still asked');
+});
+
+test('a session is built on the line\'s machine first, the movement\'s second, the plan\'s last', () => {
+  const b = T.programmeBlock('an4_glute');
+  const gym = { id: 'g1', name: 'Iron Works', machines: { seated_leg_curl: { use: 'lying_leg_curl' } }, lines: { 'an4|Hip Dominant Leg Press': { use: HS.id } } };
+  const out = T.applyGym(T.weekSessions(b, 1)[0].exercises, gym, [HS], b);
+  const by = (n) => out.find(e => e.sourceName === n);
+  assert.equal(by('Hip Dominant Leg Press').exerciseId, HS.id);
+  assert.equal(by('Hip Dominant Leg Press').station, 'line');
+  assert.equal(by('Seated Leg Curl').exerciseId, 'lying_leg_curl');
+  assert.equal(by('Seated Leg Curl').station, 'gym');
+  assert.equal(by('Romanian Deadlift (Barbell)').exerciseId, 'rdl');
+  assert.equal(T.lineTitle(b, by('Hip Dominant Leg Press'), [HS]), 'Hip Dominant Leg Press', 'his line stays on top');
+});
+
+test('the gym lists its answers by programme', () => {
+  const gym = { lines: { 'an4|Hip Dominant Leg Press': { use: HS.id }, 'an4|Seated Leg Curl': { asWritten: true } } };
+  const g = T.gymStations(gym, [HS]);
+  assert.equal(g.length, 1);
+  assert.equal(g[0].title, 'Alberto Nuñez Upper/Lower');
+  assert.deepEqual(g[0].rows.map(r => [r.line, r.name, r.asWritten]), [['Hip Dominant Leg Press', 'Hammer Strength leg press', false], ['Seated Leg Curl', null, true]]);
+});
+
+// ---- the workout -------------------------------------------------------------------------------
+
+function glutesToday(withGym) {
+  const block = T.programmeBlock('an4_glute', { startISO: A.Store.todayISO() });
+  const db = accountWith(block);
+  db.training.custom = [HS];
+  if (withGym) db.training.gyms = [{ id: 'g1', name: 'Iron Works', type: 'commercial', equipment: [], machines: {}, lines: {} }];
+  const session = T.weekSessions(block, 1)[0];
+  return { block, db, session };
+}
+function open(db, block, session) {
+  return mount(A.SessionPlayer, {
+    db, update(fn) { fn(db); }, showToast() {}, gym: (db.training.gyms || [])[0] || null,
+    sessionId: session.id, blockId: block.id, onExit() {},
+  });
+}
+
+test('the first time a machine line comes up, the card asks which machine, and the pick sticks', () => {
+  const { block, db, session } = glutesToday(true);
+  let ui = open(db, block, session);
+  try {
+    ui.click('Hip Dominant Leg Press');
+    assert.ok(ui.has('Which machine here?'), ui.text.slice(0, 600));
+    ui.click('Pick my machine');
+    assert.ok(ui.has('The plan says') && ui.has('Hammer Strength leg press'), 'your saved machine for this job is offered first');
+    ui.clickEl(ui.findEl('Hammer Strength leg press'));
+    assert.ok(ui.has('At Iron Works · Hammer Strength leg press'), 'named under his line: ' + ui.text.slice(0, 600));
+    assert.ok(!ui.has('Which machine here?') || ui.text.indexOf('Which machine here?') > ui.text.indexOf('Hammer Strength leg press'));
+  } finally { ui.unmount(); }
+  assert.equal(db.training.gyms[0].lines['an4|Hip Dominant Leg Press'].use, HS.id);
+  // Another session of the programme, another version even: it opens on the machine.
+  const quad = T.programmeBlock('an4_quad', { startISO: A.Store.todayISO() });
+  db.training.blocks = [quad];
+  const hip = T.weekSessions(quad, 1).find(s => s.exercises.some(e => e.sourceName === 'Hip Dominant Leg Press'));
+  ui = open(db, quad, hip);
+  try {
+    ui.click('Hip Dominant Leg Press');
+    assert.ok(ui.has('At Iron Works · Hammer Strength leg press'), ui.text.slice(0, 500));
+  } finally { ui.unmount(); }
+});
+
+test('"no particular one" is remembered, and with no gym saved the answer makes one', () => {
+  const { block, db, session } = glutesToday(false);
+  const ui = open(db, block, session);
+  try {
+    ui.click('Seated Leg Curl');
+    ui.click('No particular one');
+  } finally { ui.unmount(); }
+  assert.equal(db.training.gyms.length, 1);
+  assert.equal(db.training.gyms[0].name, 'My gym');
+  assert.deepEqual(Object.keys(db.training.gyms[0].lines), ['an4|Seated Leg Curl']);
+  assert.ok(db.training.gyms[0].lines['an4|Seated Leg Curl'].asWritten);
+});
+
+test('a new machine can be added from the sheet, with its maker one tap away', () => {
+  const { block, db, session } = glutesToday(true);
+  const ui = open(db, block, session);
+  try {
+    ui.click('Seated Leg Curl');
+    ui.click('Pick my machine');
+    ui.click('New machine');
+    assert.ok(ui.findEl('Life Fitness') && ui.findEl('Panatta'), 'the makers, as chips');
+  } finally { ui.unmount(); }
+});
+
+test('the preview says how many machines the workout will ask about', () => {
+  const { block, db, session } = glutesToday(true);
+  const ui = mount(A.SessionPreview, { db, update() {}, showToast() {}, session, block, onBack() {}, onStart() {} });
+  try {
+    assert.match(ui.text, /\d+ machines to pick at the gym: the workout asks which one you use, once/, ui.text.slice(0, 800));
+  } finally { ui.unmount(); }
+  // Answered, the preview names the machine under his line and stops counting it.
+  db.training.gyms[0].lines['an4|Hip Dominant Leg Press'] = { use: HS.id };
+  const again = mount(A.SessionPreview, { db, update() {}, showToast() {}, session, block, onBack() {}, onStart() {} });
+  try {
+    assert.ok(again.has('Hip Dominant Leg Press') && again.has('Hammer Strength leg press'), again.text.slice(0, 800));
+  } finally { again.unmount(); }
+});
+
+test('the gym lists its machines by programme, and "Ask me again" forgets one', () => {
+  const { db } = glutesToday(true);
+  db.training.gyms[0].lines = { 'an4|Hip Dominant Leg Press': { use: HS.id }, 'an4|Seated Leg Curl': { asWritten: true } };
+  db.training.prefs.currentGymId = 'g1';
+  const ui = mount(A.GymPicker, { db, update(fn) { fn(db); }, onClose() {}, onPicked() {} });
+  try {
+    ui.clickEl(Array.from(ui.host.querySelectorAll('span')).find(x => x.textContent === 'Edit'));
+    assert.ok(ui.has('Machines for Alberto Nuñez Upper/Lower'), ui.text.slice(0, 900));
+    assert.ok(ui.has('Hammer Strength leg press') && ui.has('No particular machine'));
+    ui.clickEl(ui.findEl('Hip Dominant Leg Press'));
+    ui.click('Ask me again');
+  } finally { ui.unmount(); }
+  assert.deepEqual(Object.keys(db.training.gyms[0].lines), ['an4|Seated Leg Curl']);
+});
+
+test('his barbell bridge and seated press are their own movements, not the nearest match', () => {
+  const lines = (k) => T.programmeOf(k).template.flatMap(d => d.exercises);
+  const bridge = lines('an4_glute').find(e => e.sourceName === 'Glute Bridge (Barbell)');
+  const press = lines('an4_arms').find(e => e.sourceName === 'Seated Anterior Delt Press');
+  assert.equal(T.byId(bridge.exerciseId).equipment, 'barbell');
+  assert.equal(press.exerciseId, 'seated_bb_ohp');
+});

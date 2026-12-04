@@ -282,7 +282,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     if (!session) return [];
     // The gym's own machines go in before anything is worked out from the rows, so the sets are
     // prefilled from what you did on THAT machine last time, not from the generic one on the plan.
-    return Training.applyGym((session.exercises || []).slice().sort((a, b) => a.order - b.order), gym, t.custom).map(e => {
+    return Training.applyGym((session.exercises || []).slice().sort((a, b) => a.order - b.order), gym, t.custom, block).map(e => {
       const pre = Training.prefillSets(e, t.logs, t.custom, preFor(e.exerciseId));
       return { id: e.id || null, exerciseId: e.exerciseId, target: e.target, sets: pre.sets, note: coachNote(pre), swap: pre.stalled ? e.exerciseId : null,
         choice: e.choice || null, alts: e.alts || null, technique: e.technique || null, planNote: e.planNote || null,
@@ -291,7 +291,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
         // from inside the gym as well as from the plan.
         baseExerciseId: e.baseExerciseId || null, basePlanNote: e.basePlanNote || null,
         // The author's own name for the line, shown while it is still his movement (lineTitle).
-        sourceName: e.sourceName || null, gymMapped: !!e.gymMapped,
+        sourceName: e.sourceName || null, gymMapped: !!e.gymMapped, station: e.station || null,
         warmups: e.warmups == null ? null : e.warmups, superset: e.supersetGroup || null };
     });
   })()));
@@ -783,6 +783,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       // machine is busy and you are on the dumbbells instead.
       technique: old.technique || null, warmups: old.warmups == null ? null : old.warmups,
       baseExerciseId: old.baseExerciseId, planNote: old.planNote, basePlanNote: old.basePlanNote,
+      sourceName: old.sourceName || null,
     };
     // Training owns what a replacement MEANS - what the way back is, and which note stops being
     // true - exactly as it does for a replacement made on the plan rather than in the gym.
@@ -836,6 +837,42 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     const reach = itemId ? Training.slotReach(block, session.id, itemId, session.week) : 0;
     const offer = gymOffer(gym, wasId, exId, t.custom);
     if (reach > 1 || offer) setSwapScope({ from: wasId, planId: items[ii].baseExerciseId || wasId, to: exId, week: session.week, reach: reach, itemId: itemId, offer: offer });
+  }
+  /* Which machine this line is done on at this gym (Training.rememberStation). Kept on the gym, so
+     it is asked once: by line, and for the movement in every other plan too unless this programme
+     uses the movement for two different lines. Today's row is rebuilt on the answer's own history,
+     unless a set is already in - then today stands and the answer starts next time. */
+  const [stationFor, setStationFor] = useState(null);
+  function pickStation(ii, useId) {
+    const row = items[ii];
+    if (!row) return;
+    const plan = Training.planMovement(row);
+    const own = useId && useId !== plan ? useId : null;
+    let said = null;
+    trainUpdate(update, (tr) => { said = Training.rememberStation(tr, block, row, own, { todayISO: dateISO }); });
+    const started = (row.sets || []).some(x => x.done);
+    if (!started && own !== (row.gymMapped ? row.exerciseId : null)) {
+      mutate(n => {
+        const back = row.gymMapped ? replacedRow(n[ii], plan) : n[ii];
+        const next = own ? replacedRow(back, own) : back;
+        n[ii] = Object.assign(next, { sourceName: row.sourceName || null, gymMapped: !!own, station: own ? 'line' : null });
+        if (!own) { n[ii].baseExerciseId = null; n[ii].basePlanNote = null; }
+      });
+    }
+    setStationFor(null);
+    const ex = own ? Training.byId(own, t.custom) : null;
+    const where = (said && said.gym && said.gym.name) || 'your gym';
+    if (showToast) showToast((own ? (ex ? ex.name : 'That') + ' is your ' + Training.lineTitle(block, row, t.custom) + ' at ' + where + '.'
+      : 'As written, at ' + where + '.') + (said && said.created ? ' Saved as a gym you can rename in Settings.' : '') + (started ? ' From your next session.' : ''));
+  }
+  // A line nobody answered this session is passed over once; twice and it stops asking.
+  function noteStationSkips(tr) {
+    const keys = items.filter(it => (it.sets || []).some(x => x.done) && Training.stationAsks(block, it, gym, t.custom, t.prefs.stationSkips))
+      .map(it => Training.stationSkipKey(gym, block, it));
+    if (!keys.length) return;
+    const sk = Object.assign({}, tr.prefs.stationSkips);
+    keys.forEach(k => { sk[k] = (sk[k] || 0) + 1; });
+    tr.prefs = Object.assign({}, tr.prefs, { stationSkips: sk });
   }
   /* ---- reordering ----
      Everything that changes the order goes through applyOrder, given the new order as a list of row
@@ -991,6 +1028,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   function finish() {
     const facts = signOffFacts();
     trainUpdate(update, (tr, d) => {
+      if (!past && block) noteStationSkips(tr);
       // The session is over, so the countdown into its next set is too.
       if (tr.restRun && tr.restRun.logId === logId) delete tr.restRun;
       /* And so is the pointer that says you are in one. It used to be dropped by `closeSession`,
@@ -1421,6 +1459,40 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
                       </span>
                       {!locked && (
                         <button onClick={() => setSlotFor(ii)} className="shrink-0 px-1" aria-label={'Change the kit for ' + Training.slotOf(it.slot.key).name}
+                          style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Change</button>
+                      )}
+                    </div>
+                  );
+                })()}
+                {/* Which machine, the first time this line comes up at this gym. Only for kit that
+                    differs gym to gym (Training.stationAsks), never blocking: log without answering
+                    and it asks again next time, twice at most. */}
+                {!past && block && Training.stationAsks(block, it, gym, t.custom, t.prefs.stationSkips) && (
+                  <div className="mb-3 p-3" style={{ background: 'var(--sunk)' }}>
+                    <div className="text-[15px] mb-1" style={{ fontWeight: 700 }}>Which machine here?</div>
+                    <div className="text-[13px] mb-2 leading-snug" style={{ color: 'var(--muted)' }}>
+                      Pick the exact one you use{gym ? ' at ' + gym.name : ''}, so every session's numbers are on the same machine. Asked once.
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={() => setStationFor(ii)} className="pixel-box px-3 text-[14px]"
+                        style={{ minHeight: 44, background: 'var(--card)', fontWeight: 700 }}>Pick my machine</button>
+                      <button type="button" onClick={() => pickStation(ii, null)} className="px-2 text-[13px]"
+                        style={{ minHeight: 44, color: 'var(--link)', fontWeight: 600 }}>No particular one</button>
+                    </div>
+                  </div>
+                )}
+                {it.gymMapped && (() => {
+                  const st = Training.byId(it.exerciseId, t.custom);
+                  const title = Training.lineTitle(block, it, t.custom);
+                  if (!st || st.name === title) return null;
+                  const locked = (it.sets || []).some(x => x.done);
+                  return (
+                    <div className="flex items-center gap-2 mb-2 text-[13px]" style={{ minHeight: 32 }}>
+                      <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--muted)' }}>
+                        {gym ? 'At ' + gym.name : 'Your machine'} · <span style={{ color: 'var(--text2)', fontWeight: 600 }}>{st.name}</span>
+                      </span>
+                      {!locked && (
+                        <button onClick={() => setStationFor(ii)} className="shrink-0 px-1" aria-label={'Change the machine for ' + title}
                           style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Change</button>
                       )}
                     </div>
@@ -2136,6 +2208,10 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
           where={past || !session ? null : 'Changes this session and the rest of ' + ((block && block.name) || 'the programme') + ' from this week.'}
           onPick={(id, remember) => pickSlot(slotFor, id, remember)} onClose={() => setSlotFor(null)} />
       )}
+      {stationFor != null && items[stationFor] && (
+        <StationSheet db={db} update={update} block={block} line={items[stationFor]} gym={gym}
+          onPick={(id) => pickStation(stationFor, id)} onClose={() => setStationFor(null)} />
+      )}
       {swapping != null && (
         <ExercisePicker db={db} update={update} title="Replace movement"
           basedOn={items[swapping] && items[swapping].exerciseId}
@@ -2768,7 +2844,69 @@ function ExercisePicker({ db, update, onPick, onClose, title, basedOn, seed, off
 
 // A user-invented movement still has to say what it trains, or it would sit in the plan
 // contributing nothing and quietly making the coverage audit wrong.
-function CustomExercise({ db, update, initialName, basedOn, onDone, onClose }) {
+/* ---- which machine, for one line, at this gym ----------------------------------------------------
+   The fastest path to "exactly this machine": the ones you have already saved that do this job,
+   what you use for the same line at your other gyms, the library's own versions of it, or the
+   machine in front of you, saved now with its brand and units. See design-plans/41. */
+const STATION_BRANDS = ['Hammer Strength', 'Life Fitness', 'Technogym', 'Cybex', 'Matrix', 'Prime', 'Panatta', 'Gym80', 'Hoist', 'Nautilus', 'Atlantis'];
+function StationSheet({ db, update, block, line, gym, onPick, onClose }) {
+  const t = tdb(db);
+  const [adding, setAdding] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const plan = Training.byId(Training.planMovement(line), t.custom);
+  const planId = plan ? plan.id : line.exerciseId;
+  const title = Training.lineTitle(block, Object.assign({}, line, { exerciseId: planId, baseExerciseId: null, gymMapped: false }), t.custom);
+  // The job's family: the movement, its parent, and every version of either.
+  const root = plan ? (plan.variantOf || plan.id) : planId;
+  const family = [planId, root].concat(Training.variantsOf(root, t.custom).map(v => v.id));
+  const inFamily = (ex) => !!ex && (family.indexOf(ex.id) !== -1 || family.indexOf(ex.variantOf) !== -1
+    || family.indexOf(Training.baseOf ? Training.baseOf(ex.id, t.custom) : ex.variantOf) !== -1);
+  const mine = Training.yourExercises(t.custom, t.logs).filter(r => r.ex.id !== planId && inFamily(r.ex));
+  const key = Training.lineKey(block, line);
+  const elsewhere = Training.stationElsewhere(t.gyms, gym && gym.id, key, t.custom).filter(x => !mine.some(r => r.ex.id === x.id));
+  const library = family.map(id => Training.byId(id, t.custom)).filter((ex, i, a) => ex && !ex.custom && ex.id !== planId
+    && Training.STATION_KIT.indexOf(ex.equipment) !== -1 && a.findIndex(y => y && y.id === ex.id) === i);
+  const current = line.gymMapped ? line.exerciseId : null;
+  const mark = (id) => id === current ? 'Current choice' : null;
+  return (
+    <Sheet title="Which machine?" onClose={onClose} z={85}>
+      <div className="text-[13px] -mt-2 leading-snug" style={{ color: 'var(--muted)' }}>
+        The plan says <span style={{ color: 'var(--text2)', fontWeight: 600 }}>{title}</span>. Pick the one you load{gym ? ' at ' + gym.name : ''}: its own numbers are what you will beat next time.
+      </div>
+      {mine.length > 0 && (
+        <Section title="Yours" className="!mb-0">
+          {mine.slice(0, 6).map(r => (
+            <Row key={r.ex.id} title={r.ex.name} sub={[r.ex.brand && r.ex.name.toLowerCase().indexOf(r.ex.brand.toLowerCase()) === -1 ? r.ex.brand : null, mark(r.ex.id)].filter(Boolean).join(' · ') || null}
+              onClick={() => onPick(r.ex.id)} />
+          ))}
+        </Section>
+      )}
+      {elsewhere.length > 0 && (
+        <Section title="At your other gyms" className="!mb-0">
+          {elsewhere.map(x => {
+            const ex = Training.byId(x.id, t.custom);
+            return <Row key={x.gym.id + x.id} title={ex.name} sub={'Your ' + title + ' at ' + x.gym.name} onClick={() => onPick(x.id)} />;
+          })}
+        </Section>
+      )}
+      <Section title="Add the one in front of you" className="!mb-0">
+        <Row title="New machine" sub="Its brand, and how its weight reads, so the numbers are honest" onClick={() => setAdding(true)} />
+        {library.length > 0 && library.slice(0, 4).map(ex => (
+          <Row key={ex.id} title={ex.name} sub={mark(ex.id) || 'A standard version'} onClick={() => onPick(ex.id)} />
+        ))}
+        <Row title="Search everything" sub="Any movement or machine you have saved" onClick={() => setSearching(true)} />
+      </Section>
+      <button type="button" onClick={() => onPick(null)} className="w-full text-[13px] text-center" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>
+        No particular machine: {plan ? plan.name.toLowerCase() : 'as written'}
+      </button>
+      {adding && <CustomExercise db={db} update={update} basedOn={planId} brandChips onDone={(id) => { setAdding(false); onPick(id); }} onClose={() => setAdding(false)} />}
+      {searching && <ExercisePicker db={db} update={update} title={'Your ' + title} basedOn={planId} z={87}
+        onPick={(id) => { setSearching(false); onPick(id); }} onClose={() => setSearching(false)} />}
+    </Sheet>
+  );
+}
+
+function CustomExercise({ db, update, initialName, basedOn, onDone, onClose, brandChips }) {
   const t0 = tdb(db);
   const gym = currentGym(db);
   // What it is LIKE. A variation arrives with this answered; a brand-new movement can answer it now,
@@ -2847,6 +2985,15 @@ function CustomExercise({ db, update, initialName, basedOn, onDone, onClose }) {
       <Field label="Name"><TextInput value={name} onChange={e => typeName(e.target.value)} placeholder="What do you call it?" /></Field>
       <Field label="Brand" hint="If the machine has a maker, so the same one is not saved twice.">
         <TextInput value={brand} onChange={e => { setBrand(e.target.value); setBrandTouched(true); setTwin(null); }} placeholder="Hammer Strength, Hoist, Prime…" />
+        {/* Standing in front of it, the maker is on the frame: one tap rather than typing it. */}
+        {brandChips && (
+          <div className="flex flex-wrap gap-1.5 mt-2" role="group" aria-label="Common makers">
+            {STATION_BRANDS.map(b => (
+              <button key={b} type="button" onClick={() => { setBrand(b); setBrandTouched(true); setTwin(null); }}
+                aria-pressed={brand === b} className={'ms-chip' + (brand === b ? ' on' : '')}>{b}</button>
+            ))}
+          </div>
+        )}
       </Field>
       {guess && (
         <Row title={'Looks like ' + guess.name} sub="Take its muscles, kit and warm-up from it" onClick={() => chooseLike(guess.id)} />

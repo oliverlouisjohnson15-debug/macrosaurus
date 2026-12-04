@@ -934,7 +934,8 @@ function SessionPreview({ db, update, showToast, session, block, onBack, onStart
   // One body, wherever a movement lives, so a main lift opened as a full card and an accessory read
   // as a single line still say the same things about themselves in the same words.
   function movementBody(it, code) {
-    const useId = Training.atGym(it.exerciseId, gymNow, t.custom);
+    // The machine this LINE is done on here (Training.stationFor), not just the movement's.
+    const useId = block ? Training.stationFor(block, it, gymNow, t.custom).id : Training.atGym(it.exerciseId, gymNow, t.custom);
     const ex = Training.byId(useId, t.custom);
     // A grip you have never used has no history of its own, and a blank row on the way into a
     // session is worse than useless when the number you want is sitting under the movement it
@@ -947,6 +948,9 @@ function SessionPreview({ db, update, showToast, session, block, onBack, onStart
         <span className="pf text-[11px] shrink-0 w-6 mt-0.5" style={{ color: 'var(--accent-ink)' }}>{code}</span>
         <span className="min-w-0 flex-1">
           <span className="block text-[13.5px] font-bold leading-tight">{Training.lineTitle(block, it, t.custom, useId)}</span>
+          {useId !== it.exerciseId && ex && Training.lineTitle(block, it, t.custom, useId) !== ex.name && (
+            <span className="block text-[12px] mt-0.5 truncate" style={{ color: 'var(--text2)' }}>{gymNow ? 'At ' + gymNow.name : 'Yours'} · {ex.name}</span>
+          )}
           <span className="block text-[11px] tnum mt-1" style={{ color: 'var(--muted)' }}>
             {Training.setsLabel(it.target)} x {Training.repLabel(it.target)} &middot; {it.target.rir} RIR
             {it.target.tempo ? ' · ' + it.target.tempo + ' tempo' : ''}
@@ -977,7 +981,7 @@ function SessionPreview({ db, update, showToast, session, block, onBack, onStart
   // cards read as eight decisions; five accessory ROWS read as a list you skim once and trust, which
   // is closer to how anybody actually treats the last five things on a leg day.
   function accessoryRow(it) {
-    const useId = Training.atGym(it.exerciseId, gymNow, t.custom);
+    const useId = block ? Training.stationFor(block, it, gymNow, t.custom).id : Training.atGym(it.exerciseId, gymNow, t.custom);
     return (
       <span className="flex items-center justify-between gap-3 min-w-0 flex-1">
         <span className="min-w-0 truncate text-[13px] font-semibold">{Training.lineTitle(block, it, t.custom, useId)}</span>
@@ -1010,6 +1014,15 @@ function SessionPreview({ db, update, showToast, session, block, onBack, onStart
         </div>
       )}
 
+      {/* Said once, before the gym, so the question on the cards is not a surprise. */}
+      {!log && block && (() => {
+        const n = Training.stationQuestions(block, live, gymNow, t.custom, t.prefs.stationSkips);
+        return n > 0 ? (
+          <div className="text-[13px] mb-4 leading-snug" style={{ color: 'var(--muted)' }}>
+            {n === 1 ? 'One machine' : n + ' machines'} to pick at the gym: the workout asks which one you use, once, so your numbers stay on the same machine.
+          </div>
+        ) : null;
+      })()}
       {log && (
         <Card className="p-4 mb-4" style={{ background: 'color-mix(in srgb, var(--good) 12%, var(--surface2))' }}>
           <div className="text-[12px] leading-snug">

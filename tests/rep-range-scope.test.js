@@ -42,7 +42,7 @@ test('at the gym: the card\'s sets and reps open the sheet; Today only leaves th
   const { ui, b } = pullDay();
   try {
     // Hammer curl is third on Pull; open it, then its prescription.
-    ui.clickEl(Array.from(ui.host.querySelectorAll('button')).find(x => /Hammer curl/.test(x.textContent) && x.textContent.length < 80));
+    ui.clickEl(Array.from(ui.host.querySelectorAll('button')).find(x => /hammer curl/i.test(x.textContent) && x.textContent.length < 80));
     ui.clickEl(ui.host.querySelector('[aria-label^="Change sets and reps"]'));
     assert.ok(ui.findEl('Rest of programme'), 'the sheet asks how far: ' + ui.text.slice(-400));
     ui.clickEl(ui.findEl('10–15'));
@@ -53,7 +53,7 @@ test('at the gym: the card\'s sets and reps open the sheet; Today only leaves th
 test('at the gym: Rest of programme carries the new range into every week still to come', () => {
   const { ui, b } = pullDay();
   try {
-    ui.clickEl(Array.from(ui.host.querySelectorAll('button')).find(x => /Hammer curl/.test(x.textContent) && x.textContent.length < 80));
+    ui.clickEl(Array.from(ui.host.querySelectorAll('button')).find(x => /hammer curl/i.test(x.textContent) && x.textContent.length < 80));
     ui.clickEl(ui.host.querySelector('[aria-label^="Change sets and reps"]'));
     ui.clickEl(ui.findEl('Rest of programme'));
     assert.ok(ui.has('from this week on'));

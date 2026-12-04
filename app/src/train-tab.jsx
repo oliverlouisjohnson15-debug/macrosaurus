@@ -942,7 +942,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
                     if (!items.length) return (next.session.exercises || []).length + ' movements';
                     const style = Training.styleOf(block.style);
                     const lead = items[0];
-                    const leadEx = Training.byId(Training.atGym(lead.exerciseId, homeGym, t.custom), t.custom);
+                    const leadEx = Training.byId(Training.stationFor(block, lead, homeGym, t.custom).id, t.custom);
                     const effort = style.toFailure
                       ? ((lead.target.rirLast == null ? lead.target.rir : lead.target.rirLast) > 0
                         ? 'stopping short this week'

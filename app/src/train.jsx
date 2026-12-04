@@ -2063,6 +2063,8 @@ function GymEditor({ gym, db, update, onSave, onDelete, onClose }) {
   const usedIds = Object.keys(machines).filter(id => machines[id] && machines[id].use);
   const loadOnly = Object.keys(machines).filter(id => machines[id] && machines[id].load && !usedIds.some(u => machines[u].use === id));
   const [mrow, setMrow] = useState(null);       // plan movement id whose options are open
+  const [srow, setSrow] = useState(null);       // a programme line's answer, open
+  const stations = live ? Training.gymStations(live, t.custom) : [];
   const [munits, setMunits] = useState(null);   // id of the movement whose units are being changed
   const nameOf = (id) => (Training.byId(id, t && t.custom) || {}).name || id;
   function editMachine(id, fn) {
@@ -2151,6 +2153,20 @@ function GymEditor({ gym, db, update, onSave, onDelete, onClose }) {
           </Field>
         )}
 
+        {/* Every line a programme asked about here, as you answered it, grouped by programme. */}
+        {gym && db && update && stations.length > 0 && stations.map(group => (
+          <Field key={group.title} label={'Machines for ' + group.title} hint="Picked in your workouts. Forget one and the next session asks again.">
+            <div className="flex flex-col gap-2">
+              {group.rows.map(r => (
+                <button key={r.key} onClick={() => setSrow(r)} className="pixel-box p-3 text-left" style={{ background: 'var(--surface2)' }}>
+                  <span className="block text-[13px] font-semibold">{r.line}</span>
+                  <span className="block text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>{r.asWritten ? 'No particular machine' : r.name}</span>
+                </button>
+              ))}
+            </div>
+          </Field>
+        ))}
+
         <div className="flex gap-2 mt-1">
           <Btn kind="ghost" className="flex-1" onClick={onClose}>Cancel</Btn>
           <Btn className="flex-1" onClick={() => onSave({
@@ -2174,6 +2190,14 @@ function GymEditor({ gym, db, update, onSave, onDelete, onClose }) {
             { label: 'Stop using it here', sub: nameOf(mrow) + ' goes back to being what the plan says.', danger: true,
               onClick: () => editMachine(mrow, (m) => { if (m[mrow]) delete m[mrow].use; }) },
           ]} />
+      )}
+      {srow && (
+        <ActionSheet kicker={'At ' + live.name} title={srow.line} onClose={() => setSrow(null)}
+          actions={[
+            !srow.asWritten && srow.use && { label: 'Machine units', sub: 'kg, lb, pins or plates, and the smallest jump', onClick: () => setMunits(srow.use) },
+            { label: 'Ask me again', sub: 'Forgets ' + (srow.asWritten ? 'the answer' : srow.name) + ' for this line. Your logged sets are kept.', danger: true,
+              onClick: () => trainUpdate(update, (tr) => { Training.forgetStation((tr.gyms || []).filter(g => g.id === live.id)[0], srow.key); }) },
+          ].filter(Boolean)} />
       )}
       {munits && (
         <MachineUnitsSheet name={nameOf(munits)} where={live.name}
