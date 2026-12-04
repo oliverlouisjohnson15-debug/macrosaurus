@@ -18249,9 +18249,8 @@ function CoachingScreen({ db, update, onBack }) {
 // week?"), so they share a screen with a real heading between them.
 function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
   const [commit, tick] = useCommit(update);
-  // The weekday tile being edited. Tapping a day used to step it through high -> low -> normal,
-  // which made clearing a high day two taps and the first one turned it low; now a tap picks the
-  // day and the three kinds are laid out under the row, named, with that day's macros beside them.
+  // The WEEKDAY being edited (0 = Sunday), picked from the chart or from a date in the row below.
+  // A tap picks the day and its five levels are laid out under the chart, each with its number.
   const [selDay, setSelDay] = useState(null);
   const p = db.profile, base = currentTargets(db);
   // A declared window (see WeekAheadFlow) bends specific DATES; the standing rhythm repeats by
@@ -18341,47 +18340,9 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
     const wk = E.cyclingWeek(cfg, base.kcal, E.kcalFloor(p));
     return [1, 2, 3, 4, 5, 6, 0].map(d => ({ d, delta: wk ? wk.deltas[d] : 0, lv: wk ? wk.levels[d] : 0 }));
   };
-  const MiniWeek = ({ days }) => {
-    const top = Math.max(1, ...days.map(x => Math.abs(x.delta)));
-    return <span className="flex items-end gap-[2px] h-[22px] mb-1" aria-hidden="true">{days.map(x => {
-      const h = 11 + Math.round((x.delta / top) * 10);
-      return <span key={x.d} style={{ width: 6, height: Math.max(2, h), background: x.lv > 0 ? 'var(--accent)' : x.lv < 0 ? 'var(--carb)' : 'var(--muted)', opacity: x.lv ? 1 : 0.55 }} />;
-    })}</span>;
-  };
   const spread = (() => { const pd = pendingCyclingChange(db, cyc, Store.todayISO(), cycWindowStart(db)); return pd ? pd.spreadKcal : 0; })();
-  return (<SubScreen title="Weekly shape" onBack={onBack} intro="Shape how your calories sit across the week, and how an off day evens back out. Same weekly total either way.">
+  return (<SubScreen title="Weekly shape" onBack={onBack} intro="Move calories between days to fit your week. The week's total stays the same.">
     <SavedFlash tick={tick} />
-    <SubHead>Shape your week</SubHead>
-    {/* These set the standing WEEKDAY rhythm, which app.jsx deliberately switches off while a
-        declared window runs (see effectiveTarget: one shape per day). Sitting live and highlighted
-        above a strip they were not driving, they read as the control for it - so "Custom" was lit
-        up while the days below it answered to the trip's dates, and tapping a preset changed
-        nothing on screen. They stay reachable, because setting up the rhythm you are coming back to
-        is a fair thing to do from here; they just no longer pretend to be in charge of the row. */}
-    <div className={`grid grid-cols-2 gap-2${windowLive ? ' opacity-50' : ''}`}>{PLAN_PRESETS.map(pr => {
-      // Six presets in a two-wide grid: Custom takes the last row to itself rather than leaving a hole.
-      const off = pr.id === 'match' && !trainShape;
-      const mw = presetWeek(pr);
-      return <button key={pr.id} onClick={() => pickPreset(pr.id)} disabled={off} aria-disabled={off} aria-pressed={activePreset === pr.id}
-        className={`pixel-box py-2 px-2 text-[13px] flex flex-col items-center justify-center ${pr.id === 'custom' ? 'col-span-2 ' : ''}${activePreset === pr.id ? 'bg-white text-black font-bold' : 'bg-[#1E1E22] text-[#C9C9CF]'}`}
-        style={Object.assign({ minHeight: 48 }, off ? { opacity: 0.45, cursor: 'default' } : null)}>{mw && <MiniWeek days={mw} />}<span className="leading-tight">{pr.label}</span></button>;
-    })}</div>
-    <div className="text-[11px] text-[var(--muted)] mt-2 leading-snug">
-      {activePreset === 'match' && trainShape
-        ? 'Following your training block: the days you train are high, your rest days pay for them. Change the block and this follows it.'
-        : trainShape
-          ? 'Match my training makes the days your block trains high and its rest days low, and keeps following it.'
-          : 'Match my training needs a running training block, so it knows which days you train and which you rest.'}
-    </div>
-    {stripWindow && <div className="text-[11px] text-[var(--muted)] mt-2 leading-snug">
-      {windowLive
-        ? <>Not in force while you're away: your trip is the shape until {fmtShortDay(shiftISO(settleEnd || stripWindow.end, 1))}. This is the rhythm you come back to.</>
-        : <>In force until {fmtShortDay(stripWindow.start)}, when your trip takes over as the shape until {fmtShortDay(shiftISO(settleEnd || stripWindow.end, 1))}.</>}
-    </div>}
-    {/* ONE strip for the week, always. A day is shaped either by the standing rhythm or by a declared
-        window, and which one is a detail of the maths, not something to make somebody hold in their
-        head: the row shows what each day actually comes to, and tapping a day edits whatever is
-        shaping it. Being away changes the numbers and the sentence above them, not the controls. */}
     {base && (() => {
       const dow = (iso) => new Date(iso + 'T00:00:00').getDay();
       // A settling day belongs to the trip's shape as much as a day away does: it is one of the days
@@ -18431,7 +18392,7 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
           return setWindowShape({ highDays: hi.includes(iso) ? hi.filter(x => x !== iso) : hi.concat([iso]).sort() });
         }
         if (w) return;
-        setSelDay(selDay === iso ? null : iso);
+        setSelDay(selDay === dow(iso) ? null : dow(iso));
       };
       const boostPct = stripWindow
         ? Math.round((stripWindow.deltaPct == null ? 0.25 : stripWindow.deltaPct) * 100)
@@ -18527,223 +18488,293 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
           + (t0.carry < 0 ? 'comes down ' : 'goes up ') + Math.abs(Math.round(t0.carry))
           + ' until your next check-in. Turn evening out off below and every day is your target.' + openToday;
       })();
-      return (<div className="mt-3">
-        <div className="text-[11px] text-[var(--muted)] mb-2 leading-snug">
-          {windowLive
-            ? 'Tap a day to make it a big one. The rest come down to keep the total the same.'
-            : 'Tap a day to set how it runs: very low to very high.'}
-          {eaten.length ? ' The greyed days have been eaten: they keep the numbers they ran under, so nothing you do here can move them.' : ''}
-          {stripWindow ? (windowLive ? ' You\'re ' : ' You\'ll be ') + stripWindow.label.toLowerCase() + ' ' + fmtRange(stripWindow.start, stripWindow.end)
-            + ', at ' + (E.planRate(stripWindow, p) === 0 ? 'maintenance' : E.planRate(stripWindow, p) + ' kg a week')
-            + ', and the bill for any big day can be spread as far as your weigh-in on '
-            + new Date(shiftISO((settleEnd || stripWindow.end), 1) + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long' }) + '.' : ''}
+      // ---- the weekday rhythm, as one week of bars (design-plans/42/01) ----
+      // The hero is YOUR USUAL WEEK, Monday first: the rhythm itself, before evening out or a trip.
+      // The dated row further down is the same week as it actually lands. Two questions ("how do I
+      // want my week?" and "what is this week coming to?"), two views, each saying one thing.
+      const floorK = E.kcalFloor(p);
+      const wkR = E.cyclingWeek(cyc, base.kcal, floorK);
+      const ORDER = [1, 2, 3, 4, 5, 6, 0];
+      const usual = (d) => base.kcal + (wkR ? wkR.deltas[d] : 0);
+      const lvR = (d) => E.cyclingLevel(cyc, d);
+      const weekTotal = ORDER.reduce((a, d) => a + usual(d), 0);
+      const kAll = ORDER.map(usual);
+      // Bars are drawn on a floor of about half the usual day, so a +15% day reads as taller without
+      // the chart pretending a normal day is nearly empty.
+      const yLo = Math.min(base.kcal * 0.55, Math.min(...kAll) * 0.85), yHi = Math.max(...kAll, base.kcal) * 1.02;
+      const CH = 104;
+      const yOf = (k) => Math.max(6, Math.round(((k - yLo) / Math.max(1, yHi - yLo)) * CH));
+      const fmtK = (n) => Math.round(n).toLocaleString('en-GB');
+      const sgnK = (n) => (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.abs(Math.round(n));
+      const pickWeekday = (d) => setSelDay(selDay === d ? null : d);
+      const priceAt = (d, lv) => {
+        const wk = E.cyclingWeek(Object.assign({}, cyc, setDayLevel(cyc, d, lv)), base.kcal, floorK);
+        return wk ? wk.deltas[d] : 0;
+      };
+      const rhythmNote = (() => {
+        const wk = wkR;
+        if (!wk) return null;
+        const idx = k => [0, 1, 2, 3, 4, 5, 6].filter(d => wk.kinds[d] === k);
+        const of = k => idx(k).map(d => DOW_FULL[d]);
+        const hs = of('high'), ls = of('low');
+        const pl = (a, one, many) => a.length === 1 ? one : many;
+        // Days at different levels move by different amounts, so a single "each" stops being true:
+        // then every day is named with its own figure.
+        const uneven = k => new Set(idx(k).map(d => wk.deltas[d])).size > 1;
+        const each = k => listOf(idx(k).map(d => DOW_FULL[d] + ' ' + Math.abs(wk.deltas[d])));
+        let note;
+        if (hs.length && !ls.length) {
+          note = (uneven('high') ? each('high') + ' kcal up: ' + pl(hs, 'it is', 'they are') + ' paid for' : listOf(hs) + ' ' + pl(hs, 'is', 'are') + ' paid for')
+            + ' by every other day, ' + Math.abs(wk.normalShare) + ' kcal each.';
+        } else if (hs.length) {
+          note = uneven('low')
+            ? each('low') + ' kcal down pays for ' + listOf(hs) + '.'
+            : listOf(ls) + ' ' + pl(ls, 'pays', 'pay') + ' for ' + listOf(hs) + ', giving up ' + wk.lowGive + ' kcal' + pl(ls, '', ' each') + '.';
+          if (wk.normalShare < 0) note += (wk.lowCapped
+            ? ' That is as far as a low day goes, so your normal days chip in ' + Math.abs(wk.normalShare) + ' kcal each. Add a low day, or let them go deeper below, to leave the normal days alone.'
+            : ' That takes ' + pl(ls, 'it', 'them') + ' to your floor, so your normal days chip in ' + Math.abs(wk.normalShare) + ' kcal each.');
+          else note += ' Your other days stay on your usual ' + base.kcal + ' kcal.';
+        } else {
+          note = (uneven('low') ? each('low') + ' kcal down' : listOf(ls) + ' ' + pl(ls, 'comes', 'come') + ' down ' + wk.lowGive + ' kcal')
+            + ', and your other days go up ' + wk.normalShare + ' each to make up for ' + pl(ls, 'it', 'them') + '.';
+        }
+        const short = idx('high').filter(d => wk.deltas[d] < wk.asked[d] - 1);
+        const warn = short.length ? (() => {
+          const d0 = short[0], got = Math.round(wk.deltas[d0] / base.kcal * 100), want = Math.round(wk.asked[d0] / base.kcal * 100);
+          return 'The high days land short (' + DOW_FULL[d0] + ' at +' + got + '% rather than +' + want + '%): that is everything the other days can give before your floor.';
+        })() : null;
+        return { note, warn };
+      })();
+      const anyLv = (v) => [0, 1, 2, 3, 4, 5, 6].some(d => lvR(d) === v);
+      const anyHigh = anyLv(1) || anyLv(2), anyLow = anyLv(-1) || anyLv(-2);
+      const mixed = cyc.enabled && (cyc.highDays || []).length > 0;
+      const lowVal = Math.round((cyc.lowPct != null ? +cyc.lowPct : mixed ? Math.min(0.35, 2 * cyc.deltaPct) : cyc.deltaPct) * 100);
+      const bigVal = Math.round(E.highPctAt(cyc, 2) * 100);
+      const fatShare = +cyc.lowFatShare > 0;
+      const tripBig = !!stripWindow && strip.some(d => winOn(d) && isHigh(d));
+
+      const hero = (
+        <div className={windowLive ? 'opacity-50' : ''}>
+          <Hero className="px-3 pt-3 pb-3">
+            <div className="flex items-baseline justify-between gap-2 px-1 mb-2">
+              <h2 className="text-[15px]" style={{ fontWeight: 700 }}>Your usual week</h2>
+              <span className="text-[13px] shrink-0" style={{ color: 'var(--muted)' }}>
+                <span className="num text-[14px]" style={{ color: 'var(--text)' }}>{fmtK(weekTotal)}</span> kcal a week
+              </span>
+            </div>
+            {/* Seven columns. Height is the day's number; a solid ink bar is a day you set, a pale one
+                is a day the week moved to balance it, and it says by how much. The dashed line is your
+                usual day. Every column is one tap target, the whole height of the chart. */}
+            <div className="relative" role="group" aria-label="Your usual week, Monday to Sunday">
+              <div aria-hidden="true" className="absolute left-0 right-0 pointer-events-none"
+                style={{ top: 18 + CH - yOf(base.kcal), borderTop: '2px dashed var(--hairline-strong)' }} />
+              <div className="grid grid-cols-7 gap-1">{ORDER.map(d => {
+                const lv = lvR(d), k = usual(d), set = lv !== 0, moved = !set && wkR ? wkR.deltas[d] : 0;
+                const sel = selDay === d, isToday = dow(today) === d;
+                return (<button key={d} type="button" onClick={() => pickWeekday(d)}
+                  aria-label={'Every ' + DOW_FULL[d] + ': ' + dayLevelOf(lv).l.toLowerCase() + ', ' + fmtK(k) + ' kcal'}
+                  aria-pressed={sel}
+                  className="flex flex-col items-center pt-0.5 pb-1.5"
+                  style={{ background: sel ? 'var(--sunk)' : 'transparent', boxShadow: sel ? '0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border)' : 'none' }}>
+                  <span className="h-[16px] text-[11px] leading-[16px] tnum whitespace-nowrap" style={{ color: set ? 'var(--text)' : 'var(--muted)', fontWeight: set ? 700 : 400 }}>
+                    {set ? dayLevelOf(lv).g : moved ? sgnK(moved) : ''}
+                  </span>
+                  <span className="w-full flex items-end justify-center" style={{ height: CH }} aria-hidden="true">
+                    <span style={{ width: '62%', height: yOf(k), background: set ? 'var(--text)' : 'var(--muted)', opacity: set ? 1 : 0.32, transition: 'height .18s ease-out' }} />
+                  </span>
+                  <span className="text-[12px] mt-1.5" style={{ fontWeight: isToday ? 700 : 600, color: 'var(--text)', textDecoration: isToday ? 'underline' : 'none', textUnderlineOffset: 3 }}>{DOW[d]}</span>
+                  <span className="num text-[11px] mt-0.5" style={{ color: set ? 'var(--text)' : 'var(--muted)' }}>{Math.round(k)}</span>
+                </button>);
+              })}</div>
+            </div>
+            {/* The picked day: what it comes to, and all five steps priced before you choose one. */}
+            <div className="mt-3 pt-3 px-1" style={{ borderTop: '1px solid var(--hairline)' }}>
+              {selDay == null
+                ? <div className="text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>Tap a day to set how it runs, from very low to very high.</div>
+                : (() => {
+                  const d = selDay, cur = lvR(d), k = usual(d);
+                  const m = E.applyKcalDelta(base, k - base.kcal);
+                  return <>
+                    <div className="flex items-baseline justify-between gap-2 mb-2">
+                      <span className="text-[15px]" style={{ fontWeight: 600 }}>Every {DOW_FULL[d]}</span>
+                      <span className="text-[12px] tnum" style={{ color: 'var(--muted)' }}>{fmtK(k)} kcal · P {Math.round(m.protein_g)} · C {Math.round(m.carbs_g)} · F {Math.round(m.fat_g)}</span>
+                    </div>
+                    <div className="flex gap-[3px] p-[3px] m-[2px]" role="radiogroup" aria-label={'How every ' + DOW_FULL[d] + ' runs'}
+                      style={{ background: 'var(--card)', boxShadow: '0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border)' }}>
+                      {DAY_LEVELS.map(o => {
+                        const on = cur === o.v, dd = priceAt(d, o.v);
+                        return <button key={o.v} type="button" role="radio" aria-checked={on} onClick={() => setCyc(setDayLevel(cyc, d, o.v))}
+                          className="flex-1 px-0.5 py-1 flex flex-col items-center justify-center leading-tight"
+                          style={{ minHeight: 52, background: on ? 'var(--seg-on)' : 'transparent', color: on ? 'var(--seg-on-text)' : 'var(--text2)' }}>
+                          <span className="text-[12px]" style={{ fontWeight: 600 }}>{o.l}</span>
+                          <span className="text-[11px] tnum" style={{ opacity: on ? 1 : 0.85 }}>{sgnK(dd)}</span>
+                        </button>;
+                      })}
+                    </div>
+                  </>;
+                })()}
+            </div>
+          </Hero>
+          {rhythmNote && <p className="text-[13px] leading-snug -mt-3 mb-2" style={{ color: 'var(--text2)' }}>{rhythmNote.note}</p>}
+          {rhythmNote && rhythmNote.warn && <p className="text-[13px] leading-snug mb-2" style={{ color: 'var(--warn-ink)' }}>{rhythmNote.warn}</p>}
+          {windowLive && <p className="text-[13px] leading-snug mb-2" style={{ color: 'var(--muted)' }}>
+            Not in force while you're away: your trip is the shape until {fmtShortDay(shiftISO(settleEnd || stripWindow.end, 1))}. This is the week you come back to.
+          </p>}
         </div>
-        <div className="grid grid-cols-7 gap-1">{eaten.concat(strip).map(iso => {
-          // A day behind you is not a control. It is dimmed, it does not take a tap, and it carries
-          // the number it was actually set - so watching the days ahead move around it is the proof
-          // that nothing reached back.
-          const past = iso < today;
-          const on = past ? ranHigh(iso) : isHigh(iso), away = awayOn(iso), t = fc[iso];
-          const low = !on && (past ? ranLow(iso) : isLow(iso));
-          const lv = levelOn(iso), lvInfo = dayLevelOf(on ? Math.max(1, lv) : low ? Math.min(-1, lv) : 0);
-          const kc = t ? Math.round(t.eff.kcal) : null;
-          const barH = kc == null ? 0 : 4 + Math.round(((kc - kLo) / Math.max(1, kHi - kLo)) * 20);
-          // A normal day the rhythm moved, named with its share, so nobody has to work out why a day
-          // they never touched is not on their usual number.
-          const auto = !on && !low && !past && !winOn(iso) && rhythmWk ? rhythmWk.deltas[dow(iso)] : 0;
-          const picked = selDay === iso && !past && !winOn(iso);
-          return (<button key={iso} onClick={() => toggle(iso)} disabled={past} aria-disabled={past}
-            title={past ? 'Already eaten \u2014 it keeps the plan it ran under' : undefined}
-            className="pixel-box py-2 px-0.5 text-center"
-            aria-label={DOW_FULL[dow(iso)] + ' ' + (+iso.slice(8)) + ', ' + lvInfo.l.toLowerCase() + ' day' + (kc != null ? ', ' + kc + ' kcal' : '')}
-            aria-pressed={picked || undefined}
-            style={{ background: on ? 'var(--accent)' : low ? 'color-mix(in srgb, var(--carb) ' + (lvInfo.v <= -2 ? 40 : 22) + '%, var(--surface3))' : 'var(--surface3)', color: on ? 'var(--on-accent)' : 'var(--text)',
-              boxShadow: 'none', borderColor: away ? 'var(--accent)' : undefined,
-              opacity: past ? 0.42 : 1, cursor: past ? 'default' : 'pointer',
-              outline: picked ? '2px solid var(--text)' : undefined, outlineOffset: picked ? 2 : undefined }}>
-            {/* The date, not just the weekday: a trip runs past seven days, so "Monday" alone stops
-                telling you which Monday and whether it is still part of it. */}
-            <div className="text-[11px] opacity-70">{DOW[dow(iso)][0]}{' '}{+iso.slice(8)}</div>
-            {/* The day as a bar: how tall it runs against the rest of the row. Height and the word
-                below carry the level, the fill only backs them up. */}
-            <div className="flex items-end justify-center h-[26px] my-0.5" aria-hidden="true">
-              <span style={{ width: 14, height: barH, background: on ? 'var(--on-accent)' : low ? 'var(--carb)' : 'var(--muted)', opacity: on ? 0.85 : low ? 0.9 : 0.45 }} />
-            </div>
-            <div className="text-[11px] tnum font-semibold">{t ? Math.round(t.eff.kcal) : '-'}</div>
-            {/* Which level a day is, in words (and a mark), so it is not told apart by colour alone.
-                A normal day the rhythm moved says by how much instead: that is the automatic part. */}
-            {!winOn(iso) && <div className="text-[11px] leading-none mt-0.5 tnum whitespace-nowrap" style={{ color: low ? 'var(--carb-ink)' : auto ? 'var(--text2)' : undefined, opacity: on || low || auto ? 1 : 0 }}>
-              {on || low ? lvInfo.short : auto ? (auto > 0 ? '+' : '\u2212') + Math.abs(auto) : 'norm'}</div>}
-          </button>);
-        })}</div>
-        {/* The key. Gold and blue on their own are a colour code nobody was told; the tiles carry the
-            word as well, and this says what the plain ones are. */}
-        {strip.some(d => !winOn(d)) && <div className="flex items-center gap-3 mt-2 text-[11px]" style={{ color: 'var(--text2)' }}>
-          {[['High', 'var(--accent)'], ['Normal', 'var(--surface3)'], ['Low', 'color-mix(in srgb, var(--carb) 22%, var(--surface3))']].map(([l, bg]) =>
-            <span key={l} className="flex items-center gap-1"><span style={{ width: 10, height: 10, background: bg, border: '1.5px solid var(--border)', display: 'inline-block' }} />{l}</span>)}
-        </div>}
-        {/* The picked day: what it is, what it comes to, and the three things it can be. */}
-        {selDay && selDay >= today && !winOn(selDay) && fc[selDay] && (() => {
-          const i = dow(selDay), t = fc[selDay].eff;
-          const cur = E.cyclingLevel(cyc, i);
-          // Each step priced before you pick it: what this weekday would move by, from the same maths
-          // as the tiles, so choosing "very high" is choosing a number, not guessing at one.
-          const priceAt = (lv) => {
-            const cfg = Object.assign({}, cyc, setDayLevel(cyc, i, lv));
-            const wk = E.cyclingWeek(cfg, base.kcal, E.kcalFloor(p));
-            return wk ? wk.deltas[i] : 0;
-          };
-          return <div className="pixel-box p-3 mt-3" style={{ background: 'var(--surface2)', boxShadow: 'none' }}>
-            <div className="flex justify-between items-baseline mb-2">
-              <span className="text-[12px] font-semibold">Every {DOW_FULL[i]}</span>
-              <span className="text-[11px] tnum" style={{ color: 'var(--text2)' }}>{Math.round(t.kcal)} kcal · P {Math.round(t.protein_g)} · C {Math.round(t.carbs_g)} · F {Math.round(t.fat_g)}</span>
-            </div>
-            <div className="flex gap-[3px] p-[3px] m-[2px]" role="radiogroup" aria-label={'How ' + DOW_FULL[i] + ' runs'}
-              style={{ background: 'var(--card)', boxShadow: '0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border)' }}>
-              {DAY_LEVELS.map(o => {
-                const sel = cur === o.v, d = Math.round(priceAt(o.v));
-                return <button key={o.v} role="radio" aria-checked={sel} onClick={() => setCyc(setDayLevel(cyc, i, o.v))}
-                  className="flex-1 px-0.5 py-1 flex flex-col items-center justify-center leading-tight"
-                  style={{ minHeight: 52, background: sel ? 'var(--seg-on)' : 'transparent', color: sel ? 'var(--seg-on-text)' : 'var(--text2)' }}>
-                  <span className="text-[12px]" style={{ fontWeight: 600 }}>{o.l}</span>
-                  <span className="text-[11px] tnum" style={{ opacity: sel ? 1 : 0.8 }}>{d === 0 ? '\u00b10' : (d > 0 ? '+' : '\u2212') + Math.abs(d)}</span>
-                </button>;
-              })}
-            </div>
-          </div>;
-        })()}
-        {/* Who pays for the weekday rhythm, said out loud the way a trip already says it. Read off
-            E.cyclingWeek, the same maths that sets the tiles, so it cannot drift from them. */}
-        {!windowLive && (() => {
-          const wk = E.cyclingWeek(cyc, base.kcal, E.kcalFloor(p));
-          if (!wk) return null;
-          const idx = k => [0, 1, 2, 3, 4, 5, 6].filter(d => wk.kinds[d] === k);
-          const of = k => idx(k).map(d => DOW_FULL[d]);
-          const hs = of('high'), ls = of('low');
-          const pl = (a, one, many) => a.length === 1 ? one : many;
-          // Days at different levels move by different amounts, so a single "each" stops being true:
-          // then every day is named with its own figure.
-          const uneven = k => new Set(idx(k).map(d => wk.deltas[d])).size > 1;
-          const each = k => listOf(idx(k).map(d => DOW_FULL[d] + ' ' + Math.abs(wk.deltas[d])));
-          let note;
-          if (hs.length && !ls.length) {
-            note = (uneven('high') ? each('high') + ' kcal up: ' + pl(hs, 'it is', 'they are') + ' paid for' : listOf(hs) + ' ' + pl(hs, 'is', 'are') + ' paid for')
-              + ' by every other day, ' + Math.abs(wk.normalShare) + ' kcal each.';
-          } else if (hs.length) {
-            note = uneven('low')
-              ? each('low') + ' kcal down pays for ' + listOf(hs) + '.'
-              : listOf(ls) + ' ' + pl(ls, 'pays', 'pay') + ' for ' + listOf(hs) + ', giving up ' + wk.lowGive + ' kcal' + pl(ls, '', ' each') + '.';
-            if (wk.normalShare < 0) note += (wk.lowCapped
-              ? ' That is as far as a low day goes, so your normal days chip in ' + Math.abs(wk.normalShare) + ' kcal each. Add a low day, or let them go deeper below, to leave the normal days alone.'
-              : ' That takes ' + pl(ls, 'it', 'them') + ' to your floor, so your normal days chip in ' + Math.abs(wk.normalShare) + ' kcal each.');
-            else note += ' Your other days stay on your usual ' + base.kcal + ' kcal.';
-          } else {
-            note = (uneven('low') ? each('low') + ' kcal down' : listOf(ls) + ' ' + pl(ls, 'comes', 'come') + ' down ' + wk.lowGive + ' kcal')
-              + ', and your other days go up ' + wk.normalShare + ' each to make up for ' + pl(ls, 'it', 'them') + '.';
-          }
-          // Read per day, not off the one-step figure, so a very high day that shrank is caught too.
-          const short = idx('high').filter(d => wk.deltas[d] < wk.asked[d] - 1);
-          if (short.length) {
-            const d0 = short[0], got = Math.round(wk.deltas[d0] / base.kcal * 100), want = Math.round(wk.asked[d0] / base.kcal * 100);
-            note += ' The high days land short (' + DOW_FULL[d0] + ' at +' + got + '% rather than +' + want + '%): that is everything the other days can give before the floor.';
-          }
-          return <div className="text-[11px] mt-2 leading-snug" style={{ color: 'var(--text2)' }}>{note}</div>;
-        })()}
-        {/* Named, so the row stops being a set of numbers you have to reverse-engineer. */}
-        {payNote && <div className="text-[11px] mt-2 leading-snug" style={{ color: 'var(--text2)' }}>{payNote}</div>}
-        {carryNote && <div className="text-[11px] mt-2 leading-snug" style={{ color: 'var(--text2)' }}>{carryNote}</div>}
-        {/* The way back out. "I picked maintenance, so shouldn't it be even?" is the right instinct
-            and there was no way to act on it: big days could be added a tap at a time and only
-            removed the same way, so a shape somebody had not chosen on purpose - the model's read of
-            their sentence, or four taps made before the rate was set - had to be dismantled by hand
-            before the flat week they were describing appeared. */}
-        {stripWindow && (stripWindow.highDays || []).some(d => d >= today) && (() => {
-          // A big day already eaten stays a big day: it really was eaten, and the days after it are
-          // genuinely covering it, so dropping it would hand back calories the week never had. Only
-          // the days still ahead are cleared, and the label says which of the two this is.
-          const kept = (stripWindow.highDays || []).filter(d => d < today);
-          return <button onClick={() => setWindowShape({ highDays: kept })}
-            className="text-[11px] mt-2 text-left" style={{ color: 'var(--accent-ink)' }}>
-            {kept.length
-              ? 'Even out the days still ahead ›'
-              : 'Even it out: no big days, every day of the trip the same ›'}
-          </button>;
-        })()}
-        {/* A slider for how big the big days are, on a week with no big days in it, moved nothing:
-            it sat there reading "+21%" above an even row and was one of the reasons that row looked
-            shaped by something. It appears when there is a day for it to act on, which is also the
-            moment it starts meaning anything. (Dragging it before then also wrote a dated
-            plan-change record for a rhythm that was not running - see applyCycling.) */}
-        {strip.some(isHigh) && <div className="mt-3">
-          <Field label={`${stripWindow ? (windowLive ? 'Big-day boost while you\'re away' : 'Big-day boost on your trip') : 'High-day boost'}: +${boostPct}%`}>
-            <input type="range" min="5" max="35" value={boostPct} onChange={e => setBoost(+e.target.value)} className="w-full accent-[#4A9EEB]" />
-          </Field>
-          {/* The second step up gets its own size: a refeed-sized day is a different thing from a
-              little more on a training day, so it is not a multiple you have to work out. */}
-          {!stripWindow && [0, 1, 2, 3, 4, 5, 6].some(d => E.cyclingLevel(cyc, d) === 2) && (() => {
-            const big = Math.round(E.highPctAt(cyc, 2) * 100);
-            const minBig = Math.min(50, boostPct + 5);
-            return <Field label={`Very-high-day boost: +${big}%`} hint="Around +25 to +35% puts a cutting day back near maintenance, which is what most people mean by a refeed.">
-              <input type="range" min={minBig} max="50" value={Math.max(big, minBig)} onChange={e => setCyc({ bigPct: +e.target.value / 100 })} className="w-full accent-[#4A9EEB]" />
-            </Field>;
-          })()}
-          {capPct != null && <div className="text-[11px] mt-1 leading-snug" style={{ color: 'var(--fat-ink)' }}>
-            Landing at +{capPct}%: that is everything the other days have left to give before they hit the floor. Drop a big day, or spread them out, to buy more.
-          </div>}
-        </div>}
-        {/* Low days get their own depth rather than inheriting one from the boost. With high days in
-            the week it is how far a low day will go to pay for them (past that, the normal days chip
-            in); with none it is simply how far they come down. */}
-        {strip.some(isLow) && (() => {
-          const mixed = cyc.enabled && (cyc.highDays || []).length > 0;
-          const lowVal = Math.round((cyc.lowPct != null ? +cyc.lowPct : mixed ? Math.min(0.35, 2 * cyc.deltaPct) : cyc.deltaPct) * 100);
-          const fat = +cyc.lowFatShare > 0;
-          return <div className="mt-3">
-            <Field label={`${mixed ? 'Low days give up to' : 'Low-day cut'}: -${lowVal}%`}>
-              <input type="range" min="5" max="35" value={lowVal} onChange={e => setCyc({ lowPct: +e.target.value / 100 })} className="w-full accent-[#4A9EEB]" />
-            </Field>
-            {[0, 1, 2, 3, 4, 5, 6].some(d => E.cyclingLevel(cyc, d) === -2) && <div className="text-[12px] -mt-2 mb-3 leading-snug" style={{ color: 'var(--muted)' }}>
-              Very low days {mixed ? 'pay twice a low day\'s share, and go as far as' : 'come down twice as far, up to'} -{Math.round(E.lowCapAt(cyc, -2) * 100)}%.
-            </div>}
-            <Field label="Low days come out of" hint={fat ? 'Half the cut comes off fat, half off carbs. Fat never drops below half its usual amount.' : 'Protein and fat hold; the whole cut comes off carbs.'}>
-              <Seg value={fat ? 'both' : 'carbs'} onChange={v => setCyc({ lowFatShare: v === 'both' ? 0.5 : 0 })}
+      );
+
+      const presetSub = (pr) => {
+        if (pr.id === 'even') return 'Every day the same';
+        if (pr.id === 'match') return trainShape ? 'Training days high, rest days low. Follows your block' : 'Needs a running training block';
+        const mw = presetWeek(pr);
+        if (!mw) return '';
+        const ups = mw.filter(x => x.lv > 0), rest = mw.filter(x => x.lv === 0);
+        return ups.map(x => DOW[x.d] + ' ' + sgnK(x.delta)).join(', ') + (rest.length ? ' · others ' + sgnK(rest[0].delta) : '');
+      };
+      const presets = (
+        <div className={windowLive ? 'opacity-50' : ''}>
+          <Section title="Start from" right={activePreset === 'custom' ? 'Yours: custom' : null}>
+            {PLAN_PRESETS.filter(pr => pr.id !== 'custom').map(pr => {
+              const off = pr.id === 'match' && !trainShape;
+              const mw = presetWeek(pr) || (pr.id === 'even' ? ORDER.map(d => ({ d, delta: 0, lv: 0 })) : null);
+              const on = activePreset === pr.id;
+              return <Row key={pr.id} onClick={off ? undefined : () => pickPreset(pr.id)} chevron={false} aria-pressed={on} disabled={off}
+                style={off ? { opacity: 0.55 } : undefined}
+                icon={mw ? <ShapeMiniWeek days={mw} /> : null} title={pr.label} sub={presetSub(pr)}
+                trailing={on ? <span className="shrink-0 text-[15px]" style={{ color: 'var(--link)', fontWeight: 700 }} aria-hidden="true">{'✓'}</span> : null} />;
+            })}
+          </Section>
+        </div>
+      );
+
+      const step = (v, by, lo, hi) => Math.max(lo, Math.min(hi, v + by));
+      const sizes = (anyHigh && !windowLive) || anyLow || tripBig ? (
+        <Section title="Day sizes">
+          {/* A slider for how big the big days are, on a week with no big days in it, moved nothing,
+              so each size appears once there is a day for it to act on. */}
+          {tripBig && <ShapeStepper label={windowLive ? 'Big-day boost while you\'re away' : 'Big-day boost on your trip'} value={'+' + boostPct + '%'}
+            sub={capPct != null ? 'Landing at +' + capPct + '%: that is all the other days can give before your floor.' : null}
+            onDec={() => setBoost(step(boostPct, -5, 5, 35))} onInc={() => setBoost(step(boostPct, 5, 5, 35))} decOff={boostPct <= 5} incOff={boostPct >= 35} />}
+          {!stripWindow && anyHigh && <ShapeStepper label="High-day boost" value={'+' + Math.round(cyc.deltaPct * 100) + '%'}
+            sub={'About ' + Math.round(base.kcal * cyc.deltaPct) + ' kcal on top of your usual day'}
+            onDec={() => setCyc({ enabled: true, deltaPct: step(Math.round(cyc.deltaPct * 100), -5, 5, 35) / 100 })}
+            onInc={() => setCyc({ enabled: true, deltaPct: step(Math.round(cyc.deltaPct * 100), 5, 5, 35) / 100 })}
+            decOff={cyc.deltaPct <= 0.05} incOff={cyc.deltaPct >= 0.35} />}
+          {!stripWindow && anyLv(2) && <ShapeStepper label="Very-high-day boost" value={'+' + bigVal + '%'}
+            sub="+25 to +35% puts a cutting day back near maintenance: a refeed"
+            onDec={() => setCyc({ bigPct: step(bigVal, -5, Math.round(cyc.deltaPct * 100) + 5, 50) / 100 })}
+            onInc={() => setCyc({ bigPct: step(bigVal, 5, Math.round(cyc.deltaPct * 100) + 5, 50) / 100 })}
+            decOff={bigVal <= Math.round(cyc.deltaPct * 100) + 5} incOff={bigVal >= 50} />}
+          {anyLow && <ShapeStepper label={mixed ? 'Low days give up to' : 'Low-day cut'} value={'−' + lowVal + '%'}
+            sub={(mixed ? 'Past this, your normal days chip in.' : 'What they save goes to your other days.')
+              + (anyLv(-2) ? ' Very low days ' + (mixed ? 'pay twice a low day\'s share, as far as ' : 'come down twice as far, up to ') + '−' + Math.round(E.lowCapAt(cyc, -2) * 100) + '%.' : '')}
+            onDec={() => setCyc({ lowPct: step(lowVal, -5, 5, 35) / 100 })} onInc={() => setCyc({ lowPct: step(lowVal, 5, 5, 35) / 100 })}
+            decOff={lowVal <= 5} incOff={lowVal >= 35} />}
+          {anyLow && <div className="pt-3 pb-1">
+            <Field label="Low days come out of" hint={fatShare ? 'Half the cut comes off fat, half off carbs. Fat never drops below half its usual amount.' : 'Protein and fat hold; the whole cut comes off carbs.'}>
+              <Seg value={fatShare ? 'both' : 'carbs'} onChange={v => setCyc({ lowFatShare: v === 'both' ? 0.5 : 0 })}
                 options={[{ v: 'carbs', l: 'Carbs' }, { v: 'both', l: 'Carbs and fat' }]} />
             </Field>
-          </div>;
-        })()}
-        {/* Said once each (design-plans/33): "greyed days are eaten" lives above the strip, so this
-            caption only appears when it has something of its own - a trip, or a plan-change spread.
-            It used to say "The next seven days" under a strip that also shows the days eaten. */}
-        {(stripWindow || spread) ? <div className="text-[11px] text-[var(--muted)] leading-snug">
-          {windowLive
-            ? 'Every day of it, and the days that settle it up, so you can see it come back down. While you\'re away your normal high and low days are not in force: the trip is the shape. A big day is paid for by the days with room to spare, never by a day already on your lowest number, so the week still lands on the rate you agreed.'
-            : stripWindow
-              ? 'The days before it run on your normal rhythm; from ' + fmtShortDay(stripWindow.start) + ' the trip is the shape, through to the days that settle it up. A big day in it is paid for by the days with room to spare, never by a day already on your lowest number, so the week still lands on the rate you agreed.'
-              : ''}{spread ? `${stripWindow ? ' ' : ''}To land this week where it was meant to, the days you have left take ${spread > 0 ? '+' : ''}${spread} kcal each on top.` : ''}
-          {stripWindow ? <> <button onClick={() => onOpen && onOpen('weekplans')} style={{ color: 'var(--link)' }}>Change the dates, the rate, or call it off &rsaquo;</button></> : null}
-        </div> : null}
-      </div>);
+          </div>}
+        </Section>
+      ) : null;
+
+      const dated = (
+        <Section title={windowLive ? 'Your trip, day by day' : 'This week, day by day'}>
+          <div className="pt-2">
+            <p className="text-[13px] mb-2 leading-snug" style={{ color: 'var(--muted)' }}>
+              {windowLive
+                ? 'Tap a day to make it a big one. The rest come down to keep the total the same.'
+                : 'What each day comes to, with evening out and anything planned on top. Tap one to edit its weekday above.'}
+              {eaten.length ? ' The greyed days have been eaten: they keep the numbers they ran under, so nothing you do here can move them.' : ''}
+              {stripWindow ? (windowLive ? ' You\'re ' : ' You\'ll be ') + stripWindow.label.toLowerCase() + ' ' + fmtRange(stripWindow.start, stripWindow.end)
+                + ', at ' + (E.planRate(stripWindow, p) === 0 ? 'maintenance' : E.planRate(stripWindow, p) + ' kg a week')
+                + ', and the bill for any big day can be spread as far as your weigh-in on '
+                + new Date(shiftISO((settleEnd || stripWindow.end), 1) + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long' }) + '.' : ''}
+              {stripWindow && !windowLive ? ' In force from ' + fmtShortDay(stripWindow.start) + ': the days before it run on your usual week.' : ''}
+            </p>
+            <div className="grid grid-cols-7 gap-1">{eaten.concat(strip).map(iso => {
+              // A day behind you is not a control. It is dimmed, it does not take a tap, and it
+              // carries the number it was actually set - so watching the days ahead move around it is
+              // the proof that nothing reached back.
+              const past = iso < today;
+              const on = past ? ranHigh(iso) : isHigh(iso), away = awayOn(iso), t = fc[iso];
+              const low = !on && (past ? ranLow(iso) : isLow(iso));
+              const lv = levelOn(iso), lvInfo = dayLevelOf(on ? Math.max(1, lv) : low ? Math.min(-1, lv) : 0);
+              const kc = t ? Math.round(t.eff.kcal) : null;
+              const picked = !past && !winOn(iso) && selDay === dow(iso);
+              return (<button key={iso} type="button" onClick={() => toggle(iso)} disabled={past} aria-disabled={past}
+                title={past ? 'Already eaten — it keeps the plan it ran under' : undefined}
+                className="py-1.5 px-0.5 text-center"
+                aria-label={DOW_FULL[dow(iso)] + ' ' + (+iso.slice(8)) + ', ' + lvInfo.l.toLowerCase() + ' day' + (kc != null ? ', ' + kc + ' kcal' : '')}
+                style={{ background: on && winOn(iso) ? 'var(--accent-dim)' : past ? 'transparent' : 'var(--card)', color: 'var(--text)',
+                  boxShadow: (picked || away) ? '0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border)' : 'inset 0 0 0 1px var(--hairline)',
+                  opacity: past ? 0.5 : 1, cursor: past ? 'default' : 'pointer' }}>
+                <div className="text-[11px]" style={{ color: 'var(--muted)' }}>{DOW[dow(iso)][0]}{' '}{+iso.slice(8)}</div>
+                <div className="text-[11px] tnum font-semibold">{kc != null ? kc : '-'}</div>
+                <div className="text-[11px] leading-none mt-0.5 whitespace-nowrap" style={{ color: 'var(--text2)', fontWeight: on || low ? 700 : 400, opacity: on || low ? 1 : 0 }}>
+                  {winOn(iso) ? (on ? 'big' : ' ') : (on || low ? lvInfo.g : 'norm')}</div>
+              </button>);
+            })}</div>
+            {payNote && <p className="text-[13px] mt-2 leading-snug" style={{ color: 'var(--text2)' }}>{payNote}</p>}
+            {carryNote && <p className="text-[13px] mt-2 leading-snug" style={{ color: 'var(--text2)' }}>{carryNote}</p>}
+            {spread ? <p className="text-[13px] mt-2 leading-snug" style={{ color: 'var(--text2)' }}>To land this week where it was meant to, the days you have left take {spread > 0 ? '+' : ''}{spread} kcal each on top.</p> : null}
+            {/* The way back out of a trip shape nobody chose on purpose. A big day already eaten
+                stays big: the days after it are genuinely covering it. */}
+            {stripWindow && (stripWindow.highDays || []).some(d => d >= today) && (() => {
+              const kept = (stripWindow.highDays || []).filter(d => d < today);
+              return <button type="button" onClick={() => setWindowShape({ highDays: kept })}
+                className="block text-[13px] mt-2 text-left" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>
+                {kept.length ? 'Even out the days still ahead ›' : 'Even it out: no big days, every day of the trip the same ›'}
+              </button>;
+            })()}
+            {stripWindow ? <button type="button" onClick={() => onOpen && onOpen('weekplans')} className="block text-[13px] text-left"
+              style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Change the dates, the rate, or call it off ›</button> : null}
+          </div>
+        </Section>
+      );
+
+      return windowLive ? <>{dated}{sizes}{hero}{presets}</> : <>{hero}{presets}{sizes}{dated}</>;
     })()}
 
-    <div className="h-px bg-[#262629] my-5" />
-    <SubHead>Evening out an off day</SubHead>
-    <RowToggle label="Even out over the week" on={carry.enabled} onClick={() => setCarry({ enabled: !carry.enabled })} />
-    {carry.enabled && <>
-      <div className="text-[11px] text-[var(--muted)] mt-2 mb-2">Go over or under, and the difference gets made up. Choose when.</div>
-      <Field label="How to make it up">
+    <Section title="Evening out">
+      <RowToggle label="Even out an off day over the week" on={carry.enabled} onClick={() => setCarry({ enabled: !carry.enabled })} />
+      {carry.enabled && <div className="pb-2">
         <Seg value={carry.mode} onChange={v => setCarry({ mode: v })} options={[{ v: 'dispersed', l: 'Across the week' }, { v: 'aggressive', l: 'Onto the next day' }]} />
-      </Field>
-      <div className="px-3 py-2.5 text-[12px] bg-[#1E1E22] border border-[var(--hairline)] mb-3.5">
-        {carry.mode === 'dispersed'
-          ? <><span className="font-semibold">Across the week</span> <span className="text-[var(--good)]">· recommended.</span> <span className="text-[var(--muted)]">Your running surplus or deficit spreads evenly over the days you have left. Gentle: one big day barely nudges any single day.</span></>
-          : <><span className="font-semibold">Onto the next day.</span> <span className="text-[var(--muted)]">Your whole running surplus or deficit lands on the next day, capped below. Quicker to clear, bigger day-to-day swings.</span></>}
-      </div>
-      <Field label={`Daily cap: ±${carry.capKcal} kcal`} hint="The most any single day can shift, whichever you pick.">
-        <input type="range" min="100" max="800" step="50" value={carry.capKcal} onChange={e => setCarry({ capKcal: +e.target.value })} className="w-full accent-[#4A9EEB]" />
-      </Field>
-    </>}
-    <div className="text-[11px] text-[var(--muted)] mt-4 leading-snug">You don't have to be perfect day to day. Your check-in retunes from what you actually ate.</div>
+        <p className="text-[13px] mt-2 mb-1 leading-snug" style={{ color: 'var(--muted)' }}>
+          {carry.mode === 'dispersed'
+            ? 'Recommended. Your running surplus or deficit spreads evenly over the days you have left, so one big day barely nudges any single day.'
+            : 'Your whole running surplus or deficit lands on the next day. Quicker to clear, bigger swings day to day.'}
+        </p>
+        <ShapeStepper label="Daily cap" sub="The most any single day can shift" value={'\u00b1' + carry.capKcal}
+          onDec={() => setCarry({ capKcal: Math.max(100, carry.capKcal - 50) })} onInc={() => setCarry({ capKcal: Math.min(800, carry.capKcal + 50) })}
+          decOff={carry.capKcal <= 100} incOff={carry.capKcal >= 800} />
+      </div>}
+    </Section>
+    <p className="text-[13px] leading-snug mb-4" style={{ color: 'var(--muted)' }}>You don't have to be perfect day to day. Your check-in retunes from what you actually ate.</p>
   </SubScreen>);
+}
+// A preset as a 24px icon: the week it makes, Monday first. Drawn in the row's own ink.
+function ShapeMiniWeek({ days }) {
+  const top = Math.max(1, ...days.map(x => Math.abs(x.delta)));
+  return <span className="flex items-end gap-[1px]" style={{ height: 22 }} aria-hidden="true">{days.map(x => (
+    <span key={x.d} style={{ width: 3, height: Math.max(2, 11 + Math.round((x.delta / top) * 10)), background: 'currentColor', opacity: x.lv ? 1 : 0.4 }} />
+  ))}</span>;
+}
+// A size, set in steps with two buttons rather than a slider: exact on a phone (a slider can't be
+// set to a value by touch), and each press is a whole step you can watch land on the chart.
+function ShapeStepper({ label, sub, value, onDec, onInc, decOff, incOff }) {
+  const ring = '0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border)';
+  return (<div className="ms-row">
+    <span className="min-w-0 flex-1"><span className="ms-row-t">{label}</span>{sub && <span className="ms-row-d" style={{ whiteSpace: 'normal' }}>{sub}</span>}</span>
+    <span className="flex items-center gap-2 shrink-0">
+      <button type="button" onClick={onDec} disabled={decOff} aria-label={'Less: ' + label} className="w-11 h-11 flex items-center justify-center text-[18px]"
+        style={{ background: 'var(--card)', opacity: decOff ? 0.35 : 1, boxShadow: ring }}>{'\u2212'}</button>
+      <span className="num text-[14px] w-[48px] text-center">{value}</span>
+      <button type="button" onClick={onInc} disabled={incOff} aria-label={'More: ' + label} className="w-11 h-11 flex items-center justify-center text-[18px]"
+        style={{ background: 'var(--card)', opacity: incOff ? 0.35 : 1, boxShadow: ring }}>+</button>
+    </span>
+  </div>);
 }
 
 // Check-in day finally sits next to the two settings it seeds, instead of under Notifications.

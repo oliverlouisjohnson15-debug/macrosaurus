@@ -109,7 +109,7 @@ test('the strip labels each day and the low days read as low', () => {
   assert.ok(/High-day boost/.test(r.text));
   assert.ok(/Sunday and Wednesday pay for Saturday, giving up 150 kcal each/.test(r.text), 'names who pays: ' + r.text.slice(0, 900));
   assert.ok(/Your other days stay on your usual 2000 kcal/.test(r.text));
-  assert.ok(/Low days give up to: -30%/.test(r.text), 'low days get their own depth');
+  assert.ok(/Low days give up to[\s\S]{0,120}\u221230%/.test(r.text), 'low days get their own depth: ' + r.text);
   assert.ok(/Low days come out of/.test(r.text));
 });
 

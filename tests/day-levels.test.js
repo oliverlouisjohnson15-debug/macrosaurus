@@ -112,7 +112,8 @@ test('the screen prices every step for the picked day and shows the very-high si
   db.last_checkin = today;
   const r = render(A.WeeklyShapeScreen, { db, update() {}, onBack() {}, onOpen() {} });
   assert.ok(/, very high day, 2600 kcal/.test(r.html), 'Saturday is very high at 2600: ' + r.text.slice(0, 400));
-  assert.ok(/Very-high-day boost: \+30%/.test(r.text), r.text.slice(0, 1200));
+  assert.ok(/Very-high-day boost[\s\S]{0,120}\+30%/.test(r.text), r.text.slice(0, 1600));
+  assert.ok(/Every Saturday: very high, 2,600 kcal/.test(r.html), 'the usual-week chart names each column');
   assert.ok(/Friday 300 and Saturday 600 kcal up/.test(r.text), 'each high day named with its own figure: ' + r.text.slice(0, 1400));
   assert.ok(/aria-pressed="true"[^>]*>(?:(?!<\/button>).)*Fri high, Sat very high/.test(r.html), 'the preset is lit');
 });
