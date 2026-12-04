@@ -78,7 +78,7 @@ test('setDayLevel writes the lists and only the levels that are two steps out', 
 });
 
 test('presets with a very high day are recognised, and a hand edit is Custom', () => {
-  assert.strictEqual(A.activePresetOf({ enabled: true, highDays: [6], lowDays: [0], levels: { 6: 2, 0: -2 } }), 'satSun');
+  assert.strictEqual(A.activePresetOf({ enabled: true, highDays: [6], lowDays: [0], levels: { 6: 2, 0: -2 } }), 'custom', 'not a quick pick any more');
   assert.strictEqual(A.activePresetOf({ enabled: true, highDays: [5, 6], lowDays: [], levels: { 6: 2 } }), 'friSat');
   assert.strictEqual(A.activePresetOf({ enabled: true, highDays: [6], lowDays: [] }), 'custom');
   assert.strictEqual(A.weeklyShapeSummary({ enabled: true, highDays: [5, 6], lowDays: [0], levels: { 6: 2, 0: -2 }, deltaPct: 0.15 }),

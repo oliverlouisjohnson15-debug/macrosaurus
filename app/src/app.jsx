@@ -17906,14 +17906,12 @@ const COACH_MODES = [
 // trained, which is what "Match my training" now does for real.
 // Each preset is a starting point drawn as a little week of bars, not a name to remember
 // (design-plans/42). `levels` marks a day that leans twice as far: very high or very low.
-// v3 (design-plans/42/02): "Sat big, Sun light" is the case flex makes possible, a very high day
-// paid for by one very low day and every weekday left exactly where it was.
+// Kept to three starting points and "Match my training" (when there is a block): the chart below is
+// where a week gets shaped, so this is a short row of chips, not a list that doubles the page.
 const PLAN_PRESETS = [
   { id: 'even', label: 'Even', highDays: [] },
   { id: 'weekend', label: 'Weekends up', highDays: [0, 6] },
   { id: 'friSat', label: 'Fri up, Sat big', highDays: [5, 6], levels: { 6: 2 } },
-  { id: 'satSun', label: 'Sat big, Sun light', highDays: [6], lowDays: [0], levels: { 6: 2, 0: -2 } },
-  { id: 'training', label: 'Mon, Wed, Fri up', highDays: [1, 3, 5] },
   { id: 'match', label: 'Match my training', highDays: null },
   { id: 'custom', label: 'Custom', highDays: null },
 ];
@@ -18748,15 +18746,18 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
       const presets = (
         <div className={windowLive ? 'opacity-50' : ''}>
           <Section title="Start from" right={activePreset === 'custom' ? 'Yours: custom' : null}>
-            {PLAN_PRESETS.filter(pr => pr.id !== 'custom').map(pr => {
-              const off = pr.id === 'match' && !trainShape;
-              const mw = presetWeek(pr) || (pr.id === 'even' ? ORDER.map(d => ({ d, delta: 0, lv: 0 })) : null);
-              const on = activePreset === pr.id;
-              return <Row key={pr.id} onClick={off ? undefined : () => pickPreset(pr.id)} chevron={false} aria-pressed={on} disabled={off}
-                style={off ? { opacity: 0.55 } : undefined}
-                icon={mw ? <ShapeMiniWeek days={mw} /> : null} title={pr.label} sub={presetSub(pr)}
-                trailing={on ? <span className="shrink-0 text-[15px]" style={{ color: 'var(--link)', fontWeight: 700 }} aria-hidden="true">{'✓'}</span> : null} />;
-            })}
+            <div className="flex flex-wrap gap-1.5 pt-2.5 pb-1" role="group" aria-label="Start from">
+              {PLAN_PRESETS.filter(pr => pr.id !== 'custom' && (pr.id !== 'match' || trainShape)).map(pr => {
+                const mw = presetWeek(pr) || (pr.id === 'even' ? ORDER.map(d => ({ d, delta: 0, lv: 0 })) : null);
+                const on = activePreset === pr.id;
+                return <button key={pr.id} type="button" onClick={() => pickPreset(pr.id)} aria-pressed={on}
+                  aria-label={pr.label + (presetSub(pr) ? ': ' + presetSub(pr) : '')}
+                  className={'ms-chip' + (on ? ' on' : '')}
+                  style={on ? { background: 'var(--seg-on)', color: 'var(--seg-on-text)' } : undefined}>
+                  {mw ? <ShapeMiniWeek days={mw} /> : null}{pr.label}
+                </button>;
+              })}
+            </div>
           </Section>
         </div>
       );
