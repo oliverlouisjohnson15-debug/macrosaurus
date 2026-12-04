@@ -30,12 +30,22 @@ test('a very high day paid by a very low day leaves the weekdays exactly where t
   assert.deepStrictEqual(w.deltas, [-600, 0, 0, 0, 0, 0, 600]);
 });
 
-test('low days only hand what they save to the flex days', () => {
+test('low days only hand what they save to the flex days, and stay their size below them', () => {
   const w = E.cyclingWeek(F({ lowDays: [0, 3] }), 2000, 1200);
-  assert.strictEqual(w.deltas[0], -300);
-  assert.strictEqual(w.deltas[3], -300);
-  assert.strictEqual(w.deltas[1], 120);
+  assert.strictEqual(w.deltas[1] - w.deltas[0], 300, 'Sunday sits 300 below a flex day');
+  assert.strictEqual(w.deltas[1] - w.deltas[3], 300);
+  assert.ok(w.deltas[1] > 0, 'the flex days go up');
   assert.strictEqual(sum(w.deltas), 0);
+});
+
+test('a low day is always visibly below the flex days (the account that found it)', () => {
+  // Fri and Sat +25%, Sun -10% on 1,971: measured from the usual day, Sunday landed on exactly the
+  // flex days' 1,774. Measured from the flex days it sits 197 under them.
+  const w = E.cyclingWeek(F({ highDays: [5, 6], lowDays: [0], deltaPct: 0.25, lowPct: 0.1, adj: { 5: 0 } }), 1971, 1500);
+  assert.strictEqual(w.deltas[1] - w.deltas[0], 197);
+  assert.ok(w.deltas[0] < w.deltas[1]);
+  assert.strictEqual(sum(w.deltas), 0);
+  assert.strictEqual(w.deltas[5], 493);
 });
 
 test('a kept day does not flex, and fine-tuning moves only its own day and the flex days', () => {
@@ -62,11 +72,15 @@ test('flex days stop at the floor and the high days shrink to pay for it', () =>
   assert.ok(w.deltas[1] < w.asked[1]);
 });
 
-test('with no day left to flex the bigger side gives way so the week still balances', () => {
+test('with no day left to flex the low days pay for the high ones between them', () => {
   const w = E.cyclingWeek(F({ highDays: [1, 3, 5], lowDays: [0, 2, 4, 6] }), 2000, 1200);
-  assert.strictEqual(w.unbalanced, true);
+  assert.strictEqual(w.unbalanced, false);
   assert.strictEqual(sum(w.deltas), 0);
   [1, 3, 5].forEach(d => assert.strictEqual(w.deltas[d], 300));
+  [0, 2, 4, 6].forEach(d => assert.strictEqual(w.deltas[d], -225));
+  const all = E.cyclingWeek(F({ highDays: [6], keepDays: [0, 1, 2, 3, 4, 5] }), 2000, 1200);
+  assert.strictEqual(all.unbalanced, true, 'every other day kept: nobody can pay');
+  assert.strictEqual(sum(all.deltas), 0);
 });
 
 test('a plan saved before flex reads exactly as it did', () => {
@@ -117,6 +131,8 @@ const account = (cycling, kcal) => {
 const screen = (db) => render(A.WeeklyShapeScreen, { db, update() {}, onBack() {}, onOpen() {} });
 
 test('the screen: a fixed total, flex days named with their share, and the picked day fine-tunable', () => {
+  const low = screen(account(F({ highDays: [5, 6], lowDays: [0], deltaPct: 0.25, lowPct: 0.1 }), 1971));
+  assert.ok(/Sunday 197 kcal below your other days/.test(low.text), low.text.slice(0, 1500));
   const r = screen(account(F({ highDays: [5, 6], levels: { 6: 2 } })));
   assert.ok(/kcal a week[\s\S]{0,200}always/.test(r.text), r.text.slice(0, 400));
   assert.ok(/Every Saturday: very high, 2,600 kcal/.test(r.html));
@@ -139,5 +155,5 @@ test('the screen refuses a level that would take the flex days through the floor
   // four flex days (270 each, fine); Monday going very high would ask 337 of each.
   const r = screen(account(F({ highDays: [1, 2, 3], levels: { 2: 2 } }), 1800));
   assert.ok(/aria-disabled="true"[^>]*>(?:(?!<\/button>).)*Very high/.test(r.html), 'very high is dimmed for Monday');
-  assert.ok(/Very high isn\u2019t available: other days would drop below your floor of 1,500 kcal/.test(r.text), r.text.slice(0, 1800));
+  assert.ok(/very high aren\u2019t available: a day would drop below your floor of 1,500 kcal/.test(r.text), r.text.slice(0, 1800));
 });

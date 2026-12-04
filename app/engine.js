@@ -800,32 +800,51 @@
       if (lv > 0) a = Math.max(1, a); else a = Math.max(-room, Math.min(-1, a));
       return a;
     });
+    // A LOW day is measured from the days that flex, not from your usual day: it always sits its own
+    // size below them. Measured from the usual day it could land exactly where the flex days did
+    // (Fri and Sat +25% asking 197 each of four flex days, a -10% Sunday also -197) and a low day
+    // nobody could see was low. So the flex days and the low days pay together, at one level N,
+    // each low day its gap below it:  sum(high) + n_flex*N + sum(N - gap_i) = 0.
     var deltas = asked.slice(), floorLimited = false, unbalanced = false;
-    var up = 0, down = 0;
-    asked.forEach(function (a) { if (a > 0) up += a; else down -= a; });
-    var sum = up - down;
-    var share = 0;
-    if (flex.length) {
-      share = -sum / flex.length;
-      if (share < -room) {
-        // The flex days stop at the floor; the high days give back what they could not cover.
-        share = -room; floorLimited = true;
-        var cover = down + room * flex.length, f = up > 0 ? cover / up : 1;
-        levels.forEach(function (lv, i) { if (lv > 0) deltas[i] = asked[i] * f; });
-      }
-    } else if (Math.abs(sum) > 0.5) {
-      unbalanced = true;
-      var g = sum > 0 ? down / up : up / down;
-      levels.forEach(function (lv, i) { if ((sum > 0 && lv > 0) || (sum < 0 && lv < 0)) deltas[i] = asked[i] * g; });
+    var highs = [], lows = [];
+    levels.forEach(function (lv, i) { if (lv > 0) highs.push(i); else if (lv < 0) lows.push(i); });
+    var up = 0;
+    highs.forEach(function (i) { up += asked[i]; });
+    var gap = {}; lows.forEach(function (i) { gap[i] = -asked[i]; });
+    var gapSum = 0; lows.forEach(function (i) { gapSum += gap[i]; });
+    var sum = up - gapSum;
+    var payF = flex.slice(), payL = lows.slice(), pinned = 0, N = 0, solved = false;
+    // Solve, then pin anyone it would put through the floor AT the floor and solve again for the rest.
+    for (var guard = 0; guard < 16 && !solved; guard++) {
+      var n = payF.length + payL.length;
+      if (!n) break;
+      var g2 = 0; payL.forEach(function (i) { g2 += gap[i]; });
+      N = -(up + pinned - g2) / n;
+      var under = payF.filter(function () { return N < -room; }).concat(payL.filter(function (i) { return N - gap[i] < -room; }));
+      if (!under.length) { solved = true; break; }
+      floorLimited = true;
+      under.forEach(function (i) {
+        deltas[i] = -room; pinned -= room;
+        payF = payF.filter(function (x) { return x !== i; }); payL = payL.filter(function (x) { return x !== i; });
+      });
     }
+    if (solved) {
+      payF.forEach(function (i) { deltas[i] = N; });
+      payL.forEach(function (i) { deltas[i] = N - gap[i]; });
+    } else if (highs.length) {
+      // Nobody left who can pay (all kept, or all at the floor): the high days give back the rest.
+      var cover = -pinned, f = up > 0 ? Math.max(0, cover) / up : 1;
+      if (!payF.length && !payL.length && !floorLimited) unbalanced = true;
+      highs.forEach(function (i) { deltas[i] = asked[i] * f; });
+    }
+    var share = flex.length ? deltas[flex[0]] : 0;
     // Whole kcal that still add up: the remainder goes one kcal at a time to the first flex days.
     var ints = deltas.map(function (x) { return Math.round(x) || 0; });
-    if (flex.length) {
-      var setSum = 0;
-      levels.forEach(function (lv, i) { if (lv) setSum += ints[i]; });
-      var per = Math.trunc(-setSum / flex.length), rem = -setSum - per * flex.length;
-      if (floorLimited) { per = Math.round(share); rem = 0; }
-      flex.forEach(function (i) { var e = rem > 0 ? 1 : rem < 0 ? -1 : 0; ints[i] = per + e; rem -= e; });
+    if (solved && payF.length) {
+      var rest = 0;
+      ints.forEach(function (x, i) { if (payF.indexOf(i) === -1) rest += x; });
+      var per = Math.trunc(-rest / payF.length), rem = -rest - per * payF.length;
+      payF.forEach(function (i) { var e = rem > 0 ? 1 : rem < 0 ? -1 : 0; ints[i] = per + e; rem -= e; });
     }
     // Scaling can leave a kcal or two of rounding; the biggest set day absorbs it so the week nets.
     var tot = ints.reduce(function (a, b) { return a + b; }, 0);
@@ -842,7 +861,7 @@
     var h1 = one(1), l1 = one(-1);
     return {
       flex: true, deltas: ints, kinds: kinds, levels: levels, asked: asked.map(function (x) { return Math.round(x) || 0; }),
-      flexDays: flex, keptDays: kept, setSum: sum,
+      flexDays: flex, keptDays: kept, setSum: sum, flexLevel: Math.round(share) || 0,
       bump: h1 == null ? 0 : ints[h1], bumpAsked: h1 == null ? 0 : Math.round(asked[h1]),
       lowGive: l1 == null ? 0 : -ints[l1] || 0,
       normalShare: flex.length ? ints[flex[flex.length - 1]] : 0,
