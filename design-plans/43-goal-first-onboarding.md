@@ -123,10 +123,12 @@ Rules:
      | 12 | `working` | Title "Building your plan". Three lines tick in one by one, about 700ms apart: "Your maintenance calories", "Protein to hold onto muscle", "Your weekly pace". Each gets a `Tick` once `E.computeInitialTargets` has really been run for it. The screen moves on by itself after about 2.2s. With `prefers-reduced-motion`, all three show ticked at once and the screen moves on after 600ms. | — | — |
      | 13 | `plan` | Title "Your plan is ready". `Hero` shows kcal at 48 in Silkscreen with "kcal" in Plex, then `PipMeter` rows for P/C/F with their gram numbers. Below that is the line "To {goal phrase}, because you want to {why phrase}." If `projectGoal` returns a date: "Around **{goal weight}** by **{Month Year}**." Then a `Section` "What happens next" with three rows: "Today: log your first meal", "Day 7: your first check-in, and I retune your numbers", "Week 4: your trend is clear enough to set a finish date" (for no goal weight) or "Week 4: we check the date still holds" (for a goal weight). Keep "Show me the maths". The gold button reads "Continue". | `Hero`, `PipMeter`, `Section` | — |
      | 14 | `commit` | The buddy says: "Ready to commit to {goal phrase}? You said you want to {why phrase}." The `Menu` reads: "Yes, I'm in" · "Not yet". Both answers move on, and the answer is recorded. | `Dialogue` + `Menu` | `onboarding.committed` |
+     | 14b | `notyet` | Only after "Not yet". The buddy says: "That's fine. Most people start before they feel ready. Let's just do **today**, and see how it feels." The `Menu` reads: "OK, just today" · "Actually, I'm in". Both answers move on. This screen does not block or ask again. | `Dialogue` + `Menu` | `onboarding.committed` = `today` / `yes` |
      | 15 | `remind` | "Want a nudge to stay on track?", with the hint "One reminder a day if you haven't logged. Nothing else." The gold button reads "Turn on reminders" and calls `Notification.requestPermission()` only. The text button reads "Maybe later". Skip this screen when `!pushSupported()`. | `Btn` A + text | `onboarding.wantsReminders` |
      | 16 | `egg` | "Choose your egg". Use `EggGrid`. The gold button reads "This one". | `EggGrid` | `buddy.species` |
-     | 17 | `proof` | **Only if `ONBOARDING_QUOTES.filter(q => q.goal === goalType)` is non-empty.** Title "People like you". Show up to 3 `Row`s: a 15/600 quote, then 13/400 "{first name}, {age}, {result}". Gold button "Continue". | `Row` | — |
-          | 18 | `premium` | This screen also does the job of the recap. Title "Start your plan to {goal phrase}", with "Because you want to {why phrase}." under it. Then a small `Hero` labelled "Your plan" (kcal, plus the date line from screen 13). Then three `PREMIUM_PERKS` rows. Then a `Section` "After your free week, if you keep it" with two info rows, not a picker: Yearly `PRICE_ANNUAL_LABEL` ("£3.33 a month · save 33%") and Monthly `PRICE_MONTHLY_LABEL`. The gold button reads "Start 7 days free". The small print reads "No card needed. After 7 days you go back to Free unless you choose a plan." The text button reads "Continue with Free". | `PremiumFrame`, `Hero`, `Row` | `onboarding.planChoice` = `week` / `free` |
+     | 17 | `proof` | **Only for `goalType === 'cut'`.** Title "Why I built Macrosaurus". It shows the founder's before/after photo, with faces covered by the buddy sprite (asset `app/img/founder-before-after.jpg`, from the Black Friday post). Then a one-line quote from Olly (his own words; the mockup's line is a draft), then "Olly, founder" with "99 kg → 82 kg in [X months]". Under that, a 12px line: "Olly made Macrosaurus. Results vary from person to person." Gold button "Continue". Later customer quotes go in `ONBOARDING_QUOTES` and show as `Row`s under the founder card. | `img`, `Row` | — |
+     | 18 | `premium` | Paid comes first, and Free is still allowed. Title "Start your plan to {goal phrase}", with "Because you want to {why phrase}." under it. Then a small `Hero` labelled "Your plan" (kcal, plus the date line). Then a two-option plan picker: Yearly `PRICE_ANNUAL_LABEL` ("£3.33 a month · save 33%", preselected) and Monthly `PRICE_MONTHLY_LABEL`. The selected plan gets a `--cursor` ring, never gold. Then two `PREMIUM_PERKS` rows. The gold button reads "Start Premium" and records `planChoice`; checkout runs after the account exists (change 3). The small print reads "£39.99 today, then yearly. Cancel anytime in Settings." (worded for monthly when monthly is picked). The text button reads "Continue with Free" and goes to 18b if the offer has never been shown, else to 19. | `PremiumFrame`, `Hero` | `onboarding.planChoice` = `annual` / `monthly` |
+     | 18b | `offer` | Shown **once per account, ever**, only after "Continue with Free". The buddy says: "Before you go: because you've just built your plan, your **first year is £29.99** instead of £39.99. That price is here for the next 48 hours." Then a `Hero` with £29.99 and £39.99 struck through. Then a live countdown from the real server window (`OFFER_HOURS`), and "Renews at £39.99 a year after that." The gold button reads "Claim £29.99 first year" (`planChoice = 'offer'`). The text button reads "No thanks, start free" (`planChoice = 'free'`). | `Dialogue`, `Hero` | `onboarding.offerShownAt` |
      | 19 | `account` | `Auth` in a new `mode='save'`. Title "Save your plan", line "So it's here tomorrow, on any device. Your plan, egg and answers come with you." It shows email plus a single password field (no confirm field; it has a show/hide toggle instead) and keeps every existing check. A link reads "Log in instead". | `Auth` | — |
 
    - Phrases: put `GOAL_PHRASE` (`cut` → "lose fat", `gain` → "build muscle", `maintain` → "eat
@@ -179,6 +181,11 @@ Rules:
      - The egg is the one you chose.
      - `profile.why` is set.
 
+3b. `supabase/functions/billing` and the premium-week migration: the onboarding offer window.
+   - Change: today `FIRSTYEAR2999` is only honoured in the 48 hours after the Premium week ends, and again at win-back. Add a third window: an `onboard_offer_at` column on `premium_trials`, set once by a new `start_onboarding_offer()` RPC (a no-op if already set), and honoured by billing for `OFFER_HOURS`. Extend `premiumWeekState` so `offerEnds` also covers this window, so the countdown on 18b, Today and the app bar all read the same real deadline.
+   - Preserve: one offer window at a time. A person who saw the onboarding offer still gets the end-of-week and win-back windows. The price is genuinely lower inside a window and genuinely unavailable outside it, so the countdown is never fake.
+   - Verify: `tests/premium-week.test.js` covers the new window and its expiry.
+
 4. `app/src/app.jsx`: `ONBOARDING_QUOTES = []`.
    - Change: add the constant with the shape `{ goal, quote, name, age, result }` and a comment above
      it: "Real users only, with written consent. Never invent or edit an entry. Screen 17 hides itself
@@ -208,7 +215,7 @@ Rules:
   - The Premium week still starts once.
 - Exclude:
   - removing the free tier or the Premium week
-  - any billing, Stripe or Supabase change
+  - billing changes beyond the onboarding offer window (3b)
   - `BuddyUpgradeOnboarding`
   - the `Auth` login and reset modes
   - `Wizard`'s own layout
@@ -243,8 +250,8 @@ Rules:
 - Stop if Supabase sign-up without a confirmed session cannot be paired back to the local draft on this
   device (for example, the confirmation link opens a different browser). In that case, ask whether to
   hold the draft server-side.
-- Stop if the owner wants a hard paywall (no Free, card required up front). That needs billing work
-  and a decision about existing free accounts, and it is a separate plan.
+- The owner chose paid-first with Free still allowed (4 Dec). Stop if that changes to a hard paywall.
+- Stop before shipping the founder screen until Olly has written his own quote and confirmed the timeframe. Keep signed, dated proof that the photos are genuine and unedited apart from the face cover (ASA/CAP treats before/after photos as testimonials). Do not caption a rate of loss faster than about 1 kg a week.
 - Stop before adding any entry to `ONBOARDING_QUOTES` that is not a real, consented user quote.
 - Stop if moving `Auth` behind onboarding breaks the password-recovery or email-confirmation redirect,
   which both land on `window.location.origin`.
