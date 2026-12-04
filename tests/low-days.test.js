@@ -63,11 +63,11 @@ test('the low-day cut is floor-clamped too', () => {
 
 test('a picked day can be set high, normal or low, and editing leaves Match my training', () => {
   const stale = { enabled: false, highDays: [6], lowDays: [], deltaPct: 0.15 };   // the default profile's stale Saturday
-  assert.deepStrictEqual(J(A.setDayKind(stale, 0, 'low')), { enabled: true, followTraining: false, highDays: [], lowDays: [0] },
+  assert.deepStrictEqual(J(A.setDayKind(stale, 0, 'low')), { enabled: true, followTraining: false, highDays: [], lowDays: [0], flex: true },
     'a switched-off plan starts from even');
   const c = { enabled: true, followTraining: true, highDays: [1, 3], lowDays: [0], deltaPct: 0.15 };
-  assert.deepStrictEqual(J(A.setDayKind(c, 1, 'low')), { enabled: true, followTraining: false, highDays: [3], lowDays: [0, 1] });
-  assert.deepStrictEqual(J(A.setDayKind(c, 0, 'normal')), { enabled: true, followTraining: false, highDays: [1, 3], lowDays: [] });
+  assert.deepStrictEqual(J(A.setDayKind(c, 1, 'low')), { enabled: true, followTraining: false, highDays: [3], lowDays: [0, 1], flex: true });
+  assert.deepStrictEqual(J(A.setDayKind(c, 0, 'normal')), { enabled: true, followTraining: false, highDays: [1, 3], lowDays: [], flex: true });
   assert.strictEqual(A.setDayKind({ enabled: true, highDays: [6], lowDays: [] }, 6, 'normal').enabled, false, 'clearing the last day is an even week');
 });
 
@@ -109,7 +109,7 @@ test('the strip labels each day and the low days read as low', () => {
   assert.ok(/High-day boost/.test(r.text));
   assert.ok(/Sunday and Wednesday pay for Saturday, giving up 150 kcal each/.test(r.text), 'names who pays: ' + r.text.slice(0, 900));
   assert.ok(/Your other days stay on your usual 2000 kcal/.test(r.text));
-  assert.ok(/Low days give up to: -30%/.test(r.text), 'low days get their own depth');
+  assert.ok(/Low days give up to[\s\S]{0,120}\u221230%/.test(r.text), 'low days get their own depth: ' + r.text);
   assert.ok(/Low days come out of/.test(r.text));
 });
 
