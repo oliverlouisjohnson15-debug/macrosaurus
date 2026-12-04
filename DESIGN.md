@@ -117,9 +117,15 @@ or larger. Each number appears once per screen. Today and Food both lead with *l
 Added 2026-12-04 with design-plans/42 (Weekly shape is the worked example). The sections above
 set tokens and parts. These rules decide **what goes on a page, and in what order**.
 
+**The feel.** *Simple*: one thing per screen, about a phone and a half long; if a sentence has to
+explain a control, the control is wrong. *Retro in the details*: pixel numbers, notched windows, pip
+meters, the ▶ cursor and the buddy, on top of modern spacing, type and touch. *Scientific but
+friendly*: exact numbers and claims backed by evidence (one ⓘ line can name the source). The buddy
+says it in plain words, cheers you on and never scolds.
+
 **1. Anatomy, in this order.** App bar (back, name, at most one action) → one line of intro, only
 if the name doesn't say it → **the hero**: the page's subject drawn as itself and editable in place,
-one per screen → starting points (presets as `Row`s, active one ticked) → settings that apply now →
+one per screen → starting points (presets as `Row`s, active one ticked) → at most one buddy box (what just happened and why, two lines) → settings that apply now →
 detail or forecast as one row that opens it → secondary features as one row each, with their state
 → at most one reassurance line at the foot.
 
