@@ -686,7 +686,8 @@
   }
 
   // ---- calorie cycling: high, low and normal days, weekly total preserved ----
-  // config: { enabled, highDays:[0..6 (0=Sun)], lowDays:[0..6], deltaPct, lowPct?, lowFatShare? }
+  // config: { enabled, highDays:[0..6 (0=Sun)], lowDays:[0..6], deltaPct, lowPct?, lowFatShare?,
+  //           levels?: { weekday: 2 | -2 } (very high / very low), bigPct? (a very high day's size) }
   // Every weekday is high, low or normal, and the week always nets to the base target:
   //   - High days only: each high day gets +deltaPct and every other day pays for it evenly (the
   //     original behaviour, so a plan saved before low days existed reads exactly as it did).
@@ -702,61 +703,149 @@
   // cover the high days their bumps shrink so it nets to base anyway. With no floor a day still
   // cannot go below zero. A day listed as both high and low is high.
   var LOW_PCT_MAX = 0.35;
+  // Very high and very low are the second step out. A very high day is a refeed-sized day (the
+  // evidence puts those around maintenance, which from a typical cut is +25-35%); a very low day
+  // pays twice a low day's share of the bill and may go deeper before it stops.
+  var BIG_PCT_MAX = 0.5, DEEP_PCT_MAX = 0.4;
   function lowCapPct(config) {
     if (config.lowPct != null && isFinite(+config.lowPct)) return clamp(+config.lowPct, 0, LOW_PCT_MAX);
     return Math.min(LOW_PCT_MAX, 2 * (config.deltaPct || 0.15));
   }
+  // How far past normal a weekday is, -2..2. highDays and lowDays say which way a day leans and are
+  // what every older plan (and everything that only asks "is this a high day?") reads; `levels`
+  // ({ weekday: 2 | -2 }) only ever says that a leaning day leans twice as far. So a plan saved
+  // before levels existed reads exactly as it did, and a level left behind on a day that has since
+  // gone normal means nothing.
+  function cyclingLevel(config, weekday) {
+    if (!config || !config.enabled) return 0;
+    var hi = config.highDays || [], lo = config.lowDays || [];
+    var lv = config.levels ? +config.levels[weekday] || 0 : 0;
+    if (hi.indexOf(weekday) !== -1) return lv >= 2 ? 2 : 1;
+    if (lo.indexOf(weekday) !== -1) return lv <= -2 ? -2 : -1;
+    return 0;
+  }
+  // The size of a high day at each step, as a share of the base target.
+  function highPctAt(config, level) {
+    var pct = config.deltaPct || 0.15;
+    if (level < 2) return pct;
+    var big = config.bigPct != null && isFinite(+config.bigPct) ? +config.bigPct : 2 * pct;
+    return clamp(Math.max(big, pct), 0, BIG_PCT_MAX);
+  }
+  // The most a low day at each step may give up, as a share of the base target.
+  function lowCapAt(config, level) {
+    var cap = lowCapPct(config);
+    return level <= -2 ? Math.min(DEEP_PCT_MAX, 2 * cap) : cap;
+  }
+  // Share `owed` between payers in proportion to their weight, none past its own cap: a payer that
+  // tops out hands the rest of its share on to the others (water-filling). Equal weights and caps
+  // give everyone min(owed / n, cap), which is what the plan always did.
+  function fillPayers(owed, payers) {
+    var give = payers.map(function () { return 0; });
+    var open = payers.map(function (_, i) { return i; });
+    var left = owed;
+    while (open.length && left > 0.005) {
+      var wsum = 0;
+      open.forEach(function (i) { wsum += payers[i].w; });
+      var per = left / wsum;
+      var capped = open.filter(function (i) { return payers[i].w * per >= payers[i].cap - 1e-9; });
+      if (!capped.length) {
+        open.forEach(function (i) { give[i] = payers[i].w * per; });
+        left = 0;
+        break;
+      }
+      capped.forEach(function (i) { give[i] = payers[i].cap; left -= payers[i].cap; });
+      open = open.filter(function (i) { return capped.indexOf(i) === -1; });
+    }
+    return give;
+  }
   // The whole week at once, with the reasons a day did not get what was asked for. Returns
-  // { deltas[7], kinds[7] ('high'|'low'|'normal'), bump, bumpAsked, lowGive, normalShare,
-  //   floorLimited, lowCapped } or null when nothing is shaping the week.
+  // { deltas[7], kinds[7] ('high'|'low'|'normal'), levels[7] (-2..2), asked[7] (what each high day
+  //   asked for), bump, bumpAsked, lowGive, normalShare, floorLimited, lowCapped } or null when
+  // nothing is shaping the week. bump / bumpAsked / lowGive describe a one-step day (the biggest
+  // one present when there is no one-step day), for the sentences that name a single figure.
   function cyclingWeek(config, baseKcal, floorKcal) {
     if (!config || !config.enabled) return null;
-    var hi = config.highDays || [];
-    var lo = (config.lowDays || []).filter(function (d) { return hi.indexOf(d) === -1; });
-    var nH = hi.length, nL = lo.length, nN = 7 - nH - nL;
+    var levels = [], kinds = [];
+    for (var d = 0; d < 7; d++) {
+      var lv = cyclingLevel(config, d);
+      levels.push(lv);
+      kinds.push(lv > 0 ? 'high' : lv < 0 ? 'low' : 'normal');
+    }
+    var H = [], L = [], N = [];
+    levels.forEach(function (lv, i) { (lv > 0 ? H : lv < 0 ? L : N).push(i); });
+    var nH = H.length, nL = L.length, nN = N.length;
     if (!nH && !nL) return null;
-    var kinds = [];
-    for (var d = 0; d < 7; d++) kinds.push(hi.indexOf(d) !== -1 ? 'high' : lo.indexOf(d) !== -1 ? 'low' : 'normal');
     var pct = config.deltaPct || 0.15;
     // The most any one day can give up before it reaches the floor (or zero, with no floor).
     var room = Math.max(0, baseKcal - (floorKcal != null ? floorKcal : 0));
-    var bump = 0, bumpAsked = 0, lowGive = 0, normShare = 0, floorLimited = false, lowCapped = false;
+    var deltas = [0, 0, 0, 0, 0, 0, 0], asked = [0, 0, 0, 0, 0, 0, 0];
+    var normShare = 0, floorLimited = false, lowCapped = false;
     if (!nH) {
       // Low days only: they give, the normal days take. All seven low has nobody to take it.
       if (nN) {
         var want = baseKcal * (config.lowPct != null ? lowCapPct(config) : pct);
-        lowGive = Math.min(want, room);
-        floorLimited = lowGive < want;
-        normShare = (nL * lowGive) / nN;
+        var saved = 0;
+        L.forEach(function (i) {
+          var deep = levels[i] <= -2;
+          var w = deep ? Math.min(2 * want, baseKcal * DEEP_PCT_MAX) : want;
+          var g = Math.min(w, room);
+          if (g < w) floorLimited = true;
+          deltas[i] = -g; saved += g;
+        });
+        normShare = saved / nN;
+        N.forEach(function (i) { deltas[i] = normShare; });
       }
-    } else if (nH < 7) {
-      bump = bumpAsked = baseKcal * pct;
-      var owed = nH * bump;
+    } else if (nN + nL) {
+      var owed = 0;
+      H.forEach(function (i) { asked[i] = baseKcal * highPctAt(config, levels[i]); owed += asked[i]; });
+      var paid = 0;
       if (nL) {
-        var cap = baseKcal * lowCapPct(config);
-        var ask = owed / nL;
-        lowGive = Math.min(ask, cap, room);
-        lowCapped = ask > cap && cap <= room;
-        floorLimited = ask > room && room < cap;
-        var left = owed - lowGive * nL;
-        if (left > 0 && nN) {
+        // The low days pay for the high ones, a very low day twice a low day's share.
+        var payers = L.map(function (i) {
+          var pctCap = baseKcal * lowCapAt(config, levels[i]);
+          return { w: levels[i] <= -2 ? 2 : 1, cap: Math.min(pctCap, room), pctCap: pctCap };
+        });
+        var gives = fillPayers(owed, payers);
+        L.forEach(function (i, k) {
+          deltas[i] = -gives[k]; paid += gives[k];
+          if (gives[k] >= payers[k].cap - 0.005 && owed - 0.005 > 0) {
+            if (payers[k].pctCap <= room) lowCapped = lowCapped || gives[k] >= payers[k].pctCap - 0.005;
+            else floorLimited = true;
+          }
+        });
+        var left = owed - paid;
+        if (left > 0.005 && nN) {
           var share = Math.min(left / nN, room);
           if (share < left / nN) floorLimited = true;
-          normShare = share;
+          normShare = -share;
+          paid += share * nN;
         }
+        if (left <= 0.005) lowCapped = false;   // nobody actually ran out
       } else {
-        normShare = Math.min(owed / nN, room);
-        floorLimited = normShare < owed / nN;
+        var s = Math.min(owed / nN, room);
+        floorLimited = s < owed / nN;
+        normShare = -s;
+        paid = s * nN;
       }
-      var paid = lowGive * nL + normShare * nN;
-      if (paid < owed - 0.01) bump = paid / nH;
-      normShare = -normShare;
+      N.forEach(function (i) { deltas[i] = normShare; });
+      // What the payers could not cover shrinks every high day by the same proportion.
+      var f = owed > 0 && paid < owed - 0.01 ? paid / owed : 1;
+      H.forEach(function (i) { deltas[i] = asked[i] * f; });
     }
-    var deltas = kinds.map(function (k) {
-      return (round(k === 'high' ? bump : k === 'low' ? -lowGive : normShare) || 0);   // never -0
-    });
-    return { deltas: deltas, kinds: kinds, bump: round(bump), bumpAsked: round(bumpAsked), lowGive: round(lowGive),
-      normalShare: round(normShare) || 0, floorLimited: floorLimited, lowCapped: lowCapped };
+    var one = function (sign) {
+      var pick = null;
+      for (var i = 0; i < 7; i++) if (levels[i] === sign) { pick = i; break; }
+      if (pick == null) for (var j = 0; j < 7; j++) if (levels[j] * sign > 0) { pick = j; break; }
+      return pick;
+    };
+    var h1 = one(1), l1 = one(-1);
+    return {
+      deltas: deltas.map(function (x) { return round(x) || 0; }),   // never -0
+      kinds: kinds, levels: levels, asked: asked.map(function (x) { return round(x) || 0; }),
+      bump: h1 == null ? 0 : round(deltas[h1]), bumpAsked: h1 == null ? 0 : round(asked[h1]),
+      lowGive: l1 == null ? 0 : round(-deltas[l1]) || 0,
+      normalShare: round(normShare) || 0, floorLimited: floorLimited, lowCapped: lowCapped,
+    };
   }
   function cyclingDelta(config, weekday, baseKcal, floorKcal) {
     var w = cyclingWeek(config, baseKcal, floorKcal);
@@ -1609,6 +1698,7 @@
     // What kind of day the plan made this (high / low / normal), for anything that names it.
     var cycPlan = opts.cycling ? cyclingOn(opts.cycling, cycHist, date) : null;
     var cycKind = cycPlan ? cyclingKind(cycPlan, weekdayOfISO(date)) : null;
+    var cycLevel = cycPlan ? cyclingLevel(cycPlan, weekdayOfISO(date)) : null;
     // A low day can take part of its cut from fat instead of all of it from carbs. Holding fat flat
     // and flexing carbs alone is right for a high day (the extra goes where training wants it), but
     // on a deep low day it leaves 30 g of carbs under 180 g of protein. Only the low day's own cut
@@ -1633,7 +1723,7 @@
       var shiftedCarbs = Math.max(0, Math.round((eff.kcal - eff.protein_g * 4 - shiftedFat * 9 - fiberReserveKcal(eff.kcal)) / 4));
       eff = Object.assign({}, eff, { carbs_g: shiftedCarbs, fat_g: shiftedFat });
     }
-    return { base: base, cyc: cyc, cycKind: cycKind, carry: carry, eff: eff, carryDetail: carryDetail, floorLimited: floorLimited };
+    return { base: base, cyc: cyc, cycKind: cycKind, cycLevel: cycLevel, carry: carry, eff: eff, carryDetail: carryDetail, floorLimited: floorLimited };
   }
 
   // ---- can this cycle actually be read? -------------------------------------------------------
@@ -2674,7 +2764,7 @@
     KCAL_FLOOR: KCAL_FLOOR, KCAL_FLOOR_MALE: KCAL_FLOOR_MALE, kcalFloor: kcalFloor,
     macrosFromKcal: macrosFromKcal, computeInitialTargets: computeInitialTargets, fiberTarget: fiberTarget,
     fiberReserveKcal: fiberReserveKcal,
-    cyclingDelta: cyclingDelta, cyclingWeek: cyclingWeek, cyclingKind: cyclingKind, cyclingKindOn: cyclingKindOn, cyclingOn: cyclingOn, cyclingHistoryTidy: cyclingHistoryTidy, targetOn: targetOn, cyclingDeltaOn: cyclingDeltaOn, cyclingSpread: cyclingSpread, carryover: carryover, carryoverDispersed: carryoverDispersed, applyKcalDelta: applyKcalDelta,
+    cyclingDelta: cyclingDelta, cyclingWeek: cyclingWeek, cyclingKind: cyclingKind, cyclingLevel: cyclingLevel, highPctAt: highPctAt, lowCapAt: lowCapAt, cyclingKindOn: cyclingKindOn, cyclingOn: cyclingOn, cyclingHistoryTidy: cyclingHistoryTidy, targetOn: targetOn, cyclingDeltaOn: cyclingDeltaOn, cyclingSpread: cyclingSpread, carryover: carryover, carryoverDispersed: carryoverDispersed, applyKcalDelta: applyKcalDelta,
     composeDayTarget: composeDayTarget, checkInDecision: checkInDecision, cycleMeans: cycleMeans, matchedIntake: matchedIntake,
     weekdayRhythm: weekdayRhythm,
     isCompleteDay: isCompleteDay, updateExpenditure: updateExpenditure, expenditureAfterHold: expenditureAfterHold, expenditureAfterOffPlan: expenditureAfterOffPlan, detectPlateau: detectPlateau, menstrualPhase: menstrualPhase,
