@@ -62,8 +62,7 @@ voice through the existing primitives:
 - The plan reveal, which repeats the goal and the why and gives a projected date
 - Commitment: commit → reminders → pick your egg (ownership)
 - Proof, only if real quotes exist
-- A recap of what they have built
-- Premium
+- Premium, which also recaps their plan
 - An account, created last, to save it all
 
 There are no feature slides and no name field. The buddy is named at hatching, as now.
@@ -79,7 +78,7 @@ Rules:
 - Every claim on screen must be true:
   - The projected date comes from the engine's existing weeks calculation.
   - The "working it out" labels name calculations that are really run.
-  - The recap screen does not say the plan will be lost. The draft is kept, and nothing counts down.
+  - The Premium screen does not say the plan will be lost. The draft is kept, and nothing counts down.
 
 ## Reuse
 
@@ -110,7 +109,7 @@ Rules:
 
      | # | id | Screen | Primitive | Writes |
      |---|---|---|---|---|
-     | 1 | `goal` | Title "What's your goal?". The `Menu` reads: Lose fat · Build muscle · Eat better and hold my weight. Below the Menu, a text `Btn` reads "I already have an account", which calls `onLogin`. | `Menu` | `goalType` = `cut` / `gain` / `maintain` |
+     | 1 | `goal` | The buddy (egg sprite) says: "Hi! I'm your buddy. Well, I will be once I hatch. **What's your goal?**" The `Menu` reads: Lose fat · Build muscle · Eat better, hold my weight. In the footer, a text `Btn` reads "I already have an account", which calls `onLogin`. | `Dialogue` + `Menu` | `goalType` = `cut` / `gain` / `maintain` |
      | 2 | `fit` | The buddy (egg sprite) says something tied to the goal. For cut: "Good, that's what I'm for. I set your calories and protein, then retune them every week from your weigh-ins, so the plan follows your body instead of a formula." Gain and maintain get equivalent lines. The gold button reads "Let's go". | `Dialogue` + `Btn` A | — |
      | 3 | `why` | "Why does this matter to you?" The `Menu` reads: Feel confident in my body · More energy every day · Feel in control around food · Get stronger · My health | `Menu` | `profile.why` (key) |
      | 4 | `familiarity` | The existing question, "How well do you know macros?", with answers New to this / I've tracked before | `Dialogue` + `Menu` | `profile.newToTracking`, `lessonState` |
@@ -127,17 +126,22 @@ Rules:
      | 15 | `remind` | "Want a nudge to stay on track?", with the hint "One reminder a day if you haven't logged. Nothing else." The gold button reads "Turn on reminders" and calls `Notification.requestPermission()` only. The text button reads "Maybe later". Skip this screen when `!pushSupported()`. | `Btn` A + text | `onboarding.wantsReminders` |
      | 16 | `egg` | "Choose your egg". Use `EggGrid`. The gold button reads "This one". | `EggGrid` | `buddy.species` |
      | 17 | `proof` | **Only if `ONBOARDING_QUOTES.filter(q => q.goal === goalType)` is non-empty.** Title "People like you". Show up to 3 `Row`s: a 15/600 quote, then 13/400 "{first name}, {age}, {result}". Gold button "Continue". | `Row` | — |
-     | 18 | `recap` | Title "Here's what you've built". `Hero` thumbnail: kcal plus the date line from screen 13. Then two rows: "On your plan: {goal phrase}, around {Month Year}" and "Without one: guessing at portions". The buddy's line: "You told me you want to {why phrase}. Let's start today." Gold button "Continue". | `Hero`, `Row` | — |
-     | 19 | `premium` | `PremiumFrame`, titled "Start your plan to {goal phrase}". Two `Seg`-style plan options: annual `PRICE_ANNUAL_LABEL` ("Best value", preselected) and monthly `PRICE_MONTHLY_LABEL`. Then a `Section` of `PREMIUM_PERKS`. The gold button reads "Start 7 days free" and records `draft.plan` = the chosen plan; checkout runs after the account exists (change 3). The text button reads "Continue with Free". The small print reads "Your first week of Premium is free with no card. You choose whether to keep it." | `PremiumFrame` | `onboarding.planChoice` = `annual` / `monthly` / `free` |
-     | 20 | `account` | `Auth` in a new `mode='save'`. Title "Save your plan", line "So it's here tomorrow, on any device." It shows email plus a single password field (no confirm field; it has a show/hide toggle instead) and keeps every existing check. A link reads "Log in instead". | `Auth` | — |
+          | 18 | `premium` | This screen also does the job of the recap. Title "Start your plan to {goal phrase}", with "Because you want to {why phrase}." under it. Then a small `Hero` labelled "Your plan" (kcal, plus the date line from screen 13). Then three `PREMIUM_PERKS` rows. Then a `Section` "After your free week, if you keep it" with two info rows, not a picker: Yearly `PRICE_ANNUAL_LABEL` ("£3.33 a month · save 33%") and Monthly `PRICE_MONTHLY_LABEL`. The gold button reads "Start 7 days free". The small print reads "No card needed. After 7 days you go back to Free unless you choose a plan." The text button reads "Continue with Free". | `PremiumFrame`, `Hero`, `Row` | `onboarding.planChoice` = `week` / `free` |
+     | 19 | `account` | `Auth` in a new `mode='save'`. Title "Save your plan", line "So it's here tomorrow, on any device. Your plan, egg and answers come with you." It shows email plus a single password field (no confirm field; it has a show/hide toggle instead) and keeps every existing check. A link reads "Log in instead". | `Auth` | — |
 
    - Phrases: put `GOAL_PHRASE` (`cut` → "lose fat", `gain` → "build muscle", `maintain` → "eat
      better") and `WHY_PHRASE` (one per `why` key, for example `confident` → "feel confident in your
      body") in one constant next to `ACTIVITY`.
    - Back arrow on every screen except 1 and 12. Back from 13 goes to 11 (or 9), skipping `working`.
+   - Layout, from the mockup critique:
+     - Choice screens anchor the `Menu` (or the `Dialogue` holding it) to the bottom of the screen, in thumb reach. The title stays at the top.
+     - The step meter is four phase tracks (Your goal 1–4 · About you 5–11 · Your plan 12–13 · Start 14–19), each filling within its phase, with the phase name on the right. This replaces one segment per screen and the "n of N" count, so the flow does not read as a 19-field form.
+     - Gold appears once: the selected egg and any selected state use a `--cursor` ring on `--sunk`, never gold.
+     - Silkscreen only for kcal, grams and weight figures. Age and height use Plex, and units (st, lb, kg, cm) are always Plex beside the figure.
+     - Screens with no footer keep 20px of bottom padding so a `Menu` never touches the edge.
    - Preserve: sentence case, 24/700 titles, no uppercase eyebrow, one gold button, Silkscreen only on
      the kcal figure and the gram numbers.
-   - Verify: walking `?demo&onboard` shows the 20 screens in order (fewer when the conditional ones are
+   - Verify: walking `?demo&onboard` shows the 19 screens in order (fewer when the conditional ones are
      skipped). Every choice screen moves on with one tap. No screen asks two things.
 
 2. `app/src/app.jsx` render gate (`:23898-23916`).
@@ -146,7 +150,7 @@ Rules:
      instead of `<Auth />`. `Auth` still shows for login, password reset and recovery. When a session
      exists and `!db.profile || db.profile.weightKg == null`, render `Onboarding` starting at screen 1.
      This replaces both `EggPickerOnboarding` and the essentials `Wizard` on that path. In that case
-     screen 20 is skipped, because the account already exists.
+     screen 19 is skipped, because the account already exists.
    - Preserve:
      - `needsSetup` / `fresh` still go to `Wizard`.
      - `BuddyUpgradeOnboarding` is unchanged.
@@ -215,7 +219,7 @@ Rules:
 
 - Product:
   - A new person goes from cold open to a saved account with a plan that matches what they entered,
-    without being asked to sign in before screen 20.
+    without being asked to sign in before screen 19.
   - Drop-off can be read per screen from the `onboarding_step` events.
 - Interface:
   - Paper and dark themes, at 360×740 and 430×932.
