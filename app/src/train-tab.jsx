@@ -356,7 +356,9 @@ function programmeCards(custom) {
       name: d.name, focus: d.focus || null, kind: d.kind, dayOfWeek: d.dayOfWeek,
       mins: sessionMins(d.exercises),
       lines: d.exercises.map(e => ({
-        names: (e.choice && e.choice.options && e.choice.options.length > 1 ? e.choice.options : [e.exerciseId])
+        // A programme written to be read in its author's words shows them (see Training.lineTitle).
+        names: p.namesAsWritten && e.sourceName && !(e.choice && e.choice.options && e.choice.options.length > 1) ? [e.sourceName]
+          : (e.choice && e.choice.options && e.choice.options.length > 1 ? e.choice.options : [e.exerciseId])
           .map(id => (Training.byId(id, custom) || {}).name || id),
         // A slot ("Incline press") is named as the job it is, and marked as yours to pick: no machine
         // is chosen for you before you have said which kit you use.
@@ -947,7 +949,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
                         : (lead.target.rir > 0 ? 'last set to failure' : 'to failure'))
                       : lead.target.rir + ' RIR';
                     const leadSlot = Training.lineSlot(block, lead);
-                    const leadName = leadSlot && !leadSlot.answered && Training.slotOf(leadSlot.key) ? Training.slotOf(leadSlot.key).name : (leadEx ? leadEx.name : lead.exerciseId);
+                    const leadName = leadSlot && !leadSlot.answered && Training.slotOf(leadSlot.key) ? Training.slotOf(leadSlot.key).name : Training.lineTitle(block, lead, t.custom, leadEx ? leadEx.id : null);
                     return 'Opens with ' + leadName + ' '
                       + Training.setsLabel(lead.target) + '×' + Training.repLabel(lead.target) + ' · ' + effort
                       + (items.length > 1 ? ', then ' + (items.length - 1) + ' more.' : '.');

@@ -946,7 +946,7 @@ function SessionPreview({ db, update, showToast, session, block, onBack, onStart
       <>
         <span className="pf text-[11px] shrink-0 w-6 mt-0.5" style={{ color: 'var(--accent-ink)' }}>{code}</span>
         <span className="min-w-0 flex-1">
-          <span className="block text-[13.5px] font-bold leading-tight">{ex ? ex.name : it.exerciseId}</span>
+          <span className="block text-[13.5px] font-bold leading-tight">{Training.lineTitle(block, it, t.custom, useId)}</span>
           <span className="block text-[11px] tnum mt-1" style={{ color: 'var(--muted)' }}>
             {Training.setsLabel(it.target)} x {Training.repLabel(it.target)} &middot; {it.target.rir} RIR
             {it.target.tempo ? ' · ' + it.target.tempo + ' tempo' : ''}
@@ -977,10 +977,10 @@ function SessionPreview({ db, update, showToast, session, block, onBack, onStart
   // cards read as eight decisions; five accessory ROWS read as a list you skim once and trust, which
   // is closer to how anybody actually treats the last five things on a leg day.
   function accessoryRow(it) {
-    const ex = Training.byId(Training.atGym(it.exerciseId, gymNow, t.custom), t.custom);
+    const useId = Training.atGym(it.exerciseId, gymNow, t.custom);
     return (
       <span className="flex items-center justify-between gap-3 min-w-0 flex-1">
-        <span className="min-w-0 truncate text-[13px] font-semibold">{ex ? ex.name : it.exerciseId}</span>
+        <span className="min-w-0 truncate text-[13px] font-semibold">{Training.lineTitle(block, it, t.custom, useId)}</span>
         <span className="pf text-[11px] tnum shrink-0 px-2 py-1" style={{ border: '2px solid var(--border)', background: 'var(--surface2)' }}>
           {Training.setsLabel(it.target)} x {Training.repLabel(it.target)}
         </span>

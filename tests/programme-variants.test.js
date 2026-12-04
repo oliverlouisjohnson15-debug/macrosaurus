@@ -136,7 +136,8 @@ test('picking a version swaps the whole week, marks what it changes, and starts 
     assert.ok(ui.has('51 sets a week'), 'opens on the first version with nothing to go on');
     ui.click('Quads');
     assert.ok(ui.has('48 sets a week') && ui.has('Quad day opens the week'), ui.text.slice(0, 600));
-    assert.ok(ui.has('Split squat') && ui.has('added'), 'the added line, marked');
+    assert.ok(ui.has('Quad Dominant Split Squat') && ui.has('added'), 'the added line, in his words, marked');
+    assert.ok(ui.has('Hip Dominant Leg Press') && !ui.has('Wide-stance leg press'), 'every line as Alberto wrote it');
     assert.ok(ui.has('+1 set'), 'and the extra sets');
     ui.click('Start quads');
     assert.ok(ui.has('Universe Four · Quads'), 'the start sheet confirms which version: ' + ui.text.slice(-500));
@@ -172,5 +173,30 @@ test('a finished version offers the next one, and the tap starts it', () => {
     assert.ok(ui.has('Programme finished'), ui.text.slice(0, 300));
     ui.click('Next: chest & back focus');
     assert.deepEqual(started, ['an4_chest', A.Store.todayISO()]);
+  } finally { ui.unmount(); }
+});
+
+test('a line reads as Alberto wrote it until somebody replaces the movement', () => {
+  const b = T.programmeBlock('an4_glute');
+  const lines = T.weekSessions(b, 1).flatMap(s => s.exercises);
+  for (const l of lines) assert.equal(T.lineTitle(b, l), l.sourceName, 'his name for ' + l.exerciseId);
+  const press = lines.find(l => l.sourceName === 'Hip Dominant Leg Press');
+  assert.equal(T.lineTitle(b, press, null, 'hack_squat'), 'Hack squat', 'a machine this gym uses instead is named for what it is');
+  const swapped = Object.assign({}, press, { baseExerciseId: press.exerciseId, exerciseId: 'leg_press' });
+  assert.equal(T.lineTitle(b, swapped), 'Leg press', 'and so is a swap');
+  // Programmes that do not ask for it keep the library's names, as before.
+  const mac = T.programmeBlock('mac5');
+  const l0 = T.weekSessions(mac, 1)[0].exercises[0];
+  assert.equal(T.lineTitle(mac, l0), T.byId(l0.exerciseId).name);
+});
+
+test('the workout names each movement in his words', () => {
+  const b = T.programmeBlock('an4_quad', { startISO: A.Store.todayISO() });
+  const db = accountWith(b);
+  const session = T.weekSessions(b, 1)[0];
+  const ui = mount(A.SessionPreview, { db, update() {}, showToast() {}, session, block: b, onBack() {}, onStart() {} });
+  try {
+    assert.ok(ui.has('Quad Dominant Leg Press') && ui.has('Sissy Squat'), ui.text.slice(0, 500));
+    assert.ok(!ui.has('Narrow-stance leg press'));
   } finally { ui.unmount(); }
 });

@@ -290,6 +290,8 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
         // What the plan asked for before anybody replaced it, so the picker can offer the way back
         // from inside the gym as well as from the plan.
         baseExerciseId: e.baseExerciseId || null, basePlanNote: e.basePlanNote || null,
+        // The author's own name for the line, shown while it is still his movement (lineTitle).
+        sourceName: e.sourceName || null, gymMapped: !!e.gymMapped,
         warmups: e.warmups == null ? null : e.warmups, superset: e.supersetGroup || null };
     });
   })()));
@@ -1062,7 +1064,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   const focusIt = items[focus];
   const focusEx = focusIt && (focusIt.slot && !focusIt.slot.answered && Training.slotOf(focusIt.slot.key)
     ? { name: Training.slotOf(focusIt.slot.key).name }
-    : Training.byId(focusIt.exerciseId, t.custom));
+    : { name: Training.lineTitle(block, focusIt, t.custom) });
   const focusWork = focusIt ? focusIt.sets.filter(isWorkRow) : [];
   const focusNext = focusWork.findIndex(sx => !sx.done);
 
@@ -1308,7 +1310,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
                   : { width: 30, height: 30, border: '2px solid var(--border)', background: done ? 'var(--good)' : 'var(--card)', color: done ? '#fff' : 'var(--accent-ink)' }}>{codes[ii]}</span>
               <span className="min-w-0 flex-1">
                 <span className="block text-[14px] font-bold leading-tight" style={{ color: open ? 'var(--cardhead-text)' : done ? 'var(--muted)' : 'var(--text)' }}>
-                  {it.slot && !it.slot.answered && Training.slotOf(it.slot.key) ? Training.slotOf(it.slot.key).name : (ex ? ex.name : it.exerciseId)}
+                  {it.slot && !it.slot.answered && Training.slotOf(it.slot.key) ? Training.slotOf(it.slot.key).name : Training.lineTitle(block, it, t.custom)}
                   {/* A line Macrosaurus added to somebody else's programme says so, so it is never
                       mistaken for the author's. */}
                   {it.id && session && (session.exercises || []).some(x => x.id === it.id && x.addedBy) && (
