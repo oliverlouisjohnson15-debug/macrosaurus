@@ -154,7 +154,12 @@ second becomes a row or a sub-page. Neutral about food: high and low, never "che
 the selected thing sit with it. An option that can't be used now stays visible, dimmed, with the
 reason underneath. The page should fit in about two phone screens. Anything longer becomes rows.
 
-**6. Before a page ships.** Draw every state: empty, one, many, capped, away or paused, and a day
+**6. Behaviour.** Learn what the feature must *do* from the best apps in the field before drawing
+it. Hold the thing people care about fixed and say so (the week's total: "always"). Let them pin
+what they don't want moved (keep a day steady). Undo instead of confirm: every change says what it
+did, with an Undo. Refuse a choice the data can't take before it is made, never after.
+
+**7. Before a page ships.** Draw every state: empty, one, many, capped, away or paused, and a day
 already eaten. Check at 390 px in both themes, measuring targets and contrast rather than
 eyeballing them. Every control has a spoken name with its value ("Every Saturday: very high,
 2,906 kcal").

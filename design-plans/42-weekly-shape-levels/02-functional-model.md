@@ -29,3 +29,13 @@ rule the competitors use: set days are fixed, and flex days absorb the rest. Def
 high +15%, very high +30%, low −15% and very low −30%. Per-day fine-tuning is stored as
 `adj: {weekday: kcal}` and locks as `keep: {weekday: true}`. Both go into the dated plan history, so
 eaten days stay fixed.
+
+## Built
+
+- Engine: `flexWeek` in `app/engine.js` (`cyclingWeek` with `config.flex`). Plans saved before flex
+  read through the old path unchanged.
+- Screen: the day editor is always open. It has five priced levels, dims a level the floor rules
+  out (with the reason under it), fine-tunes a set day in 50 kcal steps and keeps a normal day
+  steady. There is an "always" tag on the week's total and an Undo bar after every change. The
+  global size steppers only show for a plan saved before flex.
+- Tests: `tests/flex-week.test.js`. Screens: `after-v3.png`, `after-v3-kept.png`.

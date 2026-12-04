@@ -763,8 +763,95 @@
   //   asked for), bump, bumpAsked, lowGive, normalShare, floorLimited, lowCapped } or null when
   // nothing is shaping the week. bump / bumpAsked / lowGive describe a one-step day (the biggest
   // one present when there is no one-step day), for the sentences that name a single figure.
+  // THE FLEX MODEL (design-plans/42/02), written by every edit made on the v3 screen (`flex: true`).
+  // It is the rule MacroFactor's collaborative budget and Carbon's calorie planner use: the week's
+  // total is fixed, a day you set is fixed at its own amount, and every other day "flexes", sharing
+  // what is left evenly. `adj` ({ weekday: kcal }) fine-tunes a set day by hand; `keepDays` locks a
+  // normal day so it stops flexing (Carbon's lock). Sizes: high +deltaPct, very high highPctAt(2),
+  // low -lowPct (default deltaPct), very low twice that (max DEEP_PCT_MAX).
+  // Two things it cannot do, and how it gives way, both flagged so the screen can stop the tap that
+  // would cause them before it happens:
+  //   - no day left to flex (every day set or kept) and the set days don't cancel: the bigger side
+  //     is scaled down until they do (`unbalanced`).
+  //   - a flex or set-low day would go under the floor: it stops at the floor and the high days
+  //     shrink by the same proportion to pay for it (`floorLimited`).
+  function lowSizeAt(config, level) {
+    var p = config.lowPct != null && isFinite(+config.lowPct) ? clamp(+config.lowPct, 0, LOW_PCT_MAX) : (config.deltaPct || 0.15);
+    return level <= -2 ? Math.min(DEEP_PCT_MAX, 2 * p) : p;
+  }
+  function flexWeek(config, baseKcal, floorKcal) {
+    var levels = [], kinds = [];
+    for (var d = 0; d < 7; d++) {
+      var lv = cyclingLevel(config, d);
+      levels.push(lv);
+      kinds.push(lv > 0 ? 'high' : lv < 0 ? 'low' : 'normal');
+    }
+    var keep = config.keepDays || [], adj = config.adj || {};
+    var flex = [], kept = [];
+    levels.forEach(function (lv, i) { if (!lv) (keep.indexOf(i) !== -1 ? kept : flex).push(i); });
+    var anySet = levels.some(function (lv) { return lv !== 0; });
+    if (!anySet) return null;
+    var room = Math.max(0, baseKcal - (floorKcal != null ? floorKcal : 0));
+    var asked = levels.map(function (lv, i) {
+      if (!lv) return 0;
+      var pct = lv > 0 ? highPctAt(config, lv) : -lowSizeAt(config, lv);
+      var a = (pct < 0 ? -1 : 1) * Math.round(Math.abs(baseKcal * pct)) + (+adj[i] || 0);
+      // A set day keeps its side of the line and never goes through the floor.
+      if (lv > 0) a = Math.max(1, a); else a = Math.max(-room, Math.min(-1, a));
+      return a;
+    });
+    var deltas = asked.slice(), floorLimited = false, unbalanced = false;
+    var up = 0, down = 0;
+    asked.forEach(function (a) { if (a > 0) up += a; else down -= a; });
+    var sum = up - down;
+    var share = 0;
+    if (flex.length) {
+      share = -sum / flex.length;
+      if (share < -room) {
+        // The flex days stop at the floor; the high days give back what they could not cover.
+        share = -room; floorLimited = true;
+        var cover = down + room * flex.length, f = up > 0 ? cover / up : 1;
+        levels.forEach(function (lv, i) { if (lv > 0) deltas[i] = asked[i] * f; });
+      }
+    } else if (Math.abs(sum) > 0.5) {
+      unbalanced = true;
+      var g = sum > 0 ? down / up : up / down;
+      levels.forEach(function (lv, i) { if ((sum > 0 && lv > 0) || (sum < 0 && lv < 0)) deltas[i] = asked[i] * g; });
+    }
+    // Whole kcal that still add up: the remainder goes one kcal at a time to the first flex days.
+    var ints = deltas.map(function (x) { return Math.round(x) || 0; });
+    if (flex.length) {
+      var setSum = 0;
+      levels.forEach(function (lv, i) { if (lv) setSum += ints[i]; });
+      var per = Math.trunc(-setSum / flex.length), rem = -setSum - per * flex.length;
+      if (floorLimited) { per = Math.round(share); rem = 0; }
+      flex.forEach(function (i) { var e = rem > 0 ? 1 : rem < 0 ? -1 : 0; ints[i] = per + e; rem -= e; });
+    }
+    // Scaling can leave a kcal or two of rounding; the biggest set day absorbs it so the week nets.
+    var tot = ints.reduce(function (a, b) { return a + b; }, 0);
+    if (tot) {
+      var big = -1;
+      levels.forEach(function (lv, i) { if (lv && (big < 0 || Math.abs(ints[i]) > Math.abs(ints[big]))) big = i; });
+      if (big >= 0) ints[big] -= tot;
+    }
+    var one = function (sign) {
+      for (var i = 0; i < 7; i++) if (levels[i] === sign) return i;
+      for (var j = 0; j < 7; j++) if (levels[j] * sign > 0) return j;
+      return null;
+    };
+    var h1 = one(1), l1 = one(-1);
+    return {
+      flex: true, deltas: ints, kinds: kinds, levels: levels, asked: asked.map(function (x) { return Math.round(x) || 0; }),
+      flexDays: flex, keptDays: kept, setSum: sum,
+      bump: h1 == null ? 0 : ints[h1], bumpAsked: h1 == null ? 0 : Math.round(asked[h1]),
+      lowGive: l1 == null ? 0 : -ints[l1] || 0,
+      normalShare: flex.length ? ints[flex[flex.length - 1]] : 0,
+      floorLimited: floorLimited, unbalanced: unbalanced, lowCapped: false,
+    };
+  }
   function cyclingWeek(config, baseKcal, floorKcal) {
     if (!config || !config.enabled) return null;
+    if (config.flex) return flexWeek(config, baseKcal, floorKcal);
     var levels = [], kinds = [];
     for (var d = 0; d < 7; d++) {
       var lv = cyclingLevel(config, d);
@@ -2764,7 +2851,7 @@
     KCAL_FLOOR: KCAL_FLOOR, KCAL_FLOOR_MALE: KCAL_FLOOR_MALE, kcalFloor: kcalFloor,
     macrosFromKcal: macrosFromKcal, computeInitialTargets: computeInitialTargets, fiberTarget: fiberTarget,
     fiberReserveKcal: fiberReserveKcal,
-    cyclingDelta: cyclingDelta, cyclingWeek: cyclingWeek, cyclingKind: cyclingKind, cyclingLevel: cyclingLevel, highPctAt: highPctAt, lowCapAt: lowCapAt, cyclingKindOn: cyclingKindOn, cyclingOn: cyclingOn, cyclingHistoryTidy: cyclingHistoryTidy, targetOn: targetOn, cyclingDeltaOn: cyclingDeltaOn, cyclingSpread: cyclingSpread, carryover: carryover, carryoverDispersed: carryoverDispersed, applyKcalDelta: applyKcalDelta,
+    cyclingDelta: cyclingDelta, cyclingWeek: cyclingWeek, cyclingKind: cyclingKind, cyclingLevel: cyclingLevel, highPctAt: highPctAt, lowCapAt: lowCapAt, lowSizeAt: lowSizeAt, cyclingKindOn: cyclingKindOn, cyclingOn: cyclingOn, cyclingHistoryTidy: cyclingHistoryTidy, targetOn: targetOn, cyclingDeltaOn: cyclingDeltaOn, cyclingSpread: cyclingSpread, carryover: carryover, carryoverDispersed: carryoverDispersed, applyKcalDelta: applyKcalDelta,
     composeDayTarget: composeDayTarget, checkInDecision: checkInDecision, cycleMeans: cycleMeans, matchedIntake: matchedIntake,
     weekdayRhythm: weekdayRhythm,
     isCompleteDay: isCompleteDay, updateExpenditure: updateExpenditure, expenditureAfterHold: expenditureAfterHold, expenditureAfterOffPlan: expenditureAfterOffPlan, detectPlateau: detectPlateau, menstrualPhase: menstrualPhase,
