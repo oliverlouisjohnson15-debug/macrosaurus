@@ -6389,7 +6389,6 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
   const kcalFor = (patch) => { try { return E.computeInitialTargets(onboardingProfile(Object.assign({}, d, patch))).kcal; } catch (_) { return null; } };
   const goalPhrase = GOAL_PHRASE[d.goalType] || GOAL_PHRASE.cut;
   const whyPhrase = WHY_PHRASE[d.why] || null;
-  const egg = <SpriteSheet palette="female" species={d.species || 'doux'} group="egg" anim="move" px={3} fps={4} />;
   const projected = projectGoal(profile);
 
   // Validation, named only once Continue has been pressed with something missing.
@@ -6432,43 +6431,50 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
       {projected && <div className="text-[15px] mt-3 leading-snug">Around <b>{fmtWeight(profile.goalWeightKg, d.weight_unit)}</b> by <b>{projected.when}</b>.</div>}
     </Hero>);
 
-  let body = null, bottom = null, footer = null;
+  /* Two layouts. Question screens are a STAGE: the egg stands in the valley under an open sky that
+     takes whatever room is left (and gives it up when the keyboard opens), asks in its dialogue box,
+     and the answer sits right under it, in thumb reach. Content screens (plan, founder, Premium,
+     account) are plain pages that start at the top. */
+  let body = null, stage = null, under = null, sky = null, footer = null;
+  const ask = (text, emote, children) => (
+    <Dialogue scene="valley" name="Your egg" emote={emote || '?'} text={text}
+      sprite={<SpriteSheet palette="female" species={d.species || 'doux'} group="egg" anim="move" px={4} fps={4} />}>{children}</Dialogue>);
+  const hint = (t) => <div className="text-[13px] mt-1.5 leading-snug" style={{ color: 'var(--muted)' }}>{t}</div>;
   if (id === 'goal') {
-    body = (<div className="flex flex-col items-center text-center mt-8">
-      <div className="num text-[20px]" style={{ letterSpacing: '0.06em' }}>Macrosaurus</div>
+    sky = (<div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-4" style={{ textWrap: 'balance' }}>
+      <PixelEgg size={40} className="mb-3" />
+      <div className="num text-[22px]" style={{ letterSpacing: '0.06em' }}>Macrosaurus</div>
       <p className="text-[15px] mt-2 leading-snug" style={{ color: 'var(--muted)' }}>Macros that retune every week, and a dino to do it with.</p>
     </div>);
-    bottom = (<Dialogue name="Your egg" emote="!" sprite={egg} text="Hi! I'm your buddy. Well, I will be once I hatch. What's your goal?">
+    stage = ask("Hi! I'm your buddy. Well, I will be once I hatch. What's your goal?", '!',
       <Menu items={[
         { key: 'cut', label: 'Lose fat', onClick: () => next({ goalType: 'cut' }) },
         { key: 'gain', label: 'Build muscle', onClick: () => next({ goalType: 'gain' }) },
         { key: 'maintain', label: 'Eat better, hold my weight', onClick: () => next({ goalType: 'maintain' }) },
-      ]} />
-    </Dialogue>);
+      ]} />);
     if (!signedIn && onLogin) footer = <ObLink onClick={onLogin}>I already have an account</ObLink>;
   } else if (id === 'fit') {
     const line = { cut: "Good, that's what I'm for. I retune your calories every week from your weigh-ins.",
       gain: "Good, that's what I'm for. I set your protein, then retune your calories every week from your weigh-ins.",
       maintain: "Good, that's what I'm for. I find the calories that hold you steady and retune them from your weigh-ins." }[d.goalType] || '';
-    bottom = <Dialogue name="Your egg" emote="♪" sprite={egg} text={line} />;
+    stage = ask(line, '♪');
     footer = cont("Let's go");
   } else if (id === 'why') {
-    body = title('Why does this matter to you?', 'I will remind you of it on the hard days.');
-    bottom = <Menu items={WHY_OPTIONS.map(w => ({ key: w.v, label: w.l, onClick: () => next({ why: w.v }) }))} />;
+    stage = ask('Why does this matter to you? I’ll remind you of it on the hard days.', '?',
+      <Menu items={WHY_OPTIONS.map(w => ({ key: w.v, label: w.l, onClick: () => next({ why: w.v }) }))} />);
   } else if (id === 'familiarity') {
-    bottom = (<Dialogue name="Your egg" emote="?" sprite={egg} text="How well do you know macros?">
+    stage = ask('How well do you know macros?', '?',
       <Menu items={[
         { key: 'new', label: 'New to this', sub: 'teach me as I go', onClick: () => next({ newbie: true }) },
         { key: 'old', label: "I've tracked before", sub: 'just the nudges', onClick: () => next({ newbie: false }) },
-      ]} />
-    </Dialogue>);
+      ]} />);
   } else if (id === 'sex') {
-    body = title('What sex should I calculate for?', 'Only used for the calorie maths.');
-    bottom = <Menu items={[{ key: 'male', label: 'Male', onClick: () => next({ sex: 'male' }) }, { key: 'female', label: 'Female', onClick: () => next({ sex: 'female' }) }]} />;
+    stage = ask('What sex should I calculate for? It’s only used for the calorie maths.', '?',
+      <Menu items={[{ key: 'male', label: 'Male', onClick: () => next({ sex: 'male' }) }, { key: 'female', label: 'Female', onClick: () => next({ sex: 'female' }) }]} />);
   } else if (id === 'age') {
     const a = +d.age || 0, step = (n) => set({ age: Math.max(13, Math.min(100, (a || 30) + n)) });
-    body = (<>{title('How old are you?')}
-      <div className="flex items-center justify-center gap-4 mt-10">
+    stage = ask('How old are you?', '?');
+    under = (<><div className="flex items-center justify-center gap-4 mt-5">
         <button type="button" onClick={() => step(-1)} aria-label="One year younger" className="pixel-btn w-14 h-14 text-[24px] flex items-center justify-center" style={{ background: 'var(--card)', color: 'var(--text)', fontWeight: 700 }}>−</button>
         <input value={d.age} onChange={e => set({ age: e.target.value.replace(/[^0-9]/g, '').slice(0, 3) })} inputMode="numeric" aria-label="Age in years"
           onFocus={e => { try { e.target.select(); } catch (_) {} }} className="field-focus text-center text-[32px] font-bold tnum bg-transparent" style={{ width: '3.2ch', color: 'var(--text)' }} />
@@ -6477,37 +6483,39 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
       </div>{err}</>);
     footer = cont();
   } else if (id === 'height') {
-    body = (<>{title('How tall are you?')}
-      <div className="mt-6 mb-4"><Seg value={d.height_unit} onChange={v => set({ height_unit: v })} options={[{ v: 'cm', l: 'cm' }, { v: 'ft_in', l: 'ft / in' }]} /></div>
+    stage = ask('How tall are you?', '?');
+    under = (<>
+      <div className="mt-5 mb-3"><Seg value={d.height_unit} onChange={v => set({ height_unit: v })} options={[{ v: 'cm', l: 'cm' }, { v: 'ft_in', l: 'ft / in' }]} /></div>
       {d.height_unit === 'cm' ? <div className="flex">{unitIn('heightCm', 'cm', 'Height in centimetres')}</div> : <div className="flex gap-3">{unitIn('ft', 'ft', 'Height, feet')}{unitIn('inch', 'in', 'Height, inches')}</div>}
       {err}</>);
     footer = cont();
   } else if (id === 'weight') {
-    body = (<>{title('What do you weigh today?')}
-      <div className="mt-6 mb-4"><Seg value={d.weight_unit} onChange={v => set({ weight_unit: v })} options={[{ v: 'st_lb', l: 'st / lb' }, { v: 'kg', l: 'kg' }]} /></div>
+    stage = ask('What do you weigh today?', '?');
+    under = (<>
+      <div className="mt-5 mb-3"><Seg value={d.weight_unit} onChange={v => set({ weight_unit: v })} options={[{ v: 'st_lb', l: 'st / lb' }, { v: 'kg', l: 'kg' }]} /></div>
       {d.weight_unit === 'kg' ? <div className="flex">{unitIn('weightKg', 'kg', 'Weight in kilograms')}</div> : <div className="flex gap-3">{unitIn('st', 'st', 'Weight, stones')}{unitIn('lb', 'lb', 'Weight, pounds')}</div>}
       {err}</>);
     footer = cont();
   } else if (id === 'activity') {
-    body = title('How active are you, day to day?', 'Not just the gym. Steps count too.');
-    bottom = (<>
+    stage = ask('How active are you, day to day? Not just the gym. Steps count too.', '?',
       <Menu items={ACTIVITY.map(a => { const k = kcalFor({ activityLevel: a.v }); return {
         key: a.v, onClick: () => next({ activityLevel: a.v }),
         label: <span className="block py-1.5"><span className="block">{a.l}</span><span className="block text-[13px] leading-snug" style={{ color: 'var(--muted)', fontWeight: 400 }}>{a.d}</span></span>,
         sub: k != null ? <span style={{ color: 'var(--text)' }}><span className="num tnum text-[15px]">{k}</span> <span style={{ color: 'var(--muted)' }}>kcal</span></span> : null,
-      }; })} />
-      <div className="text-[13px] mt-2" style={{ color: 'var(--muted)' }}>{d.goalType === 'maintain' ? 'Daily target to hold your weight.' : 'Daily target at a steady pace.'}</div>
-    </>);
+      }; })} />);
+    under = hint(d.goalType === 'maintain' ? 'Daily target to hold your weight.' : 'Daily target at a steady pace.');
   } else if (id === 'target') {
     const ph = d.goalType === 'cut' ? 'Below ' : 'Above ';
-    body = (<>{title('Got a goal weight in mind?', 'It gives the plan a finish line.')}
-      <div className="mt-6">{d.weight_unit === 'kg' ? <div className="flex">{unitIn('gw', 'kg', 'Goal weight in kilograms')}</div> : <div className="flex gap-3">{unitIn('gst', 'st', 'Goal weight, stones')}{unitIn('glb', 'lb', 'Goal weight, pounds')}</div>}</div>
-      {profile.weightKg > 0 && <div className="text-[13px] mt-2" style={{ color: 'var(--muted)' }}>{ph + 'your ' + fmtWeight(profile.weightKg, d.weight_unit) + ' today.'}</div>}
+    stage = ask('Got a goal weight in mind? It gives the plan a finish line.', '?');
+    under = (<>
+      <div className="mt-5">{d.weight_unit === 'kg' ? <div className="flex">{unitIn('gw', 'kg', 'Goal weight in kilograms')}</div> : <div className="flex gap-3">{unitIn('gst', 'st', 'Goal weight, stones')}{unitIn('glb', 'lb', 'Goal weight, pounds')}</div>}</div>
+      {profile.weightKg > 0 && hint(ph + 'your ' + fmtWeight(profile.weightKg, d.weight_unit) + ' today.')}
       {err}</>);
     footer = (<>{cont()}<ObLink className="mt-1" onClick={() => next({ gw: '', gst: '', glb: '' })}>Skip for now</ObLink></>);
   } else if (id === 'pace') {
-    body = (<>{title('How fast?', 'You can change it at any check-in.')}
-      <div className="mt-6"><Seg value={d.rate} onChange={v => set({ rate: v })} options={[[0.25, 'Gentle'], [0.5, 'Steady'], [0.75, 'Faster']].map(([r, l]) => {
+    stage = ask('How fast? You can change it at any check-in.', '?');
+    under = (<>
+      <div className="mt-5"><Seg value={d.rate} onChange={v => set({ rate: v })} options={[[0.25, 'Gentle'], [0.5, 'Steady'], [0.75, 'Faster']].map(([r, l]) => {
         const k = kcalFor({ rate: r });
         return { v: r, l: <span className="flex flex-col items-center py-2 leading-tight"><span className="text-[15px]">{l}</span><span className="text-[12px] mt-0.5">{r} kg a week</span>{k != null && <span className="mt-1"><span className="num tnum text-[14px]">{k}</span> <span className="text-[12px]">kcal</span></span>}</span> };
       })} /></div>
@@ -6515,11 +6523,11 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
     </>);
     footer = cont();
   } else if (id === 'working') {
-    body = (<>{title('Building your plan')}
-      <div className="mt-8 space-y-4" aria-live="polite">{['Your maintenance calories', 'Protein to hold onto muscle', d.goalType === 'maintain' ? 'Calories that hold you steady' : 'Your weekly pace'].map((l, i) => (
-        <div key={l} className="flex items-center gap-3 text-[15px]" style={{ color: ticks > i ? 'var(--text)' : 'var(--muted)', transition: 'color 200ms ease-out' }}>
+    stage = ask('Give me a second. I’m building your plan.', '♪',
+      <div className="ms-menu space-y-3 pt-3" aria-live="polite">{['Your maintenance calories', 'Protein to hold onto muscle', d.goalType === 'maintain' ? 'Calories that hold you steady' : 'Your weekly pace'].map((l, i) => (
+        <div key={l} className="flex items-center gap-3 text-[15px]" style={{ color: ticks > i ? 'var(--text)' : 'var(--muted)', fontWeight: 600, transition: 'color 200ms ease-out' }}>
           <span className="w-6 h-6 flex items-center justify-center shrink-0" style={{ color: 'var(--good-ink)' }}>{ticks > i ? <Tick size={16} /> : <span className="w-2 h-2" style={{ background: 'var(--hairline-strong)' }} />}</span>{l}
-        </div>))}</div></>);
+        </div>))}</div>);
   } else if (id === 'plan') {
     body = (<>{title('Your plan is ready', whyPhrase ? 'To ' + goalPhrase + ', because you want to ' + whyPhrase + '.' : 'To ' + goalPhrase + '.')}
       <div className="mt-5" />{planHero(false)}
@@ -6536,21 +6544,19 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
       </div>}</>);
     footer = cont();
   } else if (id === 'commit') {
-    bottom = (<Dialogue name="Your egg" emote="?" sprite={egg} text={'Ready to commit to ' + goalPhrase + '?' + (whyPhrase ? ' You said you want to ' + whyPhrase + '.' : '')}>
+    stage = ask('Ready to commit to ' + goalPhrase + '?' + (whyPhrase ? ' You said you want to ' + whyPhrase + '.' : ''), '?',
       <Menu items={[
         { key: 'yes', label: "Yes, I'm in", onClick: () => next({ committed: 'yes', notYet: false }) },
         { key: 'notyet', label: 'Not yet', onClick: () => next({ notYet: true }) },
-      ]} />
-    </Dialogue>);
+      ]} />);
   } else if (id === 'notyet') {
-    bottom = (<Dialogue name="Your egg" emote="♪" sprite={egg} text="No stress. Most people start before they feel ready. Let's just do today.">
+    stage = ask("No stress. Most people start before they feel ready. Let's just do today.", '♪',
       <Menu items={[
         { key: 'today', label: 'OK, just today', onClick: () => next({ committed: 'today' }) },
         { key: 'yes', label: "Actually, I'm in", onClick: () => next({ committed: 'yes' }) },
-      ]} />
-    </Dialogue>);
+      ]} />);
   } else if (id === 'remind') {
-    body = title('Want a nudge to stay on track?', "One reminder a day if you haven't logged. Nothing else.");
+    stage = ask("Want a nudge to stay on track? One a day, only if you haven't logged.", '!');
     footer = (<>
       <Btn kind="accent" className="w-full" onClick={() => {
         let asked; try { asked = Notification.requestPermission(); } catch (_) { asked = null; }
@@ -6559,7 +6565,8 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
       <ObLink className="mt-1" onClick={() => next({ wantsReminders: false })}>Maybe later</ObLink>
     </>);
   } else if (id === 'egg') {
-    body = (<>{title('Choose your egg', "Nobody knows what's inside yet.")}<div className="mt-5"><EggGrid species={d.species} onPick={sp => set({ species: sp })} /></div></>);
+    stage = ask("Choose your egg. Nobody knows what's inside yet, not even me.", '?');
+    under = <div className="mt-5"><EggGrid species={d.species} onPick={sp => set({ species: sp })} /></div>;
     footer = cont('This one');
   } else if (id === 'proof') {
     const quotes = ONBOARDING_QUOTES.filter(q => q.goal === d.goalType);
@@ -6601,9 +6608,9 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
     </>);
   } else if (id === 'offer') {
     const until = Date.parse(d.offerShownAt) + OFFER_HOURS * 36e5;
-    bottom = (<>
-      <Dialogue name="Your egg" emote="!" sprite={egg} text={'Before you go: your first year’s ' + OFFER_PRICE_LABEL + ', not ' + PRICE_ANNUAL_LABEL + '. Only for the next 48 hours.'} />
-      <Hero className="px-5 py-4 mt-4">
+    stage = ask('Before you go: your first year’s ' + OFFER_PRICE_LABEL + ', not ' + PRICE_ANNUAL_LABEL + '. Only for the next 48 hours.', '!');
+    under = (<>
+      <Hero className="px-5 py-4 mt-5 mb-0">
         <div className="flex items-baseline gap-3"><span className="text-[32px]" style={{ fontWeight: 700, lineHeight: 1 }}>{OFFER_PRICE_LABEL}</span><s className="text-[17px]" style={{ color: 'var(--muted)' }}>{PRICE_ANNUAL_LABEL}</s></div>
         <div className="text-[15px] mt-1">Your first year</div>
         <div className="text-[13px] mt-3" style={{ color: 'var(--muted)' }}><span className="tnum" style={{ color: 'var(--text)', fontWeight: 600 }}>{countdownLabel(until)}</span> left · Renews at {PRICE_ANNUAL_LABEL} a year after that.</div>
@@ -6628,11 +6635,17 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
           <OnboardMeter seq={seq} id={id} />
         </div>
       </div>
-      <div className="flex-1 overflow-y-auto min-h-0">
-        <div key={id} className="max-w-md mx-auto px-4 min-h-full flex flex-col fade-in" style={{ paddingBottom: footer ? 12 : 20 }}>
-          {body}
-          {bottom && <div className="mt-auto pt-6">{bottom}</div>}
-        </div>
+      <div className="flex-1 overflow-y-auto overflow-x-hidden min-h-0">
+        {stage ? (
+          <div key={id} className="max-w-md mx-auto px-5 min-h-full flex flex-col fade-in" style={{ paddingBottom: footer ? 12 : 20 }}>
+            {/* The open sky above the valley: it takes the room the screen has to spare. */}
+            <div className="flex-1 flex flex-col" style={{ minHeight: 16, margin: '0 -20px', background: 'var(--terra-sky)' }}>{sky}</div>
+            {stage}
+            {under}
+          </div>
+        ) : (
+          <div key={id} className="max-w-md mx-auto px-4 fade-in" style={{ paddingBottom: footer ? 12 : 20 }}>{body}</div>
+        )}
       </div>
       {footer && <div className="shrink-0 max-w-md w-full mx-auto px-4 pt-3" style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}>{footer}</div>}
     </div>
