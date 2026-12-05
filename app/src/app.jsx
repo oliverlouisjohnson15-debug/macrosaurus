@@ -6572,10 +6572,26 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
     const quotes = ONBOARDING_QUOTES.filter(q => q.goal === d.goalType);
     body = (<>{title(d.goalType === 'cut' ? 'Why I built Macrosaurus' : 'From people using it')}
       {d.goalType === 'cut' && <figure className="mt-4">
-        <img src="/img/founder-before-after.jpg" width="600" height="643" alt="Olly, before at 99 kg and after at 82 kg" className="w-full h-auto block" style={{ boxShadow: obRing('var(--border)', 2), margin: '2px 0' }} />
-        <blockquote className="text-[15px] leading-snug mt-4">“I went from 99 kg to 82 kg in about six months, with two kids, a busy job and keeping my social commitments. I built Macrosaurus along the way, testing it on myself to make sure it worked.”</blockquote>
-        <figcaption className="text-[15px] mt-2" style={{ fontWeight: 600 }}>Olly, founder</figcaption>
-        <div className="text-[12px] mt-1" style={{ color: 'var(--muted)' }}>Olly made Macrosaurus. Results vary from person to person.</div>
+        {/* Two windows, each with its own nameplate and the scale reading under it. The photos are the
+           founder's own, unretouched, cropped from one picture (no banner or arrow baked in). */}
+        <div className="grid grid-cols-2 gap-3">
+          {[['Before', 'before', 99], ['After', 'after', 82]].map(([l, f, kg]) => (
+            <div key={f}>
+              <div className="relative" style={{ margin: 2, boxShadow: obRing('var(--border)', 2), background: 'var(--sunk)' }}>
+                <img src={'/img/founder-' + f + '.jpg'} width="298" height="528" alt={'Olly ' + l.toLowerCase() + ', at ' + kg + ' kg'}
+                  className="w-full block object-cover" style={{ aspectRatio: '298 / 528' }} />
+                <span className="absolute num text-[11px] px-1.5 py-1" style={{ left: 6, top: 6, background: 'var(--card)', color: 'var(--link)', boxShadow: obRing('var(--border)', 2), lineHeight: 1 }}>{l}</span>
+              </div>
+              <div className="mt-2 flex items-baseline gap-1"><span className="num tnum text-[22px]" style={{ lineHeight: 1 }}>{kg}</span><span className="text-[13px]" style={{ color: 'var(--muted)' }}>kg</span></div>
+            </div>))}
+        </div>
+        {/* Olly says it himself, in the buddy's own dialogue box, the tail pointing up at "after". */}
+        <div className="ms-dbox" style={{ marginTop: 22 }}>
+          <svg className="ms-tail" style={{ left: 'calc(75% - 12px)' }} viewBox="0 0 12 7" aria-hidden="true"><path className="o" d="M5 0h2v1h1v1h1v1h1v1h1v1h1v2H0V5h1V4h1V3h1V2h1V1h1z" /><path className="i" d="M5 2h2v1h1v1h1v1h1v2H2V5h1V4h1V3h1z" /></svg>
+          <figcaption className="num text-[13px] mb-1.5" style={{ color: 'var(--link)' }}>Olly, founder</figcaption>
+          <blockquote className="text-[15px] leading-snug">“I went from 99 kg to 82 kg in about six months, with two kids, a busy job and keeping my social commitments. I built Macrosaurus along the way, testing it on myself to make sure it worked.”</blockquote>
+        </div>
+        <div className="text-[12px] mt-2" style={{ color: 'var(--muted)' }}>Olly made Macrosaurus. Results vary from person to person.</div>
       </figure>}
       {quotes.length > 0 && <Section className="mt-5">{quotes.map((q, i) => <Row key={i} title={'“' + q.quote + '”'} sub={q.name + (q.age ? ', ' + q.age : '') + (q.result ? ' · ' + q.result : '')} />)}</Section>}
     </>);
