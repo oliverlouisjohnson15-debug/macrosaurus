@@ -14891,6 +14891,26 @@ function MealHeadMacros({ macros }) {
 function FoodSwitch({ value, onChange }) {
   return <div className="mb-3"><Pill wide value={value} onChange={onChange} options={[{ v: 'diary', l: 'Diary' }, { v: 'recipes', l: 'Cook' }]} /></div>;
 }
+/* The last time a meal of this name was logged before `date`, within a fortnight: its date and its
+   entries. Matched by name, not id, because ids are per-day layouts and "Breakfast" is the meal people mean. */
+function lastMealLike(db, date, name) {
+  const want = String(name || '').trim().toLowerCase();
+  if (!want) return null;
+  for (let i = 1; i <= 14; i++) {
+    const d = shiftISO(date, -i);
+    const meal = mealsForDay(db, d).find(x => String(x.name || '').trim().toLowerCase() === want);
+    if (!meal) continue;
+    const entries = (db.log_entries || []).filter(e => e.date === d && e.meal_id === meal.id);
+    if (entries.length) return { date: d, entries };
+  }
+  return null;
+}
+// "yesterday", "Tuesday" (this past week), or "28 Nov" - how a day reads next to `from`.
+function fmtDayWord(iso, from) {
+  if (iso === shiftISO(from, -1)) return 'yesterday';
+  if (iso > shiftISO(from, -7)) return new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long' });
+  return fmtShortDay(iso);
+}
 function FoodLog({ db, update, openLog, showToast, onSwitch }) {
   const today = Store.todayISO();
   const [date, setDate] = useState(today);
@@ -15377,7 +15397,23 @@ function FoodLog({ db, update, openLog, showToast, onSwitch }) {
             </div>
             <div className="ms-rows">
               {me.map(e => renderEntry(e, m, mc))}
-              {!me.length && !drag && <div className="text-[13px] py-3" style={{ color: 'var(--muted)', minHeight: 44 }}>Nothing yet</div>}
+              {!me.length && !drag && (() => {
+                // 44-tab-roots: an empty meal offers its likeliest starting point, priced - the same
+                // meal the last time it was logged - as one tap with Undo, rather than only an empty
+                // box. Nothing to repeat: it says so plainly.
+                const last = lastMealLike(db, date, m.name);
+                if (!last) return <div className="text-[13px] py-3" style={{ color: 'var(--muted)', minHeight: 44 }}>Nothing yet</div>;
+                const kc = Math.round(last.entries.reduce((a, x) => a + ((x.computed_macros || {}).kcal || 0), 0));
+                const when = fmtDayWord(last.date, date);
+                return <button type="button" data-no-mealdrag onClick={() => copyEntriesTo(last.entries, date, m.id)}
+                  aria-label={'Same as ' + when + ', ' + kc.toLocaleString('en-GB') + ' kcal, ' + last.entries.length + (last.entries.length === 1 ? ' item' : ' items')}
+                  className="w-full flex items-center gap-2.5 text-left" style={{ minHeight: 52 }}>
+                  <span className="shrink-0 w-7 flex justify-center" style={{ color: 'var(--link)' }}><Icon.copy width="24" /></span>
+                  <span className="flex-1 min-w-0"><span className="block text-[15px]" style={{ fontWeight: 600, color: 'var(--link)' }}>Same as {when}</span>
+                    <span className="block text-[13px] truncate" style={{ color: 'var(--muted)' }}>{last.entries.map(x => x.name).join(', ')}</span></span>
+                  <span className="shrink-0 flex items-baseline gap-1"><span className="num text-[15px]">{kc}</span><span className="text-[12px]" style={{ color: 'var(--muted)' }}>kcal</span></span>
+                </button>;
+              })()}
               {drag && me.length === 0 && <div className="my-2 py-4 text-center text-[13px]" style={{ color: 'var(--link)', fontWeight: 600, border: '2px dashed var(--accent)' }}>Drop here</div>}
             </div>
           </section>
