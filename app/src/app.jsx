@@ -11116,11 +11116,11 @@ function PlayBuddyView({ db, bp, streak, freezeReady, onOpenName, onTrophies, on
             </>}
         </div>
       </Hero>
-      <Section title={incubating ? null : who}>
-        {!incubating && onChat && <Row icon={<Icon.chat width="24" />} title={'Talk to ' + (named ? bp.name : 'your buddy')} onClick={onChat} />}
-        <Row icon={<Icon.trophy width="24" />} title="Trophies" onClick={onTrophies} />
-        <Row icon={<Icon.shirt width="24" />} title="Dress up" sub={sceneName} onClick={onDressUp} />
-        {!incubating && <Row icon={<Icon.flame width="24" />} title="Streak" sub={streak + ' day' + (streak === 1 ? '' : 's') + ' \u00b7 ' + (freezeReady ? 'freeze ready' : 'freeze used this month')} />}
+      <Section menu title={incubating ? null : who}>
+        {!incubating && onChat && <Row icon={<Icon.chat width="24" />} title={'Talk to ' + (named ? bp.name : 'your buddy')} sub="Ask about your day, or have it log and fix things for you." onClick={onChat} />}
+        <Row icon={<Icon.trophy width="24" />} title="Trophies" sub="Every badge you have earned, and the ones still to find." onClick={onTrophies} />
+        <Row icon={<Icon.shirt width="24" />} title="Dress up" sub={'Outfits and scenes. Now: ' + sceneName + '.'} onClick={onDressUp} />
+        {!incubating && <Row icon={<Icon.flame width="24" />} title="Streak" fig={streak} unit={streak === 1 ? 'day' : 'days'} sub={'Days in a row you have logged. ' + (freezeReady ? 'A freeze is ready if you miss one.' : 'Your freeze is used this month.')} />}
       </Section>
     </div>
   );
