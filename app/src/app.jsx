@@ -4725,7 +4725,51 @@ function Hero({ className = '', style, children, ...rest }) {
   return <div className={'ms-hero ' + className} style={style} {...rest}>{children}</div>;
 }
 /* A labelled group of rows. `right` is one fact or one action ({ label, onClick }) on the label's line. */
-function Section({ title, right, className = '', children }) {
+/* THE START MENU (design-plans/44, option B). A group of rows that lead somewhere is drawn as one
+   window, the way a handheld game's Start menu is: one line per item (icon, name, a figure in pixel
+   type), a ▶ cursor on the chosen line, and a strip at the foot that says what that line does. The
+   first tap moves the cursor; a tap on the line under the cursor opens it. A keyboard press (or a
+   click with no pointer behind it, detail 0) opens straight away, so nothing is two steps from a
+   keyboard or a screen reader. `Section menu` turns it on, and every Row inside follows (MenuCtx),
+   wrappers like JourneyRow included, so a list becomes a menu by changing one prop. */
+const MenuCtx = React.createContext(null);
+function MenuWindow({ title, right, className = '', children }) {
+  const [sel, setSel] = useState(null);
+  const [strip, setStrip] = useState(null);
+  // The first line to render claims the cursor until someone moves it. Reset on every render of the
+  // window, and children render after it, in order.
+  const first = useRef(null);
+  first.current = null;
+  return (<section className={'ms-menu mb-6 ' + className} aria-label={typeof title === 'string' ? title : undefined}>
+    {(title || right) && <div className="ms-menu-h">
+      <h2 className="ms-sec-label">{title}</h2>
+      {right && (right.onClick
+        ? <button onClick={right.onClick} className="hit text-[13px] shrink-0" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>{right.label}</button>
+        : <span className="text-[13px] shrink-0" style={{ color: 'var(--muted)' }}>{right}</span>)}
+    </div>}
+    <div className="ms-menu-lines"><MenuCtx.Provider value={{ sel, setSel, first, strip }}>{children}</MenuCtx.Provider></div>
+    <div ref={setStrip} className="ms-menu-strip" aria-live="polite" />
+  </section>);
+}
+function MenuLine({ m, icon, title, sub, value, fig, unit, onClick, trailing, menuKey, className = '', ariaLabel }) {
+  const key = menuKey || (typeof title === 'string' ? title : '');
+  if (m.first.current == null) m.first.current = key;
+  const on = m.sel != null ? m.sel === key : m.first.current === key;
+  const press = (e) => { if (on || !e || e.detail === 0) { if (onClick) onClick(e); } else m.setSel(key); };
+  return (<div className={'ms-mline' + (on ? ' is-on' : '') + (className ? ' ' + className : '')}>
+    <button type="button" onClick={press} aria-current={on ? 'true' : undefined} aria-label={ariaLabel} className="ms-mline-b">
+      <span className="ms-mline-cur"><Cursor className={on ? 'ms-cur-bob' : ''} style={{ opacity: on ? 1 : 0 }} /></span>
+      {icon && <span className="shrink-0 w-7 flex justify-center ms-row-icon">{icon}</span>}
+      <span className="ms-mline-t">{title}{sub && !on && <span className="ms-sr">{' · '}{sub}</span>}</span>
+      {fig != null && fig !== '' && <span className="ms-mline-v"><span className="num">{fig}</span>{unit ? <span className="ms-mline-u"> {unit}</span> : null}</span>}
+      {value != null && <span className="ms-row-v">{value}</span>}
+    </button>
+    {trailing}
+    {on && sub && m.strip && ReactDOM.createPortal(sub, m.strip)}
+  </div>);
+}
+function Section({ title, right, className = '', children, menu }) {
+  if (menu) return <MenuWindow title={title} right={right} className={className}>{children}</MenuWindow>;
   return (<section className={'mb-6 ' + className}>
     {(title || right) && <div className="ms-sec-h">
       <h2 className="ms-sec-label">{title}</h2>
@@ -4738,10 +4782,13 @@ function Section({ title, right, className = '', children }) {
 }
 /* One line of a list: an optional leading glyph, a title with one muted detail line, an optional value,
    and a chevron when it leads somewhere. 52px tall at least, so the whole row is the tap target. */
-function Row({ icon, title, sub, value, onClick, chevron = !!onClick, trailing, className = '', ...rest }) {
+function Row({ icon, title, sub, value, onClick, chevron = !!onClick, trailing, className = '', fig, unit, menuKey, ...rest }) {
+  const m = React.useContext(MenuCtx);
+  if (m) return <MenuLine m={m} icon={icon} title={title} sub={sub} value={value} fig={fig} unit={unit} onClick={onClick} trailing={trailing} menuKey={menuKey} className={className} ariaLabel={rest['aria-label']} />;
   const body = (<>
     {icon && <span className="shrink-0 w-7 flex justify-center ms-row-icon">{icon}</span>}
     <span className="min-w-0 flex-1"><span className="ms-row-t">{title}</span>{sub && <span className="ms-row-d">{sub}</span>}</span>
+    {fig != null && fig !== '' && <span className="ms-mline-v"><span className="num">{fig}</span>{unit ? <span className="ms-mline-u"> {unit}</span> : null}</span>}
     {value != null && <span className="ms-row-v">{value}</span>}
     {trailing}
     {chevron && <span className="shrink-0" style={{ color: 'var(--muted)' }}><Icon.chevron width="16" /></span>}
@@ -14659,7 +14706,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
                 render: () => <PremiumNudge compact db={db} update={update} reason="manual" trackKey="today_top" headline="Log a meal in one snap" /> },
             ]} />
           </>),
-          recovery: (<Section title="Today">
+          recovery: (<Section menu title="Today">
             <Row icon={<Icon.dumbbell width="24" />} title="Training" onClick={() => setView('train')}
               sub={!tn ? 'Set up a training block' : tn.done ? tn.name + ' is finished' : tn.weekDone ? 'This week is done' : (tn.live ? 'In progress · ' : '') + tn.session + (tn.day ? ' · ' + tn.day : '')} />
             <JourneyRow week={week} />
@@ -17824,7 +17871,7 @@ function Goals({ db, update, showToast, onCheckIn, onWeigh, onOpenSetting, onBac
       {/* WHAT THE PLAN IS SET TO, on the page that says how it is going. Each row opens the same
           screen it always did, and its back comes here. Three groups of at most four rows (DESIGN.md
           Content budget): what the plan is, when it gets read, and the rest. */}
-      <Section title="Your plan">
+      <Section menu title="Your plan">
         {base ? planRow('goal') : <Row icon={<Icon.goal width="24" />} title="Set your goal" onClick={() => onOpenSetting && onOpenSetting('goal')} />}
         {planRow('macros')}
         {planRow('weekly')}
@@ -17833,17 +17880,18 @@ function Goals({ db, update, showToast, onCheckIn, onWeigh, onOpenSetting, onBac
 
       {/* WHEN IT GETS READ. The schedule is the section's one link, so its row doesn't repeat the
           check-in and weigh-in rows under it. */}
-      <Section title="Check-ins" right={onOpenSetting && base ? { label: 'Schedule', onClick: () => onOpenSetting('checkins') } : null}>
+      <Section menu title="Check-ins" right={onOpenSetting && base ? { label: 'Schedule', onClick: () => onOpenSetting('checkins') } : null}>
         {checkinRow}
         <Row icon={<Icon.scale width="24" />} title="Weigh-ins" onClick={() => setOpen('weighins')}
-          sub={weighedThisWeek + ' in the last 7 days' + (todays ? ' \u00b7 weighed today' : '')}
+          fig={weighedThisWeek} unit="this week" sub={'Weigh-ins in the last 7 days' + (todays ? ', and you weighed today' : '') + '. Tap again for the log.'}
           trailing={!todays && onWeigh ? <button type="button" onClick={onWeigh} className="shrink-0 px-2 text-[13px]" style={{ minHeight: 44, color: 'var(--link)', fontWeight: 600 }}>Weigh in</button> : null} />
-        {(db.checkins || []).length > 0 && <Row icon={<Icon.history width="24" />} title="Your plan over time" sub={(db.checkins || []).length + ' check-in' + ((db.checkins || []).length === 1 ? '' : 's')} onClick={() => setOpen('history')} />}
+        {(db.checkins || []).length > 0 && <Row icon={<Icon.history width="24" />} title="Plan over time" fig={(db.checkins || []).length} unit={(db.checkins || []).length === 1 ? 'check-in' : 'check-ins'} sub="Every check-in and what it changed." onClick={() => setOpen('history')} />}
       </Section>
 
-      <Section title="More">
+      <Section menu title="More">
         <Row icon={<Icon.bolt width="24" />} title="Energy" onClick={() => setOpen('energy')}
-          sub={est.ok && !est.implausible ? 'You burn about ' + Math.round(est.tdee).toLocaleString() + ' kcal a day' : 'Still learning what you burn'} />
+          fig={est.ok && !est.implausible ? Math.round(est.tdee) : null} unit="kcal a day"
+          sub={est.ok && !est.implausible ? 'What you burn in a day, learned from your food and your trend.' : 'Still learning what you burn'} />
         {planRow('coaching')}
         {onOpenSetting && <Row icon={<Icon.swap width="24" />} title="Fresh start" sub={db.fresh_start ? 'Line drawn ' + fmtShortDay(db.fresh_start) : 'Nothing is deleted'} onClick={() => onOpenSetting('freshstart')} />}
       </Section>
@@ -18273,12 +18321,13 @@ function useCommit(update) {
 // A row on the overview: what it is, and what it is currently set to. The status line is the whole
 // point of the overview - it answers most settings questions without a tap.
 // 35-reset: settings lists are the app's one list - a labelled Section of Rows - not boxed cards.
-function SettingsRow({ label, status, onClick, icon, value }) {
-  return <Row icon={icon} title={label} sub={status} value={value} onClick={onClick} />;
+function SettingsRow({ label, status, onClick, icon, value, fig, unit }) {
+  return <Row icon={icon} title={label} sub={status} value={value} fig={fig} unit={unit} onClick={onClick} />;
 }
 function MenuList({ children }) { return <>{children}</>; }
+// design-plans/44: settings lists are start menus, like every other list of places to go.
 function SettingsGroup({ title, children }) {
-  return <Section title={title}>{children}</Section>;
+  return <Section menu title={title}>{children}</Section>;
 }
 // Where a settings subscreen goes back to. You, normally; Progress when it was opened from the plan
 // rows on Progress (design-plans/34-overhaul/07), so the bar names the place you will land on.
@@ -19967,7 +20016,8 @@ function SettingsOverview({ db, update, onOpen, onFreshStart, onOpenProgress }) 
               // Turning it on backfills the pool with what you've already priced, same as the
               // one-time prompt in Discover does.
               if (next) (db.recipes || []).forEach(rec => { if (!rec.private) submitPublicRecipe(rec); });
-            }} className="ms-row">
+            }} className="ms-mline ms-mline-b w-full">
+              <span className="ms-mline-cur" />
               <span className="shrink-0 w-7 flex justify-center ms-row-icon"><PixelGlyph kind={ICONS[r.key]} size={24} /></span>
               <span className="min-w-0 flex-1"><span className="ms-row-t">{r.label}</span><span className="ms-row-d">{r.status}</span></span>
               <Toggle on={r.on} />
@@ -20264,8 +20314,8 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
     <div className="max-w-md lg:max-w-2xl mx-auto px-5 pb-28 lg:pb-12 pt-6 fade-in">
       <PageBar context="Your profile & settings" />
       {!isPremium && <PremiumHero onUpgrade={() => onUpgrade('you_hero')} freeLeft={freeLeft} />}
-      <Section>
-        <Row icon={<Icon.user width="24" />} title={<span className="break-all">{email || 'Your account'}</span>} sub={planLine} onClick={() => setScreen('account')} aria-label="Account" />
+      <Section menu title="Account">
+        <Row icon={<Icon.user width="24" />} menuKey="account" title={<span className="break-all">{email || 'Your account'}</span>} sub={planLine} onClick={() => setScreen('account')} aria-label="Account" />
       </Section>
       <SettingsOverview db={db} update={update} onOpen={setScreen} onFreshStart={onFreshStart} onOpenProgress={onOpenProgress} />
       {overlays}
@@ -23297,7 +23347,7 @@ function Recipes({ onSwitch, db, update, showToast, importUrl, onConsumeImport, 
           {allRecipes.length > 4 && <Row icon={<Icon.plus width="24" />} title="New recipe" sub="Build from ingredients" onClick={() => setScreen('build')} />}
         </Section>
       </>}
-      {!q && <Section title="More">
+      {!q && <Section menu title="More">
         <Row icon={<Icon.calendar width="24" />} title="Meal plan" sub="Plan the week's dinners" onClick={() => setScreen('plan')} />
         <Row icon={<Icon.cart width="24" />} title="Shopping list" sub={shoppingCount > 0 ? shoppingCount + ' item' + (shoppingCount === 1 ? '' : 's') : 'Nothing on it'} onClick={() => setScreen('shopping')} />
         <Row icon={<Icon.book width="24" />} title="Discover" sub={isPremium ? 'Recipes from the community' : 'Recipes from the community · Premium'} onClick={() => setHubTab('discover')} />

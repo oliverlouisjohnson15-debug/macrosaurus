@@ -1269,7 +1269,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
           { key: 'block', label: block && !blockDone ? 'My programme' : 'Programmes', status: block && !blockDone ? (block.weeks + ' weeks · ' + (block.sessions || []).slice().sort((x, y) => x.dayOfWeek - y.dayOfWeek).map(x => WEEKDAYS[x.dayOfWeek]).filter((d, i, arr) => arr.indexOf(d) === i).join(' ')) : 'Start or pick one', icon: 'calendar', onClick: () => go('block') },
           block && !blockDone && onFreeform && { key: 'empty', label: 'Empty session', status: 'For a day that is not in the plan', icon: 'plus', onClick: () => setWhyEmpty(true) },        ].filter(Boolean);
         return (
-          <Section title="More">
+          <Section menu title="More">
             {rows.map(r => <Row key={r.key} icon={<PixelGlyph kind={r.icon} size={24} />} title={r.label} sub={r.status} onClick={r.onClick} />)}
           </Section>
         );
@@ -1332,7 +1332,7 @@ function BlockPlace({ db, block, go }) {
         actions={[{ icon: <Icon.help width="24" />, label: 'How it works', onClick: () => go('how') }]} />
       {block && !done && <>
         <div className="text-[13px] mb-4" style={{ color: 'var(--muted)' }}>Week {prog.week} of {block.weeks} · {weekRangeLabel(block.startISO, prog.week)}</div>
-        <Section title="Schedule" right={{ label: 'Move days', onClick: () => go('schedule', { blockId: block.id }) }}>
+        <Section menu title="Schedule" right={{ label: 'Move days', onClick: () => go('schedule', { blockId: block.id }) }}>
           {days.filter((s, i, arr) => arr.findIndex(x => x.name === s.name) === i).map(s => (
             <Row key={s.id} title={s.name.split(' - ')[0]} sub={(s.focus ? s.focus + ' · ' : '') + (s.exercises || []).length + ' exercises · about ' + sessionMins(s.exercises, t.prefs.restSec) + ' min'}
               icon={<span className="text-[13px]" style={{ color: 'var(--text2)', fontWeight: 600 }}>{WEEKDAYS[s.dayOfWeek]}</span>}
@@ -1340,7 +1340,7 @@ function BlockPlace({ db, block, go }) {
         </Section>
       </>}
       {block && !done && (
-        <Section title="This programme">
+        <Section menu title="This programme">
           {Training.blockSlots(block, t.custom).length > 0 && (() => {
             const ks = Training.blockSlots(block, t.custom);
             return <Row icon={<Icon.sliders width="24" />} title="Your kit"
@@ -1353,11 +1353,11 @@ function BlockPlace({ db, block, go }) {
           <Row icon={<Icon.trophy width="24" />} title="Review this programme" sub="How it went, and what comes next" onClick={() => go('review', { blockId: block.id, from: 'block' })} />
         </Section>
       )}
-      <Section title="Start one">
+      <Section menu title="Start one">
         {block && done && <Row icon={<Icon.trophy width="24" />} title="Review this programme" sub="How it went, and what comes next" onClick={() => go('review', { blockId: block.id, from: 'block' })} />}
         <Row icon={<Icon.plus width="24" />} title="Pick a programme" sub={Training.PROGRAMMES.length + ' written plans, ready to run'} onClick={() => go('programmes', { from: 'block' })} />
       </Section>
-      <Section title="More">
+      <Section menu title="More">
         <Row icon={<Icon.book width="24" />} title="Community programmes" sub="What other members are running" onClick={() => go('library')} />
         <Row icon={<Icon.history width="24" />} title="Saved programmes" sub={(t.blocks || []).length + ' saved'} onClick={() => go('blocks')} />
         <Row icon={<Icon.book width="24" />} title="Bring your history" sub="From Strong, Hevy or FitNotes" onClick={() => go('import')} />

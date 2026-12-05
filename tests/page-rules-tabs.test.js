@@ -26,7 +26,7 @@ test('Progress: three sections, none over four rows (content budget)', () => {
   const r = progress(account(), []);
   try {
     const sections = Array.from(r.host.querySelectorAll('section'));
-    const titled = sections.map(s => ({ t: (s.querySelector('h2') || {}).textContent, n: s.querySelectorAll('.ms-rows > *').length })).filter(x => x.t);
+    const titled = sections.map(s => ({ t: (s.querySelector('h2') || {}).textContent, n: s.querySelectorAll('.ms-rows > *, .ms-menu-lines > *').length })).filter(x => x.t);
     for (const t of ['Your plan', 'Check-ins', 'More']) assert.ok(titled.some(x => x.t === t), 'missing section ' + t + ': ' + JSON.stringify(titled));
     for (const x of titled) assert.ok(x.n <= 4, x.t + ' has ' + x.n + ' rows, budget is 4');
   } finally { r.unmount(); }
