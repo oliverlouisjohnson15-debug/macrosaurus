@@ -24,6 +24,21 @@ const ACTIVITY = [
   { v: 'very', l: 'Very active', d: 'About 12k steps, 5 to 6 gym sessions a week', steps: 12000, gym: 5 },
   { v: 'extra', l: 'Extremely active', d: 'Active job plus near-daily training', steps: 15000, gym: 7 },
 ];
+// The words the plan uses to say back what someone told it at the start (design-plans/43).
+const GOAL_PHRASE = { cut: 'lose fat', gain: 'build muscle', maintain: 'eat better' };
+const WHY_OPTIONS = [
+  { v: 'confident', l: 'Feel confident in my body', p: 'feel confident in your body' },
+  { v: 'energy', l: 'More energy every day', p: 'have more energy every day' },
+  { v: 'control', l: 'Feel in control around food', p: 'feel in control around food' },
+  { v: 'strong', l: 'Get stronger', p: 'get stronger' },
+  { v: 'health', l: 'My health', p: 'look after your health' },
+];
+const WHY_PHRASE = WHY_OPTIONS.reduce((m, w) => { m[w.v] = w.p; return m; }, {});
+// Real users only, with written consent. Never invent or edit an entry. Shape:
+// { goal: 'cut' | 'gain' | 'maintain', quote, name, age, result }. Onboarding's proof screen shows the
+// entries for the person's goal under the founder's story, and hides itself for gain and maintain
+// while this list has nothing for them.
+const ONBOARDING_QUOTES = [];
 function withActivity(p) { const a = ACTIVITY.find(x => x.v === p.activityLevel) || ACTIVITY[2]; return Object.assign({}, p, { avgSteps: a.steps, gymSessionsPerWeek: a.gym }); }
 // Lean (fat-free) mass in kg when body fat is known, else bodyweight.
 function leanKg(p) { const f = E.fatFreeMassKg(p.weightKg, p.bodyFatPct); return (f != null && f > 0) ? f : p.weightKg; }
@@ -2394,15 +2409,18 @@ const PREMIUM_WEEK_DAYS = 7;
 const OFFER_PRICE_LABEL = '£29.99';
 const OFFER_HOURS = 48;            // must match OFFER_HOURS in supabase/functions/billing
 const WINBACK_AFTER_DAYS = 30;     // must match start_winback() in the premium_week migration
-function premiumWeekState(trial, now) {
+// `onboardAt` is when the onboarding offer opened (onboarding_offers.opened_at): the same 48 hours,
+// shown once at the end of first-run onboarding and opened by the new account at sign-up.
+function premiumWeekState(trial, now, onboardAt) {
   now = now == null ? Date.now() : now;
-  if (!trial || !trial.ends_at) return { has: false, inWeek: false, offerEnds: null };
+  const onboardEnds = (() => { if (!onboardAt) return null; const t = Date.parse(onboardAt); const until = t + OFFER_HOURS * 36e5; return now >= t && now < until ? until : null; })();
+  if (!trial || !trial.ends_at) return { has: false, inWeek: false, offerEnds: onboardEnds, winback: false };
   const end = Date.parse(trial.ends_at);
   const start = trial.started_at ? Date.parse(trial.started_at) : end - PREMIUM_WEEK_DAYS * 864e5;
   const inWeek = now < end;
   const win = (iso) => { if (!iso) return null; const t = Date.parse(iso); const until = t + OFFER_HOURS * 36e5; return now >= t && now < until ? until : null; };
   const winbackOffer = win(trial.winback_at);
-  const offerEnds = winbackOffer || win(trial.ends_at);
+  const offerEnds = winbackOffer || win(trial.ends_at) || onboardEnds;
   return {
     has: true, inWeek, start, end,
     msLeft: Math.max(0, end - now),
@@ -5897,8 +5915,12 @@ function SentToPanel({ email, onWrong, onResend, busy, msg }) {
     </div>
   );
 }
-function Auth() {
-  const [mode, setMode] = useState('login');
+// `save` is the last screen of first-run Onboarding: "Save your plan", a sign-up that carries the
+// onboarding `draft` along as user metadata, one password with Show, and "Log in instead". `onStart`
+// sends "Create an account" back to Onboarding rather than to a bare form.
+function Auth({ save, draft, onStart, initialMode } = {}) {
+  const [mode, setMode] = useState(save ? 'signup' : (initialMode || 'login'));
+  const [showPw, setShowPw] = useState(false);
   const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [pw2, setPw2] = useState('');
   const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false); const [legal, setLegal] = useState(null);
   const [needsConfirm, setNeedsConfirm] = useState(false);
@@ -5936,12 +5958,14 @@ function Auth() {
       // A likely typo stops sign-up once, with the fix one tap away. "Keep it" lets it through.
       if (email.trim().toLowerCase() !== keptEmail && emailTypo(email)) { setEmailDone(true); setMsg(''); return; }
       if (pw.length < 6) { setMsg('Use a password of at least 6 characters.'); return; }
-      if (pw !== pw2) { setMsg('Those passwords do not match, please retype them.'); return; }
+      if (!save && pw !== pw2) { setMsg('Those passwords do not match, please retype them.'); return; }
     }
     setBusy(true); setMsg('');
     try {
       if (mode === 'signup') {
-        const r = await supa.auth.signUp({ email: email.trim(), password: pw, options: { emailRedirectTo: window.location.origin } });
+        // The onboarding draft rides along on the account, so the plan is found wherever the
+        // confirmation link is opened, even in a different browser from this one.
+        const r = await supa.auth.signUp({ email: email.trim(), password: pw, options: Object.assign({ emailRedirectTo: window.location.origin }, draft ? { data: { onboarding_draft: draft } } : null) });
         if (r.error) throw r.error;
         // Supabase obfuscates "email already registered" as a success with no session and an empty
         // identities array (so signup can't be used to probe who has an account). Telling these users
@@ -5966,6 +5990,45 @@ function Auth() {
     }
     setBusy(false);
   }
+  const pwField = save
+    ? <Field label="Password"><div className="relative"><input type={showPw ? 'text' : 'password'} autoComplete="new-password" className={inputCls} style={{ paddingRight: 72 }} value={pw} onChange={e => setPw(e.target.value)} onKeyDown={e => e.key === 'Enter' && submit()} placeholder="at least 6 characters" />
+        <button type="button" onClick={() => setShowPw(v => !v)} className="absolute right-1 top-0 bottom-0 px-3 text-[13px]" style={{ color: 'var(--link)', fontWeight: 600, minWidth: 44 }}>{showPw ? 'Hide' : 'Show'}</button></div></Field>
+    : <Field label="Password"><input type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} className={inputCls} value={pw} onChange={e => setPw(e.target.value)} onKeyDown={e => e.key === 'Enter' && submit()} placeholder="at least 6 characters" /></Field>;
+  const switchMode = (m) => { setMode(m); setMsg(''); setNeedsConfirm(false); setLoginFailed(false); setExisting(false); setSentTo(''); };
+  const form = (<>
+        {mode === 'forgot' && <h2 className="text-[20px] font-bold mb-3">Reset your password</h2>}
+        <div>
+          {sentTo ? <SentToPanel email={sentTo} onWrong={startOver} onResend={resendConfirm} busy={busy} msg={msg} /> : <>
+          <Field label="Email"><input type="email" inputMode="email" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={inputCls} value={email}
+            onChange={e => { setEmail(e.target.value); setEmailDone(false); }} onBlur={() => setEmailDone(true)} onKeyDown={e => e.key === 'Enter' && submit()} placeholder="you@email.com"
+            aria-describedby={typo ? 'email-typo' : undefined} /></Field>
+          {typo && <EmailTypoHint id="email-typo" typed={email.trim()} suggestion={typo}
+            onUse={() => { setEmail(typo); setMsg(''); }} onKeep={() => setKeptEmail(email.trim().toLowerCase())} />}
+          {mode !== 'forgot' && pwField}
+          {mode === 'signup' && !save && <Field label="Confirm password"><input type="password" autoComplete="new-password" className={inputCls} value={pw2} onChange={e => setPw2(e.target.value)} onKeyDown={e => e.key === 'Enter' && submit()} placeholder="type it again" /></Field>}
+          {mode === 'forgot' && <div className="text-[12px] text-[var(--muted)] mb-3 leading-relaxed">Enter your account email and we'll send you a link to set a new password.</div>}
+          {/* Purple, not gold. This is the one screen where the brand is the whole point, and the
+              design spends the chrome colour on the button that gets you in. */}
+          <Btn kind="accent" className="w-full mt-1" onClick={submit}>{busy ? 'Please wait…' : (mode === 'signup' ? (save ? 'Save my plan' : 'Create account') : (mode === 'forgot' ? 'Send reset link' : 'Log in'))}</Btn>
+          {mode === 'login' && <button onClick={() => { setMode('forgot'); setMsg(''); setNeedsConfirm(false); setLoginFailed(false); setExisting(false); }} className={'w-full text-[12px] mt-3 text-center underline' + (loginFailed ? ' font-semibold' : '')} style={{ color: 'var(--link)' }}>{loginFailed ? 'Reset your password' : 'Forgot your password?'}</button>}
+          {msg && <div className="text-[12px] mt-3 text-center leading-relaxed" style={{ color: (existing || needsConfirm || loginFailed || mode === 'forgot') ? 'var(--header)' : 'var(--danger-ink)' }}>{msg}</div>}
+          {needsConfirm && <button onClick={resendConfirm} disabled={busy} className="hit w-full text-[12px] mt-3 text-center underline" style={{ color: 'var(--header)' }}>Didn't get the email? Resend confirmation link</button>}
+          {save && mode !== 'forgot' && <button onClick={() => switchMode(mode === 'signup' ? 'login' : 'signup')} className="w-full text-[15px] mt-2 text-center" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>{mode === 'signup' ? 'Log in instead' : 'Create an account instead'}</button>}
+          </>}
+        </div>
+        {mode === 'forgot' && <button onClick={() => { setMode('login'); setMsg(''); setNeedsConfirm(false); setLoginFailed(false); setExisting(false); }} className="w-full text-[12px] mt-4 text-center underline" style={{ color: 'var(--link)' }}><Icon.arrow_left width="16" /> Back to log in</button>}
+        <div className="text-[12px] text-center mt-6 leading-relaxed px-2" style={{ color: 'var(--muted)' }}>
+          {mode === 'signup' ? 'By creating an account you agree to our ' : 'By using Macrosaurus you agree to our '}
+          <button onClick={() => setLegal('terms')} className="underline" style={{ color: 'var(--header)' }}>Terms</button> and <button onClick={() => setLegal('privacy')} className="underline" style={{ color: 'var(--header)' }}>Privacy Policy</button>, and understand it is <button onClick={() => setLegal('health')} className="underline" style={{ color: 'var(--header)' }}>not medical advice</button>. Your data stays private to your account.
+        </div>
+  </>);
+  // Inside Onboarding: the title and one line, then the form. Onboarding draws the frame around it.
+  if (save) return (<div>
+    <h1 className="text-[24px] font-bold leading-tight mt-3">{mode === 'login' ? 'Log in to save your plan' : mode === 'forgot' ? 'Reset your password' : 'Save your plan'}</h1>
+    {mode !== 'forgot' && <div className="text-[15px] mt-1 mb-5 leading-snug" style={{ color: 'var(--muted)' }}>So it's here tomorrow, on any device. Your plan, egg and answers come with you.</div>}
+    {form}
+    {legal && <LegalDoc doc={legal} onClose={() => setLegal(null)} />}
+  </div>);
   return (
     <div className="theme-light min-h-screen flex flex-col" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
       {/* 35-reset: no bar on the way in. The egg and the name in pixel letters are the brand. */}
@@ -5976,35 +6039,11 @@ function Auth() {
           <h1 className="num text-[24px]" style={{ letterSpacing: '0.06em' }}>Macrosaurus</h1>
           <p className="text-[15px] mt-2 leading-snug" style={{ color: 'var(--muted)' }}>Macros that retune every week, and a dino to do it with.</p>
         </div>
-        {/* Log in / Create an account as a pair of buttons at the top, per the design. It was a line
-            of small print under the form, which is the last place a new arrival looks and the one
-            decision they have to make before anything else on this screen means anything. */}
-        {mode !== 'forgot' && <div className="mb-4"><Seg value={mode} onChange={(m) => { setMode(m); setMsg(''); setNeedsConfirm(false); setLoginFailed(false); setExisting(false); setSentTo(''); }}
+        {/* Log in / Create an account as a pair of buttons at the top, per the design. New accounts
+            start in Onboarding (goal first, account last), so "Create an account" goes there. */}
+        {mode !== 'forgot' && <div className="mb-4"><Seg value={mode} onChange={(m) => { if (m === 'signup' && onStart) { onStart(); return; } switchMode(m); }}
           options={[{ v: 'login', l: 'Log in' }, { v: 'signup', l: 'Create an account' }]} /></div>}
-        {mode === 'forgot' && <h2 className="text-[20px] font-bold mb-3">Reset your password</h2>}
-        <div>
-          {sentTo ? <SentToPanel email={sentTo} onWrong={startOver} onResend={resendConfirm} busy={busy} msg={msg} /> : <>
-          <Field label="Email"><input type="email" inputMode="email" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={inputCls} value={email}
-            onChange={e => { setEmail(e.target.value); setEmailDone(false); }} onBlur={() => setEmailDone(true)} onKeyDown={e => e.key === 'Enter' && submit()} placeholder="you@email.com"
-            aria-describedby={typo ? 'email-typo' : undefined} /></Field>
-          {typo && <EmailTypoHint id="email-typo" typed={email.trim()} suggestion={typo}
-            onUse={() => { setEmail(typo); setMsg(''); }} onKeep={() => setKeptEmail(email.trim().toLowerCase())} />}
-          {mode !== 'forgot' && <Field label="Password"><input type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} className={inputCls} value={pw} onChange={e => setPw(e.target.value)} onKeyDown={e => e.key === 'Enter' && submit()} placeholder="at least 6 characters" /></Field>}
-          {mode === 'signup' && <Field label="Confirm password"><input type="password" autoComplete="new-password" className={inputCls} value={pw2} onChange={e => setPw2(e.target.value)} onKeyDown={e => e.key === 'Enter' && submit()} placeholder="type it again" /></Field>}
-          {mode === 'forgot' && <div className="text-[12px] text-[var(--muted)] mb-3 leading-relaxed">Enter your account email and we'll send you a link to set a new password.</div>}
-          {/* Purple, not gold. This is the one screen where the brand is the whole point, and the
-              design spends the chrome colour on the button that gets you in. */}
-          <Btn kind="accent" className="w-full mt-1" onClick={submit}>{busy ? 'Please wait…' : (mode === 'signup' ? 'Create account' : (mode === 'forgot' ? 'Send reset link' : 'Log in'))}</Btn>
-          {mode === 'login' && <button onClick={() => { setMode('forgot'); setMsg(''); setNeedsConfirm(false); setLoginFailed(false); setExisting(false); }} className={'w-full text-[12px] mt-3 text-center underline' + (loginFailed ? ' font-semibold' : '')} style={{ color: 'var(--link)' }}>{loginFailed ? 'Reset your password' : 'Forgot your password?'}</button>}
-          {msg && <div className="text-[12px] mt-3 text-center leading-relaxed" style={{ color: (existing || needsConfirm || loginFailed || mode === 'forgot') ? 'var(--header)' : 'var(--danger-ink)' }}>{msg}</div>}
-          {needsConfirm && <button onClick={resendConfirm} disabled={busy} className="hit w-full text-[12px] mt-3 text-center underline" style={{ color: 'var(--header)' }}>Didn't get the email? Resend confirmation link</button>}
-          </>}
-        </div>
-        {mode === 'forgot' && <button onClick={() => { setMode('login'); setMsg(''); setNeedsConfirm(false); setLoginFailed(false); setExisting(false); }} className="w-full text-[12px] mt-4 text-center underline" style={{ color: 'var(--link)' }}><Icon.arrow_left width="16" /> Back to log in</button>}
-        <div className="text-[12px] text-center mt-6 leading-relaxed px-2" style={{ color: 'var(--muted)' }}>
-          {mode === 'signup' ? 'By creating an account you agree to our ' : 'By using Macrosaurus you agree to our '}
-          <button onClick={() => setLegal('terms')} className="underline" style={{ color: 'var(--header)' }}>Terms</button> and <button onClick={() => setLegal('privacy')} className="underline" style={{ color: 'var(--header)' }}>Privacy Policy</button>, and understand it is <button onClick={() => setLegal('health')} className="underline" style={{ color: 'var(--header)' }}>not medical advice</button>. Your data stays private to your account.
-        </div>
+        {form}
       </div>
       </div>
       {legal && <LegalDoc doc={legal} onClose={() => setLegal(null)} />}
@@ -6078,23 +6117,57 @@ function BodyFatPicker({ sex, prevBf, onPick, onClose }) {
 /* =====================================================================
    ONBOARDING WIZARD (account setup)
    ===================================================================== */
+// The profile a set of setup answers describes. Shared by the Wizard (Full setup & recalculate, fresh
+// start) and the first-run Onboarding, so the two can never work out a different plan from the same
+// answers. `u` carries the split-unit inputs (st/lb, ft/in) and the goal-weight fields as typed.
+function deriveProfile(f, u) {
+  u = u || {};
+  const p = Object.assign({}, f);
+  p.age = +f.age || 0;
+  p.bodyFatPct = (f.bodyFatPct === '' || f.bodyFatPct == null || isNaN(+f.bodyFatPct)) ? null : +f.bodyFatPct;
+  if (f.weight_unit === 'st_lb') p.weightKg = stLbToKg(+u.st || 0, +u.lb || 0);
+  else p.weightKg = +f.weightKg || 0;
+  if (f.height_unit === 'ft_in') p.heightCm = ftInToCm(+u.ft || 0, +u.inch || 0);
+  else p.heightCm = +f.heightCm || 0;
+  if (f.proteinManualG === '') delete p.proteinManualG;
+  const gst = u.gst == null ? '' : u.gst, glb = u.glb == null ? '' : u.glb, gw = u.gw == null ? '' : u.gw;
+  let gKg = f.weight_unit === 'st_lb'
+    ? ((gst === '' && glb === '') ? null : stLbToKg(+gst || 0, +glb || 0))
+    : (gw === '' ? null : +gw);
+  // A goal on the wrong side of where you are is not saved: the last step says so instead.
+  if (!(gKg > 0) || p.goalType === 'maintain' || (p.weightKg > 0 && (p.goalType === 'cut' ? gKg >= p.weightKg : gKg <= p.weightKg))) gKg = null;
+  p.goalWeightKg = gKg ? +gKg.toFixed(1) : null;
+  // Activity is required before Continue; until it is picked the preview reads as moderate.
+  return withActivity(p.activityLevel ? p : Object.assign({}, p, { activityLevel: 'moderate' }));
+}
+// Roughly when a goal weight is reached at a steady weekly rate: { weeks, when } ('March 2027'),
+// or null when there is no goal weight, no rate, or the goal is to hold.
+function projectGoal(p, rate, now) {
+  const r = Math.abs(rate == null ? p.rateKgPerWeek : rate) || 0, g = p.goalWeightKg, w = p.weightKg;
+  if (p.goalType === 'maintain' || !r || !(w > 0) || !(g > 0)) return null;
+  const weeks = Math.max(1, Math.ceil(Math.abs(w - g) / r));
+  const when = new Date((now == null ? Date.now() : now) + weeks * 7 * 864e5).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+  return { weeks, when };
+}
+// The answers a new plan starts from, shared by the Wizard and first-run Onboarding.
+const SETUP_DEFAULTS = {
+  // Essentials only up front; the rest keep sensible defaults and the buddy fine-tunes them later.
+  // weighCadence stays null so the buddy asks it after hatch (progressive disclosure, not a form step).
+  // The body fields start EMPTY. They used to arrive filled in (male, 32, 175 cm, 12 st 12 lb,
+  // moderately active), so tapping Continue produced a plan for somebody who is not you.
+  sex: null, age: '', heightCm: '', height_unit: 'cm', weightKg: '', weight_unit: 'st_lb', bodyFatPct: 20,
+  activityLevel: null, goalType: 'cut', rateKgPerWeek: 0.5, dietStyle: 'balanced', proteinGPerKgLBM: 2.4, proteinManualG: '',
+  // New plans start adaptive: protein follows body fat and deficit from day one. Existing
+  // profiles are left on 'perkg' by the engine's default, so nobody's target moves under them.
+  proteinMode: 'adaptive',
+  // Both shape settings start off: the number you agree at the end of this wizard is the number
+  // you get, every day, until a check-in changes it. (See PROFILE_DEFAULTS in store.js.)
+  program_mode: 'collaborative', carryover: { enabled: false, mode: 'dispersed', capKcal: 400 }, cycling: { enabled: false, highDays: [6], deltaPct: 0.15 }, trackingLane: 'balance', weighCadence: null, theme: 'light',
+};
 function Wizard({ initial, onDone, onCancel, buddy }) {
   const [step, setStep] = useState(0);
   const [showMaths, setShowMaths] = useState(false);
-  const [f, setF] = useState(initial || {
-    // Essentials only up front; the rest keep sensible defaults and the buddy fine-tunes them later.
-    // weighCadence stays null so the buddy asks it after hatch (progressive disclosure, not a form step).
-    // The body fields start EMPTY. They used to arrive filled in (male, 32, 175 cm, 12 st 12 lb,
-    // moderately active), so tapping Continue produced a plan for somebody who is not you.
-    sex: null, age: '', heightCm: '', height_unit: 'cm', weightKg: '', weight_unit: 'st_lb', bodyFatPct: 20,
-    activityLevel: null, goalType: 'cut', rateKgPerWeek: 0.5, dietStyle: 'balanced', proteinGPerKgLBM: 2.4, proteinManualG: '',
-    // New plans start adaptive: protein follows body fat and deficit from day one. Existing
-    // profiles are left on 'perkg' by the engine's default, so nobody's target moves under them.
-    proteinMode: 'adaptive',
-    // Both shape settings start off: the number you agree at the end of this wizard is the number
-    // you get, every day, until a check-in changes it. (See PROFILE_DEFAULTS in store.js.)
-    program_mode: 'collaborative', carryover: { enabled: false, mode: 'dispersed', capKcal: 400 }, cycling: { enabled: false, highDays: [6], deltaPct: 0.15 }, trackingLane: 'balance', weighCadence: null, theme: 'light',
-  });
+  const [f, setF] = useState(initial || JSON.parse(JSON.stringify(SETUP_DEFAULTS)));
   const set = (k, v) => setF(p => Object.assign({}, p, { [k]: v }));
   // Set once Continue has been pressed with something missing, so the gap is named then and not before.
   const [tried, setTried] = useState(false);
@@ -6109,24 +6182,7 @@ function Wizard({ initial, onDone, onCancel, buddy }) {
   const [backfill, setBackfill] = useState(false);
   const s0 = f.weightKg ? kgToStLb(f.weightKg) : { st: '', lb: '' }; const [st, setSt] = useState(s0.st); const [lb, setLb] = useState(s0.lb);
   const h0 = f.heightCm ? cmToFtIn(f.heightCm) : { ft: '', inch: '' }; const [ft, setFt] = useState(h0.ft); const [inch, setInch] = useState(h0.inch);
-  const profile = useMemo(() => {
-    const p = Object.assign({}, f);
-    p.age = +f.age || 0;
-    p.bodyFatPct = (f.bodyFatPct === '' || f.bodyFatPct == null || isNaN(+f.bodyFatPct)) ? null : +f.bodyFatPct;
-    if (f.weight_unit === 'st_lb') p.weightKg = stLbToKg(+st || 0, +lb || 0);
-    else p.weightKg = +f.weightKg || 0;
-    if (f.height_unit === 'ft_in') p.heightCm = ftInToCm(+ft || 0, +inch || 0);
-    else p.heightCm = +f.heightCm || 0;
-    if (f.proteinManualG === '') delete p.proteinManualG;
-    let gKg = f.weight_unit === 'st_lb'
-      ? ((gst === '' && glb === '') ? null : stLbToKg(+gst || 0, +glb || 0))
-      : (gw === '' ? null : +gw);
-    // A goal on the wrong side of where you are is not saved: the last step says so instead.
-    if (!(gKg > 0) || p.goalType === 'maintain' || (p.weightKg > 0 && (p.goalType === 'cut' ? gKg >= p.weightKg : gKg <= p.weightKg))) gKg = null;
-    p.goalWeightKg = gKg ? +gKg.toFixed(1) : null;
-    // Activity is required before Continue; until it is picked the preview reads as moderate.
-    return withActivity(p.activityLevel ? p : Object.assign({}, p, { activityLevel: 'moderate' }));
-  }, [f, st, lb, ft, inch, gw, gst, glb]);
+  const profile = useMemo(() => deriveProfile(f, { st, lb, ft, inch, gw, gst, glb }), [f, st, lb, ft, inch, gw, gst, glb]);
   const preview = useMemo(() => { try { return E.computeInitialTargets(profile); } catch (e) { return null; } }, [profile]);
 
   const steps = [
@@ -6181,8 +6237,7 @@ function Wizard({ initial, onDone, onCancel, buddy }) {
           if (f.goalType === 'maintain' || !r || !(now > 0)) return null;
           if (typed && !g) return <div className="text-[12px] mt-4 leading-snug" style={{ color: 'var(--fat-ink)' }}>That goal weight is {f.goalType === 'cut' ? 'not below' : 'not above'} where you are now, so I have left it off. You can set one any time in Settings.</div>;
           if (!g) return null;
-          const weeks = Math.max(1, Math.ceil(Math.abs(now - g) / r));
-          const when = new Date(Date.now() + weeks * 7 * 864e5).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+          const { weeks, when } = projectGoal(profile, r);
           return <div className="text-[12.5px] mt-4 leading-snug">At {r} kg a week you would reach <b>{fmtWeight(g, f.weight_unit)}</b> in about <b className="tnum">{weeks}</b> week{weeks === 1 ? '' : 's'}, around <b>{when}</b>. Your check-ins keep that honest.</div>;
         })()}
         <button onClick={() => setShowMaths(m => !m)} className="text-[11px] mt-4 pt-3 border-t border-[var(--hairline)] w-full text-left" style={{ color: 'var(--link)' }}>{showMaths ? 'Hide the maths' : 'Show me the maths ›'}</button>
@@ -6223,6 +6278,363 @@ function Wizard({ initial, onDone, onCancel, buddy }) {
       </div>
       {bfPick && <BodyFatPicker sex={f.sex} prevBf={f.bodyFatPct} onPick={v => set('bodyFatPct', v)} onClose={() => setBfPick(false)} />}
     </div>
+    </div>
+  );
+}
+
+/* =====================================================================
+   FIRST-RUN ONBOARDING (design-plans/43-goal-first-onboarding.md)
+   ===================================================================== */
+// Goal first, one question per screen, the plan before the price, the account last. It runs before
+// any account exists, so every answer lives in a local draft (and rides along on sign-up as user
+// metadata, so a confirmation link opened in another browser still finds it). App applies the
+// finished draft through saveProfile once a session and an empty profile are both there.
+const ONBOARD_KEY = 'ms_onboarding_draft_v1';
+const ONBOARD_OFFER_KEY = 'ms_onboard_offer_at';   // the onboarding offer is shown once per device, ever
+const HAD_ACCOUNT_KEY = 'ms_had_account';          // this device has been signed in before: open on log in
+function loadOnboardingDraft() { try { const d = JSON.parse(localStorage.getItem(ONBOARD_KEY) || 'null'); return d && typeof d === 'object' ? d : null; } catch (_) { return null; } }
+function saveOnboardingDraft(d) { try { localStorage.setItem(ONBOARD_KEY, JSON.stringify(d)); } catch (_) {} }
+function clearOnboardingDraft() { try { localStorage.removeItem(ONBOARD_KEY); } catch (_) {} }
+function hadAccountHere() { try { return localStorage.getItem(HAD_ACCOUNT_KEY) === '1'; } catch (_) { return false; } }
+function onboardOfferSeenAt() { try { return localStorage.getItem(ONBOARD_OFFER_KEY) || null; } catch (_) { return null; } }
+const ONBOARD_DRAFT0 = {
+  v: 1, step: 'goal', goalType: null, why: null, newbie: null, sex: null, age: 30,
+  height_unit: 'cm', heightCm: '', ft: '', inch: '', weight_unit: 'st_lb', weightKg: '', st: '', lb: '',
+  activityLevel: null, gw: '', gst: '', glb: '', rate: 0.5, notYet: false, committed: null,
+  wantsReminders: false, species: 'doux', planPick: 'annual', planChoice: null, offerShownAt: null, done: false,
+};
+// The setup form the draft describes, in the Wizard's own shape, so deriveProfile reads both alike.
+function onboardingForm(d) {
+  return Object.assign(JSON.parse(JSON.stringify(SETUP_DEFAULTS)), {
+    sex: d.sex, age: d.age, height_unit: d.height_unit, heightCm: d.heightCm, weight_unit: d.weight_unit, weightKg: d.weightKg,
+    activityLevel: d.activityLevel, goalType: d.goalType || 'cut', rateKgPerWeek: d.rate,
+    proteinGPerKgLBM: E.defaultProteinPerKgLBM(d.goalType || 'cut'),
+  });
+}
+function onboardingProfile(d) {
+  return deriveProfile(onboardingForm(d), { st: d.st, lb: d.lb, ft: d.ft, inch: d.inch, gw: d.gw, gst: d.gst, glb: d.glb });
+}
+// The screens this draft walks, in order. Pure, so the tests can walk every path.
+// opts: { signedIn, push, offer } - push: reminders can be offered here; offer: the onboarding offer can be.
+function onboardingSteps(d, opts) {
+  const o = opts || {};
+  const s = ['goal', 'fit', 'why', 'familiarity', 'sex', 'age', 'height', 'weight', 'activity'];
+  if (d.goalType !== 'maintain') s.push('target', 'pace');
+  s.push('working', 'plan', 'commit');
+  if (d.notYet) s.push('notyet');
+  if (o.push) s.push('remind');
+  s.push('egg');
+  if (d.goalType === 'cut' || ONBOARDING_QUOTES.some(q => q.goal === d.goalType)) s.push('proof');
+  s.push('premium');
+  if (o.offer && d.offerShownAt) s.push('offer');
+  if (!o.signedIn) s.push('account');
+  return s;
+}
+const OB_PHASES = [
+  { l: 'Your goal', ids: ['goal', 'fit', 'why', 'familiarity'] },
+  { l: 'About you', ids: ['sex', 'age', 'height', 'weight', 'activity', 'target', 'pace'] },
+  { l: 'Your plan', ids: ['working', 'plan'] },
+  { l: 'Start', ids: ['commit', 'notyet', 'remind', 'egg', 'proof', 'premium', 'offer', 'account'] },
+];
+// Four phase tracks, each filling within its phase, with the phase's name on the right. One segment
+// per screen read as a 19-field form; four named stretches read as a short walk.
+function OnboardMeter({ seq, id }) {
+  const pi = Math.max(0, OB_PHASES.findIndex(p => p.ids.indexOf(id) >= 0));
+  return (<div className="flex items-center gap-3 flex-1 min-w-0">
+    <div className="flex gap-1 flex-1" aria-hidden="true">{OB_PHASES.map((p, i) => {
+      const mine = seq.filter(x => p.ids.indexOf(x) >= 0);
+      const fill = i < pi ? 1 : i > pi ? 0 : (mine.indexOf(id) + 1) / Math.max(1, mine.length);
+      return <span key={p.l} className="flex-1 relative" style={{ height: 6, background: 'var(--track)' }}><span className="absolute inset-y-0 left-0" style={{ width: (fill * 100) + '%', background: 'var(--link)', transition: 'width 200ms ease-out' }} /></span>;
+    })}</div>
+    <span className="text-[13px] shrink-0" style={{ color: 'var(--muted)' }}>{OB_PHASES[pi].l}</span>
+  </div>);
+}
+function ObLink({ children, onClick, className = '' }) {
+  return <button type="button" onClick={onClick} className={'w-full text-[15px] text-center ' + className} style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>{children}</button>;
+}
+const obRing = (c, w) => `0 -${w}px 0 0 ${c}, 0 ${w}px 0 0 ${c}, -${w}px 0 0 0 ${c}, ${w}px 0 0 0 ${c}`;
+function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
+  const [d, setD] = useState(() => {
+    const saved = loadOnboardingDraft();
+    return Object.assign({}, ONBOARD_DRAFT0, saved && saved.v === 1 ? saved : null, { done: false });
+  });
+  const push = useMemo(() => pushSupported(), []);
+  const offerOk = !!offerEligible && !saleOn() && (!onboardOfferSeenAt() || onboardOfferSeenAt() === d.offerShownAt);
+  const seq = onboardingSteps(d, { signedIn, push, offer: offerOk });
+  const id = seq.indexOf(d.step) >= 0 ? d.step : seq[0];
+  const idx = seq.indexOf(id);
+  const set = (patch) => setD(p => { const n = Object.assign({}, p, patch); saveOnboardingDraft(n); return n; });
+  // Move on from this screen, writing whatever it answered. The next screen is read from the
+  // sequence the answer produces, so a choice that adds or drops a screen is followed straight away.
+  const next = (patch) => {
+    const n = Object.assign({}, d, patch || {});
+    const s = onboardingSteps(n, { signedIn, push, offer: offerOk });
+    const at = s.indexOf(id);
+    if (at >= s.length - 1) { n.done = true; setD(n); saveOnboardingDraft(n); if (onFinish) onFinish(n); return; }
+    n.step = s[at + 1];
+    n.done = n.step === 'account';    // App applies a draft once it is done and an account exists
+    setD(n); saveOnboardingDraft(n);
+  };
+  const back = () => {
+    let at = seq.indexOf(id) - 1;
+    if (seq[at] === 'working') at--;   // the build beat is not a place to go back to
+    if (at < 0) return;
+    const n = Object.assign({}, d, { step: seq[at], done: false }); setD(n); saveOnboardingDraft(n);
+  };
+  useEffect(() => { try { window.MTRACK && MTRACK('onboarding_step', { step: id, signedIn: !!signedIn }); } catch (_) {} }, [id]);
+
+  const profile = useMemo(() => onboardingProfile(d), [d]);
+  const plan = useMemo(() => { try { return E.computeInitialTargets(profile); } catch (_) { return null; } }, [profile]);
+  // What a choice would give, before it is made (activity rows, pace segments).
+  const kcalFor = (patch) => { try { return E.computeInitialTargets(onboardingProfile(Object.assign({}, d, patch))).kcal; } catch (_) { return null; } };
+  const goalPhrase = GOAL_PHRASE[d.goalType] || GOAL_PHRASE.cut;
+  const whyPhrase = WHY_PHRASE[d.why] || null;
+  const egg = <SpriteSheet palette="female" species={d.species || 'doux'} group="egg" anim="move" px={3} fps={4} />;
+  const projected = projectGoal(profile);
+
+  // Validation, named only once Continue has been pressed with something missing.
+  const [tried, setTried] = useState(false);
+  useEffect(() => setTried(false), [id]);
+  const gTyped = d.weight_unit === 'st_lb' ? !(d.gst === '' && d.glb === '') : d.gw !== '';
+  const problem = id === 'age' ? (!(+d.age >= 13 && +d.age <= 100) && 'Enter an age from 13 to 100.')
+    : id === 'height' ? (!(profile.heightCm >= 120 && profile.heightCm <= 230) && 'Enter your height to carry on.')
+    : id === 'weight' ? (!(profile.weightKg >= 30 && profile.weightKg <= 300) && 'Enter your weight to carry on.')
+    : id === 'target' ? (gTyped && !profile.goalWeightKg && (d.goalType === 'cut' ? 'Pick a weight below where you are now, or skip this.' : 'Pick a weight above where you are now, or skip this.'))
+    : null;
+  const go = (patch) => { if (problem) { setTried(true); return; } next(patch); };
+
+  // THE BUILD BEAT: three real calculations, ticked one by one, then on to the plan by itself.
+  const [ticks, setTicks] = useState(0);
+  useEffect(() => {
+    if (id !== 'working') return;
+    const reduced = prefersReducedMotion();
+    if (reduced) { setTicks(3); const t = setTimeout(() => next(), 600); return () => clearTimeout(t); }
+    setTicks(0);
+    const ts = [setTimeout(() => setTicks(1), 600), setTimeout(() => setTicks(2), 1300), setTimeout(() => setTicks(3), 2000), setTimeout(() => next(), 2400)];
+    return () => ts.forEach(clearTimeout);
+  }, [id]);
+  const [maths, setMaths] = useState(false);
+  useTick(id === 'offer');
+
+  const unitIn = (k, unit, label) => <div className="flex items-center gap-2 flex-1"><NumInput value={d[k]} onChange={e => set({ [k]: e.target.value })} aria-label={label} /><span className="text-[15px] shrink-0" style={{ color: 'var(--muted)' }}>{unit}</span></div>;
+  const title = (t, line) => (<>
+    <h1 className="text-[24px] font-bold leading-tight mt-3">{t}</h1>
+    {line && <div className="text-[15px] mt-1 leading-snug" style={{ color: 'var(--muted)' }}>{line}</div>}
+  </>);
+  const err = tried && problem ? <div className="text-[13px] mt-3" role="alert" style={{ color: 'var(--danger-ink)' }}>{problem}</div> : null;
+  const cont = (label, patch) => <Btn kind="accent" className="w-full" onClick={() => go(patch)}>{label || 'Continue'}</Btn>;
+  const planHero = (small) => plan && (
+    <Hero className={small ? 'px-4 py-3 mb-4' : 'px-5 py-4 mb-5'}>
+      {small && <div className="text-[13px] mb-1" style={{ color: 'var(--muted)', fontWeight: 600 }}>Your plan</div>}
+      <div className="flex items-baseline gap-2"><span className={'num tnum ' + (small ? 'text-[32px]' : 'text-[48px]')} style={{ lineHeight: 1 }}>{plan.kcal}</span><span className="text-[15px]" style={{ color: 'var(--muted)' }}>kcal a day</span></div>
+      {!small && <div className="grid grid-cols-3 gap-3 mt-4">{[['Protein', plan.protein_g, PRO_T], ['Carbs', plan.carbs_g, CARB_T], ['Fat', plan.fat_g, FAT_T]].map(([l, g, c]) => (
+        <div key={l}><div><span className="num tnum text-[22px]" style={{ color: c }}>{g}</span><span className="text-[13px] ml-0.5" style={{ color: c }}>g</span></div><div className="text-[13px]" style={{ color: 'var(--muted)' }}>{l}</div></div>))}</div>}
+      {projected && <div className="text-[15px] mt-3 leading-snug">Around <b>{fmtWeight(profile.goalWeightKg, d.weight_unit)}</b> by <b>{projected.when}</b>.</div>}
+    </Hero>);
+
+  let body = null, bottom = null, footer = null;
+  if (id === 'goal') {
+    body = (<div className="flex flex-col items-center text-center mt-8">
+      <div className="num text-[20px]" style={{ letterSpacing: '0.06em' }}>Macrosaurus</div>
+      <p className="text-[15px] mt-2 leading-snug" style={{ color: 'var(--muted)' }}>Macros that retune every week, and a dino to do it with.</p>
+    </div>);
+    bottom = (<Dialogue name="Your egg" emote="!" sprite={egg} text="Hi! I'm your buddy. Well, I will be once I hatch. What's your goal?">
+      <Menu items={[
+        { key: 'cut', label: 'Lose fat', onClick: () => next({ goalType: 'cut' }) },
+        { key: 'gain', label: 'Build muscle', onClick: () => next({ goalType: 'gain' }) },
+        { key: 'maintain', label: 'Eat better, hold my weight', onClick: () => next({ goalType: 'maintain' }) },
+      ]} />
+    </Dialogue>);
+    if (!signedIn && onLogin) footer = <ObLink onClick={onLogin}>I already have an account</ObLink>;
+  } else if (id === 'fit') {
+    const line = { cut: "Good, that's what I'm for. I retune your calories every week from your weigh-ins.",
+      gain: "Good, that's what I'm for. I set your protein, then retune your calories every week from your weigh-ins.",
+      maintain: "Good, that's what I'm for. I find the calories that hold you steady and retune them from your weigh-ins." }[d.goalType] || '';
+    bottom = <Dialogue name="Your egg" emote="♪" sprite={egg} text={line} />;
+    footer = cont("Let's go");
+  } else if (id === 'why') {
+    body = title('Why does this matter to you?', 'I will remind you of it on the hard days.');
+    bottom = <Menu items={WHY_OPTIONS.map(w => ({ key: w.v, label: w.l, onClick: () => next({ why: w.v }) }))} />;
+  } else if (id === 'familiarity') {
+    bottom = (<Dialogue name="Your egg" emote="?" sprite={egg} text="How well do you know macros?">
+      <Menu items={[
+        { key: 'new', label: 'New to this', sub: 'teach me as I go', onClick: () => next({ newbie: true }) },
+        { key: 'old', label: "I've tracked before", sub: 'just the nudges', onClick: () => next({ newbie: false }) },
+      ]} />
+    </Dialogue>);
+  } else if (id === 'sex') {
+    body = title('What sex should I calculate for?', 'Only used for the calorie maths.');
+    bottom = <Menu items={[{ key: 'male', label: 'Male', onClick: () => next({ sex: 'male' }) }, { key: 'female', label: 'Female', onClick: () => next({ sex: 'female' }) }]} />;
+  } else if (id === 'age') {
+    const a = +d.age || 0, step = (n) => set({ age: Math.max(13, Math.min(100, (a || 30) + n)) });
+    body = (<>{title('How old are you?')}
+      <div className="flex items-center justify-center gap-4 mt-10">
+        <button type="button" onClick={() => step(-1)} aria-label="One year younger" className="pixel-btn w-14 h-14 text-[24px] flex items-center justify-center" style={{ background: 'var(--card)', color: 'var(--text)', fontWeight: 700 }}>−</button>
+        <input value={d.age} onChange={e => set({ age: e.target.value.replace(/[^0-9]/g, '').slice(0, 3) })} inputMode="numeric" aria-label="Age in years"
+          onFocus={e => { try { e.target.select(); } catch (_) {} }} className="field-focus text-center text-[32px] font-bold tnum bg-transparent" style={{ width: '3.2ch', color: 'var(--text)' }} />
+        <span className="text-[15px]" style={{ color: 'var(--muted)' }}>years</span>
+        <button type="button" onClick={() => step(1)} aria-label="One year older" className="pixel-btn w-14 h-14 text-[24px] flex items-center justify-center" style={{ background: 'var(--card)', color: 'var(--text)', fontWeight: 700 }}>+</button>
+      </div>{err}</>);
+    footer = cont();
+  } else if (id === 'height') {
+    body = (<>{title('How tall are you?')}
+      <div className="mt-6 mb-4"><Seg value={d.height_unit} onChange={v => set({ height_unit: v })} options={[{ v: 'cm', l: 'cm' }, { v: 'ft_in', l: 'ft / in' }]} /></div>
+      {d.height_unit === 'cm' ? <div className="flex">{unitIn('heightCm', 'cm', 'Height in centimetres')}</div> : <div className="flex gap-3">{unitIn('ft', 'ft', 'Height, feet')}{unitIn('inch', 'in', 'Height, inches')}</div>}
+      {err}</>);
+    footer = cont();
+  } else if (id === 'weight') {
+    body = (<>{title('What do you weigh today?')}
+      <div className="mt-6 mb-4"><Seg value={d.weight_unit} onChange={v => set({ weight_unit: v })} options={[{ v: 'st_lb', l: 'st / lb' }, { v: 'kg', l: 'kg' }]} /></div>
+      {d.weight_unit === 'kg' ? <div className="flex">{unitIn('weightKg', 'kg', 'Weight in kilograms')}</div> : <div className="flex gap-3">{unitIn('st', 'st', 'Weight, stones')}{unitIn('lb', 'lb', 'Weight, pounds')}</div>}
+      {err}</>);
+    footer = cont();
+  } else if (id === 'activity') {
+    body = title('How active are you, day to day?', 'Not just the gym. Steps count too.');
+    bottom = (<>
+      <Menu items={ACTIVITY.map(a => { const k = kcalFor({ activityLevel: a.v }); return {
+        key: a.v, onClick: () => next({ activityLevel: a.v }),
+        label: <span className="block py-1.5"><span className="block">{a.l}</span><span className="block text-[13px] leading-snug" style={{ color: 'var(--muted)', fontWeight: 400 }}>{a.d}</span></span>,
+        sub: k != null ? <span style={{ color: 'var(--text)' }}><span className="num tnum text-[15px]">{k}</span> <span style={{ color: 'var(--muted)' }}>kcal</span></span> : null,
+      }; })} />
+      <div className="text-[13px] mt-2" style={{ color: 'var(--muted)' }}>{d.goalType === 'maintain' ? 'Daily target to hold your weight.' : 'Daily target at a steady pace.'}</div>
+    </>);
+  } else if (id === 'target') {
+    const ph = d.goalType === 'cut' ? 'Below ' : 'Above ';
+    body = (<>{title('Got a goal weight in mind?', 'It gives the plan a finish line.')}
+      <div className="mt-6">{d.weight_unit === 'kg' ? <div className="flex">{unitIn('gw', 'kg', 'Goal weight in kilograms')}</div> : <div className="flex gap-3">{unitIn('gst', 'st', 'Goal weight, stones')}{unitIn('glb', 'lb', 'Goal weight, pounds')}</div>}</div>
+      {profile.weightKg > 0 && <div className="text-[13px] mt-2" style={{ color: 'var(--muted)' }}>{ph + 'your ' + fmtWeight(profile.weightKg, d.weight_unit) + ' today.'}</div>}
+      {err}</>);
+    footer = (<>{cont()}<ObLink className="mt-1" onClick={() => next({ gw: '', gst: '', glb: '' })}>Skip for now</ObLink></>);
+  } else if (id === 'pace') {
+    body = (<>{title('How fast?', 'You can change it at any check-in.')}
+      <div className="mt-6"><Seg value={d.rate} onChange={v => set({ rate: v })} options={[[0.25, 'Gentle'], [0.5, 'Steady'], [0.75, 'Faster']].map(([r, l]) => {
+        const k = kcalFor({ rate: r });
+        return { v: r, l: <span className="flex flex-col items-center py-2 leading-tight"><span className="text-[15px]">{l}</span><span className="text-[12px] mt-0.5">{r} kg a week</span>{k != null && <span className="mt-1"><span className="num tnum text-[14px]">{k}</span> <span className="text-[12px]">kcal</span></span>}</span> };
+      })} /></div>
+      <div className="flex items-start gap-2 text-[13px] mt-3" style={{ color: 'var(--muted)' }}><span className="shrink-0 mt-px"><Icon.info width="16" /></span>Most people keep going longest on steady.</div>
+    </>);
+    footer = cont();
+  } else if (id === 'working') {
+    body = (<>{title('Building your plan')}
+      <div className="mt-8 space-y-4" aria-live="polite">{['Your maintenance calories', 'Protein to hold onto muscle', d.goalType === 'maintain' ? 'Calories that hold you steady' : 'Your weekly pace'].map((l, i) => (
+        <div key={l} className="flex items-center gap-3 text-[15px]" style={{ color: ticks > i ? 'var(--text)' : 'var(--muted)', transition: 'color 200ms ease-out' }}>
+          <span className="w-6 h-6 flex items-center justify-center shrink-0" style={{ color: 'var(--good-ink)' }}>{ticks > i ? <Tick size={16} /> : <span className="w-2 h-2" style={{ background: 'var(--hairline-strong)' }} />}</span>{l}
+        </div>))}</div></>);
+  } else if (id === 'plan') {
+    body = (<>{title('Your plan is ready', whyPhrase ? 'To ' + goalPhrase + ', because you want to ' + whyPhrase + '.' : 'To ' + goalPhrase + '.')}
+      <div className="mt-5" />{planHero(false)}
+      <Section title="What happens next">
+        <Row title="Today" sub="Log your first meal" />
+        <Row title="Day 7" sub="Your first check-in. I retune your numbers" />
+        <Row title="Week 4" sub={profile.goalWeightKg ? 'We check the date still holds' : 'Your trend is clear enough to set a finish date'} />
+        <Row title="How I worked this out" sub="Mifflin-St Jeor, then retuned from your weigh-ins" onClick={() => setMaths(m => !m)} chevron={!maths} />
+      </Section>
+      {maths && plan && <div className="text-[13px] -mt-3 mb-4 space-y-1.5" style={{ color: 'var(--muted)' }}>
+        <div><b style={{ color: 'var(--text2)' }}>Calories:</b> maintenance is about {plan.estimatedTDEE} kcal (Mifflin-St Jeor plus your steps and training), {d.goalType === 'maintain' ? 'held there' : `then ${d.goalType === 'cut' ? '−' : '+'}${Math.round(Math.abs(d.rate) * 7700 / 7)} kcal a day for ${d.rate} kg a week`}.</div>
+        <div><b style={{ color: 'var(--text2)' }}>Protein:</b> {plan.protein_g} g, sized to hold onto muscle.</div>
+        <div><b style={{ color: 'var(--text2)' }}>Carbs and fat:</b> a balanced split of the rest. You can change it any time.</div>
+      </div>}</>);
+    footer = cont();
+  } else if (id === 'commit') {
+    bottom = (<Dialogue name="Your egg" emote="?" sprite={egg} text={'Ready to commit to ' + goalPhrase + '?' + (whyPhrase ? ' You said you want to ' + whyPhrase + '.' : '')}>
+      <Menu items={[
+        { key: 'yes', label: "Yes, I'm in", onClick: () => next({ committed: 'yes', notYet: false }) },
+        { key: 'notyet', label: 'Not yet', onClick: () => next({ notYet: true }) },
+      ]} />
+    </Dialogue>);
+  } else if (id === 'notyet') {
+    bottom = (<Dialogue name="Your egg" emote="♪" sprite={egg} text="No stress. Most people start before they feel ready. Let's just do today.">
+      <Menu items={[
+        { key: 'today', label: 'OK, just today', onClick: () => next({ committed: 'today' }) },
+        { key: 'yes', label: "Actually, I'm in", onClick: () => next({ committed: 'yes' }) },
+      ]} />
+    </Dialogue>);
+  } else if (id === 'remind') {
+    body = title('Want a nudge to stay on track?', "One reminder a day if you haven't logged. Nothing else.");
+    footer = (<>
+      <Btn kind="accent" className="w-full" onClick={() => {
+        let asked; try { asked = Notification.requestPermission(); } catch (_) { asked = null; }
+        Promise.resolve(asked).then(p => next({ wantsReminders: p === 'granted' }), () => next({ wantsReminders: false }));
+      }}>Turn on reminders</Btn>
+      <ObLink className="mt-1" onClick={() => next({ wantsReminders: false })}>Maybe later</ObLink>
+    </>);
+  } else if (id === 'egg') {
+    body = (<>{title('Choose your egg', "Nobody knows what's inside yet.")}<div className="mt-5"><EggGrid species={d.species} onPick={sp => set({ species: sp })} /></div></>);
+    footer = cont('This one');
+  } else if (id === 'proof') {
+    const quotes = ONBOARDING_QUOTES.filter(q => q.goal === d.goalType);
+    body = (<>{title(d.goalType === 'cut' ? 'Why I built Macrosaurus' : 'From people using it')}
+      {d.goalType === 'cut' && <figure className="mt-4">
+        <img src="/img/founder-before-after.jpg" width="600" height="643" alt="Olly, before at 99 kg and after at 82 kg" className="w-full h-auto block" style={{ boxShadow: obRing('var(--border)', 2), margin: '2px 0' }} />
+        <blockquote className="text-[15px] leading-snug mt-4">“I went from 99 kg to 82 kg in about six months, with two kids, a busy job and keeping my social commitments. I built Macrosaurus along the way, testing it on myself to make sure it worked.”</blockquote>
+        <figcaption className="text-[15px] mt-2" style={{ fontWeight: 600 }}>Olly, founder</figcaption>
+        <div className="text-[12px] mt-1" style={{ color: 'var(--muted)' }}>Olly made Macrosaurus. Results vary from person to person.</div>
+      </figure>}
+      {quotes.length > 0 && <Section className="mt-5">{quotes.map((q, i) => <Row key={i} title={'“' + q.quote + '”'} sub={q.name + (q.age ? ', ' + q.age : '') + (q.result ? ' · ' + q.result : '')} />)}</Section>}
+    </>);
+    footer = cont();
+  } else if (id === 'premium') {
+    const annual = d.planPick !== 'monthly';
+    const pick = (v) => set({ planPick: v });
+    const slot = (v, t, sub, price, per) => { const on = (v === 'monthly') === !annual; return (
+      <button type="button" role="radio" aria-checked={on} onClick={() => pick(v)} className="w-full flex items-center gap-3 px-4 text-left"
+        style={{ minHeight: 64, margin: '3px 0', background: on ? 'var(--sunk)' : 'var(--card)', boxShadow: on ? obRing('var(--cursor)', 3) : obRing('var(--hairline-strong)', 2) }}>
+        <span className="w-2.5 shrink-0 flex" style={{ color: 'var(--cursor)' }}>{on && <Cursor />}</span>
+        <span className="flex-1 min-w-0"><span className="block text-[15px]" style={{ fontWeight: 700 }}>{t}</span>{sub && <span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{sub}</span>}</span>
+        <span className="text-right shrink-0"><span className="block text-[17px]" style={{ fontWeight: 700 }}>{price}</span><span className="block text-[12px]" style={{ color: 'var(--muted)' }}>{per}</span></span>
+      </button>); };
+    body = (<>{title('Start your plan to ' + goalPhrase, whyPhrase ? 'Because you want to ' + whyPhrase + '.' : null)}
+      <div className="mt-4" />{planHero(true)}
+      <div role="radiogroup" aria-label="Premium plan" className="space-y-2 mb-4">
+        {slot('annual', 'Yearly', '£3.33 a month · save 33%', PRICE_ANNUAL_LABEL, 'a year')}
+        {slot('monthly', 'Monthly', null, PRICE_MONTHLY_LABEL, 'a month')}
+      </div>
+      <Section>{PREMIUM_PERKS.slice(0, 2).map(p => <Row key={p.t} icon={<span style={{ color: 'var(--link)' }}><Tick size={16} /></span>} title={p.t} sub={p.d} />)}</Section>
+    </>);
+    footer = (<>
+      <Btn kind="accent" className="w-full" onClick={() => next({ planChoice: annual ? 'annual' : 'monthly' })}>Start Premium</Btn>
+      <div className="text-[12px] text-center mt-2" style={{ color: 'var(--muted)' }}>{'7 days free, then ' + (annual ? PRICE_ANNUAL_LABEL + ' a year' : PRICE_MONTHLY_LABEL + ' a month') + '. Cancel anytime in Settings.'}</div>
+      <ObLink onClick={() => {
+        if (offerOk && !d.offerShownAt) { const at = new Date().toISOString(); try { localStorage.setItem(ONBOARD_OFFER_KEY, at); } catch (_) {} try { window.MTRACK && MTRACK('onboarding_offer_view'); } catch (_) {} next({ offerShownAt: at, planChoice: null }); }
+        else next({ planChoice: 'free' });
+      }}>Continue with Free</ObLink>
+    </>);
+  } else if (id === 'offer') {
+    const until = Date.parse(d.offerShownAt) + OFFER_HOURS * 36e5;
+    bottom = (<>
+      <Dialogue name="Your egg" emote="!" sprite={egg} text={'Before you go: your first year’s ' + OFFER_PRICE_LABEL + ', not ' + PRICE_ANNUAL_LABEL + '. Only for the next 48 hours.'} />
+      <Hero className="px-5 py-4 mt-4">
+        <div className="flex items-baseline gap-3"><span className="text-[32px]" style={{ fontWeight: 700, lineHeight: 1 }}>{OFFER_PRICE_LABEL}</span><s className="text-[17px]" style={{ color: 'var(--muted)' }}>{PRICE_ANNUAL_LABEL}</s></div>
+        <div className="text-[15px] mt-1">Your first year</div>
+        <div className="text-[13px] mt-3" style={{ color: 'var(--muted)' }}><span className="tnum" style={{ color: 'var(--text)', fontWeight: 600 }}>{countdownLabel(until)}</span> left · Renews at {PRICE_ANNUAL_LABEL} a year after that.</div>
+      </Hero>
+    </>);
+    footer = (<>
+      <Btn kind="accent" className="w-full" onClick={() => next({ planChoice: 'offer' })}>{'Claim ' + OFFER_PRICE_LABEL + ' first year'}</Btn>
+      <ObLink className="mt-1" onClick={() => next({ planChoice: 'free' })}>No thanks, start free</ObLink>
+    </>);
+  } else if (id === 'account') {
+    body = <Auth save draft={d} />;
+  }
+
+  const canBack = idx > 0 && id !== 'working';
+  return (
+    <div className="fixed inset-0 z-[90] flex flex-col" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
+      <div className="shrink-0 max-w-md w-full mx-auto px-4 pt-2">
+        <div className="flex items-center gap-3" style={{ minHeight: 52 }}>
+          {canBack
+            ? <button onClick={back} aria-label="Back" className="w-11 h-11 -ml-2 flex items-center justify-center shrink-0" style={{ color: 'var(--link)' }}><Icon.arrow_left width="24" /></button>
+            : <span className="w-9 shrink-0 flex"><PixelEgg size={24} /></span>}
+          <OnboardMeter seq={seq} id={id} />
+        </div>
+      </div>
+      <div className="flex-1 overflow-y-auto min-h-0">
+        <div key={id} className="max-w-md mx-auto px-4 min-h-full flex flex-col fade-in" style={{ paddingBottom: footer ? 12 : 20 }}>
+          {body}
+          {bottom && <div className="mt-auto pt-6">{bottom}</div>}
+        </div>
+      </div>
+      {footer && <div className="shrink-0 max-w-md w-full mx-auto px-4 pt-3" style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}>{footer}</div>}
     </div>
   );
 }
@@ -7271,6 +7683,8 @@ function CheckInModal({ db, update, onClose, resume, isPremium }) {
             (!onTrack && lane === 'roughly' && readyToAdjust) ? 'That is not enough food logging to read what you ate, so I will go on your weigh-ins and take it you ate roughly to plan. If you didn’t, say so in a moment and I will hold your numbers.' : null,
           ].filter(Boolean).join(' ') || null}>
             Since {fmtShortDay(cs)} you logged {loggedDays} day{loggedDays === 1 ? '' : 's'} and weighed in {weighDays} time{weighDays === 1 ? '' : 's'}.
+            {/* The first check-in says back why they started (design-plans/43, change 5). */}
+            {!(db.checkins || []).length && WHY_PHRASE[(db.profile || {}).why] ? ' One week closer, so you can ' + WHY_PHRASE[db.profile.why] + '.' : null}
           </Say>
           <Btn kind="accent" className="w-full" onClick={() => go('weight')}>{readyToAdjust ? 'Right, let’s see' : 'Carry on anyway'}</Btn>
           {!readyToAdjust && <div className="text-[12px] text-[var(--muted)] mt-2.5 leading-snug">{laneMode === 'weightOnly' ? 'A bit short on weigh-ins, so I will hold your macros rather than guess.' : 'A bit thin on tracking, so I will hold your macros rather than guess.'}</div>}
@@ -12838,54 +13252,19 @@ function GoogleHealthDisclosure({ onClose, onAgree }) {
 // (naming happens at hatch, once you can see who you got). It incubates on Today and HATCHES later as
 // a reward once you've done the core staples (trigger in Dashboard). Sets buddy.species/palette +
 // onboarding.eggPicked; buddy.hatched stays false and name stays empty until it cracks open.
-function EggPickerOnboarding({ update, onDone }) {
-  const [step, setStep] = useState('familiarity'); // familiarity -> egg
-  const [species, setSpecies] = useState('doux');
-  const [newbie, setNewbie] = useState(false);
-  function finish() {
-    update(d => {
-      d.buddy = d.buddy || { stage: 0 };
-      d.buddy.species = species; d.buddy.palette = 'female'; d.buddy.hatched = false;
-      d.buddy.hatchedISO = d.buddy.hatchedISO || Store.todayISO();
-      if (d.buddy.stage == null) d.buddy.stage = 0;
-      d.onboarding = d.onboarding || {}; d.onboarding.eggPicked = true;
-      d.profile = d.profile || {}; d.profile.newToTracking = !!newbie; d.profile.lessonState = { seen: [], lastAck: null };
-    });
-    onDone();
-  }
-  // 35-reset: the first thing anyone sees is the buddy talking - the dialogue box and a menu of two
-  // answers - then a grid of eggs and one button. The same pattern Today and the check-in use.
+// The egg grid: one tap picks, the pick is ringed in the cursor colour on --sunk (never gold: gold is
+// the screen's one A button). First-run Onboarding's egg screen.
+function EggGrid({ species, onPick }) {
+  const ring = (c, w) => `0 -${w}px 0 0 ${c}, 0 ${w}px 0 0 ${c}, -${w}px 0 0 0 ${c}, ${w}px 0 0 0 ${c}`;
   return (
-    <div className="fixed inset-0 z-[90] flex flex-col" style={{ background: 'var(--bg)' }}>
-      {step === 'familiarity' ? (
-        <div className="flex-1 overflow-y-auto"><div className="max-w-md mx-auto px-4 pt-4 pb-6">
-          <div className="mb-6" style={{ height: 32 }}><PixelEgg size={24} /></div>
-          <Dialogue name="Your egg" emote="!" sprite={<SpriteSheet palette="female" species="doux" group="egg" anim="move" px={3} fps={4} />}
-            text="Hi! I’m your buddy. Well, I will be once I hatch. I’ll set your calories and protein and retune them every week. How well do you know macros?">
-            <Menu items={[
-              { key: 'new', label: 'New to this', sub: 'teach me as I go', onClick: () => { setNewbie(true); setStep('egg'); } },
-              { key: 'old', label: 'I’ve tracked before', sub: 'just the nudges', onClick: () => { setNewbie(false); setStep('egg'); } },
-            ]} />
-          </Dialogue>
-        </div></div>
-      ) : (<>
-        <div className="flex-1 overflow-y-auto"><div className="max-w-md mx-auto px-4 pt-2 pb-6">
-          <button onClick={() => setStep('familiarity')} aria-label="Back" className="w-11 h-11 -ml-2 flex items-center justify-center" style={{ color: 'var(--link)' }}><Icon.arrow_left width="24" /></button>
-          <h1 className="text-[24px] font-bold leading-tight mt-2">Choose your egg</h1>
-          <div className="text-[15px] mt-1 mb-4" style={{ color: 'var(--muted)' }}>Nobody knows what’s inside yet.</div>
-          <div className="grid grid-cols-4 gap-3" role="radiogroup" aria-label="Eggs">
-            {SPRITE_SPECIES.map((sp, i) => {
-              const on = species === sp.id;
-              return <button key={sp.id} onClick={() => setSpecies(sp.id)} role="radio" aria-checked={on} aria-label={'Egg ' + (i + 1) + ' of ' + SPRITE_SPECIES.length}
-                className="flex items-center justify-center" style={{ aspectRatio: '1', margin: 2, background: on ? 'var(--accent-dim)' : 'var(--card)',
-                  boxShadow: on ? '0 -3px 0 0 var(--accent), 0 3px 0 0 var(--accent), -3px 0 0 0 var(--accent), 3px 0 0 0 var(--accent)' : '0 -2px 0 0 var(--hairline-strong), 0 2px 0 0 var(--hairline-strong), -2px 0 0 0 var(--hairline-strong), 2px 0 0 0 var(--hairline-strong)' }}>
-                <SpriteSheet palette="female" species={sp.id} group="egg" anim="move" px={2} fps={on ? 4 : 2} />
-              </button>;
-            })}
-          </div>
-        </div></div>
-        <div className="shrink-0 max-w-md w-full mx-auto px-4 pt-3 pb-4"><Btn kind="accent" className="w-full" onClick={finish}>This one</Btn></div>
-      </>)}
+    <div className="grid grid-cols-4 gap-3" role="radiogroup" aria-label="Eggs">
+      {SPRITE_SPECIES.map((sp, i) => {
+        const on = species === sp.id;
+        return <button key={sp.id} onClick={() => onPick(sp.id)} role="radio" aria-checked={on} aria-label={'Egg ' + (i + 1) + ' of ' + SPRITE_SPECIES.length}
+          className="flex items-center justify-center" style={{ aspectRatio: '1', margin: 3, background: on ? 'var(--sunk)' : 'var(--card)', boxShadow: on ? ring('var(--cursor)', 3) : ring('var(--hairline-strong)', 2) }}>
+          <SpriteSheet palette="female" species={sp.id} group="egg" anim="move" px={2} fps={on ? 4 : 2} />
+        </button>;
+      })}
     </div>
   );
 }
@@ -21444,7 +21823,8 @@ function MobileHeader({ onOpenPlay, onOpenYou, onHome, context, buddy, away, onP
 // (logging, weigh-ins, "meet your buddy", weekly adapting) was too much: the buddy now drips all of that
 // over the first hours and days through its coach line, curriculum lessons, morning read and check-in
 // prompts, right when each moment actually arrives.
-function WelcomeCarousel({ onDone, reviewing, theme, buddy }) {
+// `why` is the phrase for why they started (WHY_PHRASE), said back once at the end of setup.
+function WelcomeCarousel({ onDone, reviewing, theme, buddy, why }) {
   useSheetOpenClass();
   useBackClose(onDone);
   const dark = theme === 'dark';
@@ -21461,8 +21841,8 @@ function WelcomeCarousel({ onDone, reviewing, theme, buddy }) {
       <div className="pixel-box p-6 mb-6 inline-flex items-center justify-center" style={{ background: 'var(--surface3)', borderColor: 'var(--border)' }}><SpriteSheet palette={bs.palette} species={bs.species} group={bs.group} anim={bs.anim} px={4} fps={bs.fps} /></div>
       <h2 className="pf text-base mb-3 leading-relaxed" style={{ color: brand }}>You're all set!</h2>
       <p className="text-[14px] leading-relaxed">{incubating
-        ? "I'm still an egg for now. Log your first meal and I'll start growing, then I'll guide you from here, one nudge at a time. No need to learn it all at once."
-        : "That's your plan sorted. Log as you go and I'll coach you through the rest, one nudge at a time. No need to learn it all at once."}</p>
+        ? "I'm still an egg for now. Log your first meal and I'll start growing, then I'll guide you from here, one nudge at a time" + (why && !reviewing ? ', so you can ' + why + '.' : '. No need to learn it all at once.')
+        : "That's your plan sorted. Log as you go and I'll coach you through the rest, one nudge at a time" + (why && !reviewing ? ', so you can ' + why + '.' : '. No need to learn it all at once.')}</p>
     </div>
     <div className="px-6 pb-10 max-w-sm mx-auto w-full">
       <button onClick={onDone} className="w-full pixel-btn py-3 text-[11px] pf" style={{ background: brand, color: onBrand }}>{reviewing ? 'DONE' : "LET'S GO"}</button>
@@ -23238,6 +23618,8 @@ function App() {
   // anything that sells Premium (the app-bar button) waits for this rather than flashing at a subscriber.
   const [subKnown, setSubKnown] = useState(false);
   const [trial, setTrial] = useState(null);       // premium_trials row: the free Premium week, or null
+  const [authMode, setAuthMode] = useState(null);  // signed out: null = first-run Onboarding (or log in, on a device that has had an account)
+  const [onboardOfferAt, setOnboardOfferAt] = useState(null); // onboarding_offers.opened_at: the 48 hours offered at the end of onboarding
   const [tastes, setTastes] = useState([]);       // features whose one free taste is used up
   const [aiCalls, setAiCalls] = useState(0);      // AI actions used this month (for the free-tier meter)
   const [paywall, setPaywall] = useState(null);   // { reason, feature } when the upsell sheet is open
@@ -23265,7 +23647,7 @@ function App() {
     if (q.has('winback')) return { started_at: new Date(n - 40 * d).toISOString(), ends_at: new Date(n - 33 * d).toISOString(), winback_at: new Date(n - 0.05 * d).toISOString() };
     return null;
   })() : null;
-  const week = premiumWeekState(DEMO ? demoTrial : trial);
+  const week = premiumWeekState(DEMO ? demoTrial : trial, null, onboardOfferAt);
   const paidPremium = (DEMO && new URLSearchParams(window.location.search).has('premium'))
     || (!!sub && (sub.status === 'active' || sub.status === 'trialing'));
   const isPremium = paidPremium || week.inWeek;
@@ -23349,6 +23731,7 @@ function App() {
         // subscription read: an app shipped before its migration must still work, just without them.
         supa.from('premium_trials').select('started_at, ends_at, winback_at').eq('user_id', uid).maybeSingle(),
         supa.from('premium_tastes').select('feature').eq('user_id', uid),
+        supa.from('onboarding_offers').select('opened_at').eq('user_id', uid).maybeSingle(),
       ]).then(function (res) {
         if (cancelled) return;
         // maybeSingle() reports a genuine failure (401 on an expired token, network, RLS) in .error,
@@ -23358,6 +23741,7 @@ function App() {
         setSub(res[0].data || null); setSubKnown(true);
         if (!res[2].error) setTrial(res[2].data || null);
         if (!res[3].error) setTastes((res[3].data || []).map(r => r.feature));
+        if (res[4] && !res[4].error) setOnboardOfferAt((res[4].data && res[4].data.opened_at) || null);
         setAiCalls(Number((res[1].data && res[1].data.calls) || 0));
       }, function () { if (!cancelled) retry(); });
     }
@@ -23811,6 +24195,43 @@ function App() {
     setFresh(false);
     if (isNew) setShowWelcome(true);
   }
+  /* FIRST-RUN ONBOARDING, applied (design-plans/43, change 3). The answers were gathered before the
+     account existed, in a local draft that also rode along on sign-up as user metadata. Once there
+     is a session and no plan yet, they become the plan through saveProfile (the one profile write),
+     the egg they chose, and then whatever they picked at the end: checkout, the 48-hour offer, or Free.
+     The buddy is written first: update() reads dbRef, saveProfile queues on React's state, so this
+     order lets the second see the first. */
+  const obApplied = useRef(false);
+  function applyOnboarding(dr) {
+    if (!dr || obApplied.current) return;
+    obApplied.current = true;
+    const prof = Object.assign(onboardingProfile(dr), { newToTracking: !!dr.newbie, lessonState: { seen: [], lastAck: null }, why: dr.why || null });
+    update(d => {
+      d.buddy = d.buddy || { stage: 0 };
+      d.buddy.species = dr.species || 'doux'; d.buddy.palette = d.buddy.palette || 'female'; d.buddy.hatched = false;
+      d.buddy.hatchedISO = d.buddy.hatchedISO || Store.todayISO();
+      if (d.buddy.stage == null) d.buddy.stage = 0;
+      d.onboarding = Object.assign({}, d.onboarding, { eggPicked: true, committed: dr.committed || null, wantsReminders: !!dr.wantsReminders, firstRun: 'goal-first' });
+    });
+    saveProfile(prof, true);
+    clearOnboardingDraft();
+    try { window.MTRACK && MTRACK('onboarding_complete', { planChoice: dr.planChoice || 'free', committed: dr.committed || null, goal: dr.goalType, why: dr.why || null }); } catch (_) {}
+    if (DEMO) { if (dr.planChoice && dr.planChoice !== 'free') showToast('Demo: checkout is skipped.'); return; }
+    if (supa && session && session.user && session.user.user_metadata && session.user.user_metadata.onboarding_draft) {
+      supa.auth.updateUser({ data: { onboarding_draft: null } }).then(() => {}, () => {});
+    }
+    if (dr.wantsReminders && typeof Notification !== 'undefined' && Notification.permission === 'granted') pushEnable().catch(() => {});
+    if (dr.planChoice === 'annual' || dr.planChoice === 'monthly') { paywallSrc.current = 'onboarding'; startCheckout(dr.planChoice); return; }
+    // Shown the offer: open its 48 hours on the server now, so the price they were told is real
+    // whether they claim it here or later from Today. The server clock starts at or after the
+    // countdown they saw, so the real window is never the shorter one.
+    if (dr.offerShownAt && supa) {
+      supa.rpc('start_onboarding_offer').then(({ data, error }) => {
+        if (!error && data && data.opened_at) setOnboardOfferAt(data.opened_at);
+        if (dr.planChoice === 'offer') { paywallSrc.current = 'onboarding_offer'; startCheckout('annual'); }
+      }, () => { if (dr.planChoice === 'offer') { paywallSrc.current = 'onboarding_offer'; startCheckout('annual'); } });
+    }
+  }
   /* `item.replaceIds` is the Menu tab swapping out a pre-planned meal: you logged a placeholder for
      dinner, then read the actual menu and chose something else. It has to be ONE action with ONE
      undo, because a delete and an add that are separately undoable leave a person two taps away from
@@ -24035,9 +24456,25 @@ function App() {
     setDb(null); setSession(null); setView('dashboard');
   }
 
+  // The finished onboarding draft waiting for this account, if any: this device's, or the one that
+  // rode along on sign-up (a confirmation link opened in another browser).
+  const pendingDraft = (() => {
+    if (!session || !db || (db.profile && db.profile.weightKg != null)) return null;
+    const local = loadOnboardingDraft();
+    if (local && local.done) return local;
+    const meta = session.user && session.user.user_metadata && session.user.user_metadata.onboarding_draft;
+    return meta && meta.done ? meta : null;
+  })();
+  useEffect(() => { if (pendingDraft) applyOnboarding(pendingDraft); }, [!!pendingDraft]);
+  useEffect(() => { if (session && !DEMO) { try { localStorage.setItem(HAD_ACCOUNT_KEY, '1'); } catch (_) {} } }, [!!session]);
   if (session === undefined) return <Loading text="Waking the Macrosaurus…" />;
   if (recovering) return <ResetPassword onDone={() => setRecovering(false)} />;
-  if (!session) return <Auth />;
+  // Signed out: a device that has never had an account starts on the goal, not a sign-in form
+  // (design-plans/43). One that has, or anyone who taps "I already have an account", gets log in.
+  if (!session) {
+    if (authMode === 'login' || (authMode == null && hadAccountHere())) return <Auth initialMode="login" onStart={() => setAuthMode('onboard')} />;
+    return <Onboarding signedIn={false} offerEligible onLogin={() => setAuthMode('login')} />;
+  }
   if (!db) return <Loading text="Digging up your data…" />;
   // Two ways in. "Full setup & recalculate" from Body details is optional and cancellable: nothing has
   // happened yet, so backing out costs nothing. The hand-off from a fresh start is neither. It is
@@ -24049,16 +24486,14 @@ function App() {
   if (fresh || needsSetup) return <Wizard initial={db.profile}
     onCancel={needsSetup ? null : () => setFresh(false)}
     onDone={(pr) => { saveProfile(pr, false, { syncWeighIn: needsSetup }); if (needsSetup) showToast('Fresh start. Your plan is set from today.'); }} />;
-  // First-run order (Professor-Oak style): meet + pick your egg FIRST, so there's delight and identity
-  // before any forms; the essentials Wizard comes after. Existing accounts (logs or a named buddy) skip
-  // both. `?demo&egg` previews just the picker; `?demo&onboard` walks the whole flow.
-  const forceEgg = DEMO && new URLSearchParams(window.location.search).has('egg');
-  if (forceEgg || (!(db.onboarding && db.onboarding.eggPicked) && !(db.log_entries || []).length && !(db.buddy && db.buddy.name))) {
-    return <EggPickerOnboarding update={update} onDone={() => { if (forceEgg) window.history.replaceState({}, '', '?demo'); }} />;
+  // First run with an account and no plan yet: goal-first Onboarding (design-plans/43), which ends
+  // here without its account screen. Keyed off a real essential (weight), not the profile existing.
+  // A draft finished before signing up is applied by the effect above; this holds the screen till then.
+  if (!db.profile || db.profile.weightKg == null) {
+    if (pendingDraft) return <Loading text="Saving your plan…" />;
+    const created = Date.parse((session.user && session.user.created_at) || '') || 0;
+    return <Onboarding signedIn offerEligible={DEMO || Date.now() - created < 864e5} onFinish={applyOnboarding} />;
   }
-  // Essentials not set yet: the egg picker already stubbed profile with the familiarity choice, so key
-  // off a real essential (weight) rather than the profile object existing at all.
-  if (!db.profile || db.profile.weightKg == null) return <Wizard onDone={(pr) => saveProfile(pr, true)} buddy={db.buddy} />;
   // Founding-member buddy upgrade: established accounts that predate pick-your-egg get a one-time
   // celebratory re-hatch (brag + thank-you + choose an egg), keeping their streak/stage/history. It's
   // snoozeable so it never becomes a wall. `?demo&upgrade` previews it.
@@ -24161,7 +24596,7 @@ function App() {
           a screen that hides the tab bar. A toast landing on the one control you need is worse than
           no toast at all. */}
       <Toast toast={toast} onClose={() => setToast(null)} lifted={focusMode} />
-      {showWelcome && <WelcomeCarousel theme={(db.profile && db.profile.theme) || 'light'} buddy={db.buddy} onDone={() => setShowWelcome(false)} />}
+      {showWelcome && <WelcomeCarousel theme={(db.profile && db.profile.theme) || 'light'} buddy={db.buddy} why={WHY_PHRASE[(db.profile || {}).why]} onDone={() => setShowWelcome(false)} />}
     </div>
   );
 }

@@ -182,3 +182,26 @@ test('the shop sells Patron auras to supporters and shows free accounts what the
     assert.ok(paid.has('Claim'), 'a supporter claims it, for no Amber');
   } finally { w.MISPREMIUM = was; }
 });
+
+test('the onboarding offer: 48 hours from when the new account opened it, with or without a week', () => {
+  const opened = new Date(T0 - 2 * H).toISOString();
+  const none = A.premiumWeekState(null, T0, opened);
+  assert.strictEqual(none.has, false, 'no Premium week yet');
+  assert.strictEqual(none.offerEnds, T0 - 2 * H + 48 * H);
+  assert.strictEqual(A.premiumWeekState(null, T0 + 46 * H, opened).offerEnds, null, 'gone at 48 hours');
+  assert.strictEqual(A.premiumWeekState(null, T0 - 3 * H, opened).offerEnds, null, 'not before it opened');
+  // Inside the Premium week that started at sign-up, the onboarding price is still the real one.
+  const w = A.premiumWeekState(row(-0.1), T0, opened);
+  assert.strictEqual(w.inWeek, true);
+  assert.strictEqual(w.offerEnds, T0 - 2 * H + 48 * H);
+  assert.strictEqual(w.winback, false);
+});
+
+test('billing honours the onboarding window too, and only for 48 hours', () => {
+  const BILL = readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'billing', 'index.ts'), 'utf8');
+  assert.ok(/inWindow\(trial\.onboard_offer_at\)/.test(BILL));
+  assert.ok(/from\('onboarding_offers'\)\.select\('opened_at'\)/.test(BILL));
+  const MIG = readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '20261204120000_onboarding_offer.sql'), 'utf8');
+  assert.ok(/create or replace function public\.start_onboarding_offer\(\)/.test(MIG));
+  assert.ok(/revoke all on function public\.start_onboarding_offer\(\) from public, anon/.test(MIG));
+});
