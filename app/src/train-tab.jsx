@@ -897,12 +897,6 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
 
           The arithmetic is `Training.blockWeeks`, shared with `blockSpine`, so there is one
           definition of a finished week rather than two that drift. */}
-      {block && !blockDone && weeks.length > 1 && (
-        <div className="mb-4">
-          <div className="flex items-baseline justify-between text-[13px] mb-2"><span style={{ fontWeight: 600 }}>Week {prog.week} of {block.weeks}</span><span className="tnum" style={{ color: 'var(--muted)' }}>{weeksDone} of {weeksTotal} sessions</span></div>
-          <PipMeter value={weeksDone} target={Math.max(1, weeksTotal)} scale={1} cells={Math.max(4, Math.min(24, weeksTotal))} color="var(--weight)" small overIsFine />
-        </div>
-      )}
 
       {/* The block spine used to sit here: every block you had run, drawn end to end. It went
           because Olly could not tell what it was for, which is the only verdict that matters on an
@@ -968,6 +962,15 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
               Week {prog.week} done. That is the whole week, in the bag.
             </div>
           </Card>
+        )}
+
+        {/* WHERE THIS WEEK SITS IN THE BLOCK. Under the hero, not over it (DESIGN.md Page rules 1:
+            the hero comes first): the next hour matters more than the block's arithmetic. */}
+        {weeks.length > 1 && (
+          <div className="mb-6">
+            <div className="flex items-baseline justify-between text-[13px] mb-2"><span style={{ fontWeight: 600 }}>Week {prog.week} of {block.weeks}</span><span className="tnum" style={{ color: 'var(--muted)' }}>{weeksDone} of {weeksTotal} sessions</span></div>
+            <PipMeter value={weeksDone} target={Math.max(1, weeksTotal)} scale={1} cells={Math.max(4, Math.min(24, weeksTotal))} color="var(--weight)" small overIsFine />
+          </div>
         )}
 
         {/* ---- THE WEEK, AS SEVEN DAYS ----
@@ -1097,7 +1100,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
               )}
             </div>
           ))}
-          {shownWeekPlan.some(x => !x.log) && (
+          {viewingAhead && shownWeekPlan.some(x => !x.log) && (
             <div className="text-[11px] px-3 pb-2 leading-snug" style={{ color: 'var(--muted2)' }}>
               Hold a session and drag it to another day to move it, this week only.
             </div>
@@ -1106,11 +1109,13 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
               way to change which days it falls on, used to be two ruled bands for one thought. */}
           {!viewingAhead && (
             <div className="flex items-center justify-between gap-3 text-[12px] px-3 py-2.5" style={{ borderTop: '2px solid var(--border)' }}>
-              <span className="min-w-0" style={{ color: 'var(--muted)' }}>
+              <span className="min-w-0" style={{ color: 'var(--muted)', textWrap: 'pretty' }}>
                 {doneShown >= shownWeekPlan.length
                   ? 'That is the whole week done.'
                   : (shownWeekPlan.length - doneShown) + ' session' + (shownWeekPlan.length - doneShown === 1 ? '' : 's') + ' left this week'
-                    + (live ? '. ' + live.session.name.split(' - ')[0] + ' is still open.' : '.')}
+                    + (live ? '. ' + live.session.name.split(' - ')[0] + ' is still open.' : '.')
+                    // The drag hint, said once, in the footer of the strip it is about.
+                    + (doneShown < shownWeekPlan.length ? ' Hold one to move it.' : '')}
               </span>
               {/* The way to change which days you train, on the object that shows them. It was
                   reachable only by moving one session inside the builder, one week at a time, which

@@ -42,7 +42,7 @@ const account = () => S.migrate({
 // The food log, mounted, with `db` written in place so a test can read what a tap actually saved.
 function foodLog(db) {
   const r = mount(A.FoodLog, { db, update: (fn) => { fn(db); }, openLog() {}, showToast() {} });
-  const mealMenu = (i) => Array.from(r.host.querySelectorAll('button')).filter(b => b.getAttribute('aria-label') === 'Meal options')[i];
+  const mealMenu = (i) => Array.from(r.host.querySelectorAll('button')).filter(b => /^(?!Day ).+ options$/.test(b.getAttribute('aria-label') || ''))[i];
   return Object.assign(r, { openMealMenu: (i) => { r.tap(mealMenu(i || 0)); return r; } });
 }
 
@@ -111,7 +111,7 @@ test('the meal has a visible ⋯ and a one-tap copy to tomorrow', () => {
   const db = account();
   const r = foodLog(db);
   try {
-    const dots = Array.from(r.host.querySelectorAll('button')).filter(b => b.getAttribute('aria-label') === 'Meal options');
+    const dots = Array.from(r.host.querySelectorAll('button')).filter(b => /^(?!Day ).+ options$/.test(b.getAttribute('aria-label') || ''));
     assert.ok(dots.length >= 2, 'every meal should carry its own ⋯');
     r.openMealMenu(0);
     r.tap(r.findEl('Copy to tomorrow'));

@@ -13816,7 +13816,7 @@ function TodayHero({ et, tot, onDetails, footer }) {
   const MAC = [['Protein', tot.protein, et.eff.protein_g, PRO, 'pro'], ['Carbs', tot.carbs, et.eff.carbs_g, CARB, 'carb'], ['Fat', tot.fat, et.eff.fat_g, FAT, 'fat'], ['Fibre', tot.fiber, E.fiberTarget(et.eff.kcal).min, 'var(--fib)', 'fib']];
   return (
     <Hero className="mb-2">
-      <button onClick={onDetails} aria-label="Open today in detail" className="block w-full text-left px-4 pt-4 pb-4">
+      <button onClick={onDetails} aria-label={Math.abs(Math.round(remaining)).toLocaleString('en-GB') + (over ? ' kcal over' : ' kcal left') + '. Open today in detail'} className="block w-full text-left px-4 pt-4 pb-4">
         <span className="flex items-start justify-between gap-3">
           <span className="flex items-baseline gap-2.5 min-w-0">
             <span className="num tnum" style={{ color: over ? 'var(--danger-ink)' : 'var(--good-ink)', fontSize: 48, lineHeight: 1 }}>{Math.abs(Math.round(remaining))}</span>
@@ -13836,8 +13836,8 @@ function TodayHero({ et, tot, onDetails, footer }) {
             return (<span key={l} className="min-w-0 block">
               <span className="block text-[12px]" style={{ color: 'var(--' + k + '-ink)', fontWeight: 600 }}>{l}</span>
               <span className="flex items-baseline gap-1 mt-0.5 mb-1.5">
-                {hit ? <span className="num text-[16px]" style={{ color: 'var(--good-ink)' }}>hit</span>
-                  : <><span className="num text-[16px]" style={{ color: o ? 'var(--danger-ink)' : 'var(--text)' }}>{n}</span><span className="text-[13px] truncate" style={{ color: 'var(--muted)', fontWeight: 600 }}>g {o ? 'over' : 'left'}</span></>}
+                {hit ? <span className="text-[15px]" style={{ color: 'var(--good-ink)', fontWeight: 700 }}>hit</span>
+                  : <><span className="num text-[16px]" style={{ color: o ? 'var(--danger-ink)' : 'var(--text)' }}>{n}</span><span className="text-[13px] truncate" style={{ color: 'var(--muted)', fontWeight: 600 }}>g {o ? 'over' : isFib ? 'to go' : 'left'}</span></>}
               </span>
               <PipMeter value={v} target={tg} color={c} cells={10} small overIsFine={isFib} />
             </span>);
@@ -15202,10 +15202,10 @@ function FoodLog({ db, update, openLog, showToast, onSwitch }) {
             carrying the target, then one row per instrument. */}
         const isPast = date < today;
         const word = isPast ? 'under' : 'left';
-        const macroRows = [['P', 'protein', et.eff.protein_g, 'var(--pro)', 'var(--pro-ink)'], ['C', 'carbs', et.eff.carbs_g, 'var(--carb)', 'var(--carb-ink)'], ['F', 'fat', et.eff.fat_g, 'var(--fat)', 'var(--fat-ink)'], ['Fi', 'fiber', E.fiberTarget(et.eff.kcal).min, 'var(--fib)', 'var(--fib-ink)']];
+        const macroRows = [['Protein', 'protein', et.eff.protein_g, 'var(--pro)', 'var(--pro-ink)'], ['Carbs', 'carbs', et.eff.carbs_g, 'var(--carb)', 'var(--carb-ink)'], ['Fat', 'fat', et.eff.fat_g, 'var(--fat)', 'var(--fat-ink)'], ['Fibre', 'fiber', E.fiberTarget(et.eff.kcal).min, 'var(--fib)', 'var(--fib-ink)']];
         return <div className="mb-2">
           <div className="flex items-baseline justify-between gap-2">
-            <span className="tnum"><span className="num text-[16px]" style={{ color: over ? 'var(--danger-ink)' : 'var(--good-ink)' }}>{Math.abs(Math.round(rem)).toLocaleString('en-GB')}</span> <span className="text-[13px]" style={{ color: over ? 'var(--danger-ink)' : 'var(--good-ink)', fontWeight: 600 }}>kcal {over ? 'over' : word}</span></span>
+            <span className="tnum"><span className="num text-[16px]" style={{ color: over ? 'var(--danger-ink)' : 'var(--good-ink)' }}>{Math.abs(Math.round(rem))}</span> <span className="text-[13px]" style={{ color: over ? 'var(--danger-ink)' : 'var(--good-ink)', fontWeight: 600 }}>kcal {over ? 'over' : word}</span></span>
             <span className="text-[13px] tnum" style={{ color: 'var(--muted)' }}>{Math.round(tot.kcal).toLocaleString('en-GB')} of {Math.round(et.eff.kcal).toLocaleString('en-GB')} eaten</span>
           </div>
           <div className="mt-2"><PipMeter value={tot.kcal} target={et.eff.kcal} color={over ? 'var(--danger)' : 'var(--cal)'} cells={PLAN_CELLS} small /></div>
@@ -15216,7 +15216,7 @@ function FoodLog({ db, update, openLog, showToast, onSwitch }) {
               const left = Math.round(tgt - tot[k]); const mOver = !isFib && left < 0;
               const fibHit = isFib && left <= 0;
               return <div key={k} className="flex items-center gap-3" style={{ minHeight: 24 }}>
-                <span className="text-[13px] w-5 shrink-0" style={{ fontWeight: 600, color: ink }}>{l}</span>
+                <span className="text-[13px] shrink-0" style={{ width: 52, fontWeight: 600, color: ink }}>{l}</span>
                 <div className="flex-1 min-w-0"><PipMeter value={tot[k]} target={tgt} color={mOver ? 'var(--danger)' : fill} cells={10} small overIsFine={isFib} /></div>
                 <span className="text-[13px] tnum shrink-0 text-right" style={{ minWidth: 84, color: mOver ? 'var(--danger-ink)' : fibHit ? 'var(--good-ink)' : 'var(--text2)', fontWeight: 600 }}>{fibHit ? 'hit' : Math.abs(left) + ' g ' + (mOver ? 'over' : isFib ? 'to go' : word)}</span>
               </div>;
@@ -15263,12 +15263,13 @@ function FoodLog({ db, update, openLog, showToast, onSwitch }) {
               <button data-no-mealdrag onClick={() => { if (Date.now() - mealDraggedAt.current < 500) return; setMealMenu({ id: m.id }); }} aria-label={'Rename or move ' + m.name}
                 className="text-[15px] text-left truncate min-w-0" style={{ fontWeight: 700, minHeight: 44, minWidth: 44 }}>{m.name}</button>
               <div className="flex items-center gap-2 shrink-0">
-                {me.length !== 1 && <div className="flex flex-col items-end leading-tight">
+                {/* A total only when it adds something: one item already shows its own, and an empty meal says "Nothing yet" below. */}
+                {me.length > 1 && <div className="flex flex-col items-end leading-tight">
                   <span className="text-[13px] tnum" style={{ color: 'var(--muted)', fontWeight: 600 }}>{me.length ? <><span className="num" style={{ color: 'var(--text)' }}>{Math.round(ms.kcal)}</span> kcal</> : '–'}</span>
                   {me.length > 1 && <MealHeadMacros macros={ms} />}
                 </div>}
                 {/* The way into the meal's actions (copy, save, move, clear) is a real control again; tapping the name still works too. */}
-                <button data-no-mealdrag onClick={() => { if (Date.now() - mealDraggedAt.current < 500) return; setMealMenu({ id: m.id }); }} aria-label="Meal options" className="w-11 h-11 -mr-1 flex items-center justify-center" style={{ color: 'var(--link)' }}><Icon.more width="24" /></button>
+                <button data-no-mealdrag onClick={() => { if (Date.now() - mealDraggedAt.current < 500) return; setMealMenu({ id: m.id }); }} aria-label={m.name + ' options'} className="w-11 h-11 -mr-1 flex items-center justify-center" style={{ color: 'var(--link)' }}><Icon.more width="24" /></button>
                 <button data-no-mealdrag onClick={() => openLog({ date, mealId: m.id })} aria-label={'Add to ' + m.name} className="w-11 h-11 -mr-2 flex items-center justify-center" style={{ color: 'var(--link)' }}>
                   <span className="flex items-center justify-center" style={{ width: 28, height: 28, boxShadow: '0 -2px 0 0 currentColor, 0 2px 0 0 currentColor, -2px 0 0 0 currentColor, 2px 0 0 0 currentColor' }}><Icon.plus width="16" /></span></button>
               </div>
@@ -17821,25 +17822,30 @@ function Goals({ db, update, showToast, onCheckIn, onWeigh, onOpenSetting, onBac
       <ProgressHero db={db} />
 
       {/* WHAT THE PLAN IS SET TO, on the page that says how it is going. Each row opens the same
-          screen it always did, and its back comes here. */}
+          screen it always did, and its back comes here. Three groups of at most four rows (DESIGN.md
+          Content budget): what the plan is, when it gets read, and the rest. */}
       <Section title="Your plan">
         {base ? planRow('goal') : <Row icon={<Icon.goal width="24" />} title="Set your goal" onClick={() => onOpenSetting && onOpenSetting('goal')} />}
         {planRow('macros')}
-        {checkinRow}
+        {planRow('weekly')}
         {planRow('weekplans')}
+      </Section>
+
+      {/* WHEN IT GETS READ. The schedule is the section's one link, so its row doesn't repeat the
+          check-in and weigh-in rows under it. */}
+      <Section title="Check-ins" right={onOpenSetting && base ? { label: 'Schedule', onClick: () => onOpenSetting('checkins') } : null}>
+        {checkinRow}
+        <Row icon={<Icon.scale width="24" />} title="Weigh-ins" onClick={() => setOpen('weighins')}
+          sub={weighedThisWeek + ' in the last 7 days' + (todays ? ' \u00b7 weighed today' : '')}
+          trailing={!todays && onWeigh ? <button type="button" onClick={onWeigh} className="shrink-0 px-2 text-[13px]" style={{ minHeight: 44, color: 'var(--link)', fontWeight: 600 }}>Weigh in</button> : null} />
+        {(db.checkins || []).length > 0 && <Row icon={<Icon.history width="24" />} title="Your plan over time" sub={(db.checkins || []).length + ' check-in' + ((db.checkins || []).length === 1 ? '' : 's')} onClick={() => setOpen('history')} />}
       </Section>
 
       <Section title="More">
         <Row icon={<Icon.bolt width="24" />} title="Energy" onClick={() => setOpen('energy')}
           sub={est.ok && !est.implausible ? 'You burn about ' + Math.round(est.tdee).toLocaleString() + ' kcal a day' : 'Still learning what you burn'} />
-        <Row icon={<Icon.scale width="24" />} title="Weigh-ins" onClick={() => setOpen('weighins')}
-          sub={weighedThisWeek + ' in the last 7 days' + (todays ? ' \u00b7 weighed today' : '')}
-          trailing={!todays && onWeigh ? <button type="button" onClick={onWeigh} className="shrink-0 px-2 text-[13px]" style={{ minHeight: 44, color: 'var(--link)', fontWeight: 600 }}>Weigh in</button> : null} />
-        {(db.checkins || []).length > 0 && <Row icon={<Icon.history width="24" />} title="Your plan over time" sub={(db.checkins || []).length + ' check-in' + ((db.checkins || []).length === 1 ? '' : 's')} onClick={() => setOpen('history')} />}
         {planRow('coaching')}
-        {planRow('weekly')}
-        {planRow('checkins')}
-        {onOpenSetting && <Row icon={<Icon.swap width="24" />} title="Fresh start" sub={(db.fresh_start ? 'Line drawn ' + fmtShortDay(db.fresh_start) : 'Draw a line at today and set up again') + ' \u00b7 nothing is deleted'} onClick={() => onOpenSetting('freshstart')} />}
+        {onOpenSetting && <Row icon={<Icon.swap width="24" />} title="Fresh start" sub={db.fresh_start ? 'Line drawn ' + fmtShortDay(db.fresh_start) : 'Nothing is deleted'} onClick={() => onOpenSetting('freshstart')} />}
       </Section>
 
       {open === 'energy' && <Sheet title="Energy" onClose={() => setOpen(null)}>
@@ -19888,7 +19894,7 @@ function planRows(db) {
   const setBy = lastTarget && lastTarget.source === 'manual' ? 'set by you' : 'set by Macrosaurus';
   return [
       { key: 'goal', label: 'Goal', status: goalStatusLine(p, db.paused, db.phase), kw: 'goal lose weight loss fat cut maintain gain bulk rate pace speed target weight faster slower kg per week' },
-      { key: 'macros', label: 'Calories & macros', status: (base.kcal != null ? Math.round(base.kcal) + ' kcal' : 'not set') + ' · ' + setBy, kw: 'calories macros protein carbs fat kcal targets custom own numbers' },
+      { key: 'macros', label: 'Calories & macros', status: (base.kcal != null ? Math.round(base.kcal).toLocaleString('en-GB') + ' kcal' : 'not set') + ' · ' + setBy, kw: 'calories macros protein carbs fat kcal targets custom own numbers' },
       { key: 'coaching', label: 'Coaching', status: mode.l + ' · ' + (p.program_mode === 'manual' ? 'your macros never change on their own' : p.program_mode === 'collaborative' ? 'suggests a change at each check-in' : 'adjusts at each check-in'), kw: 'coaching coached approve manual adapt adjust automatic' },
       { key: 'weekly', label: 'Weekly shape', status: weeklyShapeSummary(cyc) + ' · evening out ' + (carry.enabled ? 'on' : 'off')
         // A running or imminent window is the reason this row's numbers won't match what you're eating.

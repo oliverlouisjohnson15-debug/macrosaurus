@@ -70,16 +70,17 @@ test('the macros are drawn in the ink colours that read on the page, never the o
   } finally { r.unmount(); }
 });
 
-test('an empty meal keeps its dash and gains no P0 C0 F0', () => {
-  // An empty meal is an invitation, not a report. Zeroed macros are that same lazy placeholder the
-  // dash exists to avoid, three times over.
+test('an empty meal shows no total at all: no dash, no P0 C0 F0', () => {
+  // An empty meal is an invitation, not a report. It used to carry a dash in its heading, but the
+  // "Nothing yet" line under it already says so, and DESIGN.md Page rules 4 says each idea once
+  // (design-plans/44). Zeroed macros would be the same placeholder three times over.
   const db = account();
   const r = foodLog(db);
   try {
     const lunch = mealHeads(r)[1];
     assert.ok(lunch, 'Lunch should be on the day even with nothing in it');
     const txt = lunch.textContent.replace(/\s+/g, ' ');
-    assert.ok(txt.indexOf('–') !== -1, 'an empty meal should keep its dash: ' + txt);
+    assert.ok(txt.indexOf('–') === -1, 'an empty meal should not repeat "Nothing yet" as a dash: ' + txt);
     assert.ok(!/P\s*0/.test(txt), 'an empty meal should not report zeroed macros: ' + txt);
   } finally { r.unmount(); }
 });

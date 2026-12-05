@@ -1,0 +1,59 @@
+// design-plans/44-tab-roots: the four tab roots against DESIGN.md Page rules and the content budget.
+const { test } = require('node:test');
+const assert = require('node:assert');
+const { app, mount } = require('./helpers/app.js');
+
+const A = app();
+const today = A.Store.todayISO();
+const shift = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+function account() {
+  const db = A.Store.migrate({
+    profile: { sex: 'male', age: 32, heightCm: 178, weightKg: 84, weight_unit: 'kg', activityLevel: 'moderate', goalType: 'cut', rateKgPerWeek: 0.5, checkinDay: 1 },
+    targets: [{ id: 't1', user_id: 'u', effective_date: shift(today, -30), kcal: 2236, protein_g: 170, carbs_g: 230, fat_g: 70 }],
+    weight_entries: [0, 1, 2, 3].map(i => ({ id: 'w' + i, date: shift(today, -i * 2), scale_weight: 84 - i * 0.2 })),
+    checkins: [{ date: shift(today, -5), weightKg: 84, onTrack: true, adhered: true, days: 7, weeklyChangeKg: -0.5, deltaKcal: 0 }],
+    last_checkin: shift(today, -5),
+  });
+  return db;
+}
+
+function progress(db, opened) {
+  return mount(A.Goals, { db, update: (fn) => fn(db), showToast() {}, onCheckIn() {}, onWeigh() {}, onOpenSetting: (k) => opened.push(k) });
+}
+
+test('Progress: three sections, none over four rows (content budget)', () => {
+  const r = progress(account(), []);
+  try {
+    const sections = Array.from(r.host.querySelectorAll('section'));
+    const titled = sections.map(s => ({ t: (s.querySelector('h2') || {}).textContent, n: s.querySelectorAll('.ms-rows > *').length })).filter(x => x.t);
+    for (const t of ['Your plan', 'Check-ins', 'More']) assert.ok(titled.some(x => x.t === t), 'missing section ' + t + ': ' + JSON.stringify(titled));
+    for (const x of titled) assert.ok(x.n <= 4, x.t + ' has ' + x.n + ' rows, budget is 4');
+  } finally { r.unmount(); }
+});
+
+test('Progress: the check-in schedule is the section link, not a row repeating the rows under it', () => {
+  const opened = [];
+  const r = progress(account(), opened);
+  try {
+    assert.ok(!r.has('Check-ins & weigh-ins'), 'the schedule row should be gone: ' + r.text.slice(0, 400));
+    r.click('Schedule');
+    assert.deepStrictEqual(opened, ['checkins']);
+  } finally { r.unmount(); }
+});
+
+test('Progress: the macros row groups its thousands like every other kcal figure', () => {
+  const r = progress(account(), []);
+  try { assert.ok(r.has('2,236 kcal'), r.text.slice(0, 600)); } finally { r.unmount(); }
+});
+
+test('Today: the hero speaks its value, and fibre reads "to go" as it does on Food', () => {
+  const et = { eff: { kcal: 2236, protein_g: 170, carbs_g: 230, fat_g: 70 } };
+  const tot = { kcal: 1135, protein: 114, carbs: 123, fat: 22, fiber: 20 };
+  const r = mount(A.TodayHero, { et, tot, onDetails() {} });
+  try {
+    const btn = r.host.querySelector('button');
+    assert.strictEqual(btn.getAttribute('aria-label'), '1,101 kcal left. Open today in detail');
+    assert.ok(r.has('g to go'), r.text);
+  } finally { r.unmount(); }
+});
