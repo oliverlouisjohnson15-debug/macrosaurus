@@ -111,3 +111,55 @@ outline weight follows pixelarticons (MIT) so either can fill a gap. It is rende
 One primary job. One hero. At most 3 secondary sections of at most 4 rows, then "All …". At most one
 buddy prompt. At most one sentence of help at rest. No card inside a card. Every control is 44×44
 or larger. Each number appears once per screen. Today and Food both lead with *left*; the Food diary shows eaten as secondary text (36-after-reset/01). See `design-plans/35-reset/01-direction.md` §2.
+
+## Page rules
+
+Added 2026-12-04 with design-plans/42 (Weekly shape is the worked example). The sections above
+set tokens and parts. These rules decide **what goes on a page, and in what order**.
+
+**The feel.** *Simple*: one thing per screen, about a phone and a half long; if a sentence has to
+explain a control, the control is wrong. *Retro in the details*: pixel numbers, notched windows, pip
+meters, the ▶ cursor and the buddy, on top of modern spacing, type and touch. *Scientific but
+friendly*: exact numbers and claims backed by evidence (one ⓘ line can name the source). The buddy
+says it in plain words, cheers you on and never scolds.
+
+**1. Anatomy, in this order.** App bar (back, name, at most one action) → one line of intro, only
+if the name doesn't say it → **the hero**: the page's subject drawn as itself and editable in place,
+one per screen → starting points (presets as `Row`s, active one ticked) → at most one buddy box (what just happened and why, two lines) → settings that apply now →
+detail or forecast as one row that opens it → secondary features as one row each, with their state
+→ at most one reassurance line at the foot.
+
+**2. Pick the control from the choice.**
+
+| The person is choosing… | Use |
+|---|---|
+| 2–5 named options | `Seg`, each option showing the number it would give |
+| An exact number in fixed steps | Stepper (− value +). Never a slider |
+| On or off | `RowToggle` |
+| A starting point | `Row` with an icon of its result and a tick |
+| One item of a set (a day, a set, a meal) | Tap it in the hero; its editor opens in place, under it |
+| A setting with its own sub-options | A row with its state that opens a sub-page |
+
+**3. Show what the app did on its own.** Anything that moves without being touched shows how much,
+in place ("−201" over a rebalanced day). What you set looks different from what the app set (solid
+vs pale). Name who pays for a trade-off in one sentence with real figures. Price each choice before
+it is made. When a request is capped, say so where it shows, with the reason.
+
+**4. Words.** Each idea said once, next to its control. At most one sentence of help per block: a
+second becomes a row or a sub-page. Neutral about food: high and low, never "cheat", "earned",
+"make up for". Talk about what people see ("your usual week"), not how it's built ("rhythm",
+"window").
+
+**5. Only what applies.** A control appears once there is something for it to act on. Settings for
+the selected thing sit with it. An option that can't be used now stays visible, dimmed, with the
+reason underneath. The page should fit in about two phone screens. Anything longer becomes rows.
+
+**6. Behaviour.** Learn what the feature must *do* from the best apps in the field before drawing
+it. Hold the thing people care about fixed and say so (the week's total: "always"). Let them pin
+what they don't want moved (keep a day steady). Undo instead of confirm: every change says what it
+did, with an Undo. Refuse a choice the data can't take before it is made, never after.
+
+**7. Before a page ships.** Draw every state: empty, one, many, capped, away or paused, and a day
+already eaten. Check at 390 px in both themes, measuring targets and contrast rather than
+eyeballing them. Every control has a spoken name with its value ("Every Saturday: very high,
+2,906 kcal").

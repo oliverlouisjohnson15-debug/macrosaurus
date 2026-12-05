@@ -70,15 +70,15 @@ test('a level only counts on a day that leans that way, so old plans read as the
 
 test('setDayLevel writes the lists and only the levels that are two steps out', () => {
   const c = A.setDayLevel({ enabled: true, highDays: [5], lowDays: [] }, 6, 2);
-  assert.deepStrictEqual(J(c), { enabled: true, followTraining: false, highDays: [5, 6], lowDays: [], levels: { 6: 2 } });
+  assert.deepStrictEqual(J(c), { enabled: true, followTraining: false, highDays: [5, 6], lowDays: [], levels: { 6: 2 }, flex: true });
   const back = A.setDayLevel(c, 6, 1);
-  assert.deepStrictEqual(J(back), { enabled: true, followTraining: false, highDays: [5, 6], lowDays: [] }, 'no levels key once nothing is very anything');
+  assert.deepStrictEqual(J(back), { enabled: true, followTraining: false, highDays: [5, 6], lowDays: [], flex: true }, 'no levels key once nothing is very anything');
   assert.deepStrictEqual(J(A.setDayLevel(c, 0, -2)).levels, { 0: -2, 6: 2 });
   assert.strictEqual(A.setDayLevel(c, 6, 0).levels, undefined);
 });
 
 test('presets with a very high day are recognised, and a hand edit is Custom', () => {
-  assert.strictEqual(A.activePresetOf({ enabled: true, highDays: [6], lowDays: [], levels: { 6: 2 } }), 'bigsat');
+  assert.strictEqual(A.activePresetOf({ enabled: true, highDays: [6], lowDays: [0], levels: { 6: 2, 0: -2 } }), 'satSun');
   assert.strictEqual(A.activePresetOf({ enabled: true, highDays: [5, 6], lowDays: [], levels: { 6: 2 } }), 'friSat');
   assert.strictEqual(A.activePresetOf({ enabled: true, highDays: [6], lowDays: [] }), 'custom');
   assert.strictEqual(A.weeklyShapeSummary({ enabled: true, highDays: [5, 6], lowDays: [0], levels: { 6: 2, 0: -2 }, deltaPct: 0.15 }),
@@ -112,7 +112,8 @@ test('the screen prices every step for the picked day and shows the very-high si
   db.last_checkin = today;
   const r = render(A.WeeklyShapeScreen, { db, update() {}, onBack() {}, onOpen() {} });
   assert.ok(/, very high day, 2600 kcal/.test(r.html), 'Saturday is very high at 2600: ' + r.text.slice(0, 400));
-  assert.ok(/Very-high-day boost: \+30%/.test(r.text), r.text.slice(0, 1200));
+  assert.ok(/Very-high-day boost[\s\S]{0,120}\+30%/.test(r.text), 'a plan saved before flex keeps its size controls: ' + r.text.slice(0, 1600));
+  assert.ok(/Every Saturday: very high, 2,600 kcal/.test(r.html), 'the usual-week chart names each column');
   assert.ok(/Friday 300 and Saturday 600 kcal up/.test(r.text), 'each high day named with its own figure: ' + r.text.slice(0, 1400));
-  assert.ok(/aria-pressed="true"[^>]*>(?:(?!<\/button>).)*Fri high, Sat very high/.test(r.html), 'the preset is lit');
+  assert.ok(/aria-pressed="true"[^>]*>(?:(?!<\/button>).)*Fri up, Sat big/.test(r.html), 'the preset is lit');
 });

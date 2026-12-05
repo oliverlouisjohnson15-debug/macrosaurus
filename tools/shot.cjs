@@ -1,0 +1,30 @@
+// Screenshot the built app (index.html) at 390px in ?demo, after a list of taps.
+//   node tools/shot.cjs out.png 'Progress|^Weekly shape|^Fri up, Sat big' [dark]
+// Each tap is a regex matched against a button's text or aria-label; '|' separates taps, so a tap
+// can't contain '|'. Prints whether each tap landed, then the page's first text.
+// Fixed overlays (toasts, nav) are hidden so a full-page shot reads cleanly.
+const path = require('path');
+const { chromium } = require('playwright');
+(async () => {
+  const [out, taps, ...flags] = process.argv.slice(2);
+  const file = path.resolve(__dirname, '..', 'index.html');
+  const b = await chromium.launch();
+  const p = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2,
+    colorScheme: flags.includes('dark') ? 'dark' : 'light' });
+  p.on('pageerror', e => console.log('PAGE ERROR', e.message));
+  await p.goto('file://' + file + '?demo', { waitUntil: 'load' });
+  await p.waitForTimeout(2500);
+  const click = (rx) => p.evaluate(s => {
+    const r = new RegExp(s);
+    const el = [...document.querySelectorAll('button,[role=button],[role=radio],[role=switch]')]
+      .find(x => r.test(x.textContent.trim()) || r.test(x.getAttribute('aria-label') || ''));
+    if (el) { el.click(); return true; } return false;
+  }, rx);
+  for (let i = 0; i < 6; i++) { await click('^(Maybe later|Nice one|Not now|Skip)$'); await p.waitForTimeout(300); }
+  for (const s of (taps || '').split('|').filter(Boolean)) { console.log(s, await click(s)); await p.waitForTimeout(600); }
+  await p.addStyleTag({ content: '.fixed, nav { display: none !important }' });
+  await p.waitForTimeout(300);
+  await p.screenshot({ path: out, fullPage: true });
+  console.log((await p.evaluate(() => document.body.innerText)).slice(0, 400));
+  await b.close();
+})();
