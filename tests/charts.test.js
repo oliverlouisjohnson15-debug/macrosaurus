@@ -149,3 +149,57 @@ test('DayBars: every day is a button that reads out in the strip, against your g
     assert.ok(/Within your usual\./.test(strip()));
   } finally { r.unmount(); }
 });
+
+// After Renpho (the user's reference): 3M plots weeks and 1Y months, the line's ends carry their
+// figures, you step back a period at a time, and four tiles sit under the plot.
+const yearOfWeighIns = () => {
+  const rows = [];
+  for (let ago = 364; ago >= 0; ago -= 2) rows.push({ id: 'w' + ago, user_id: 'u', date: sh(-ago), scale_weight: +(92 - (364 - ago) * 0.025).toFixed(1) });
+  return rows;
+};
+
+test('bucketPoints: a week or a month becomes one averaged point on its last weigh-in', () => {
+  const pts = [0, 1, 2, 7, 8].map(i => ({ date: A.shiftISO('2026-11-02', i), value: 80 + i }));  // 2 Nov is a Monday
+  const wk = A.bucketPoints(pts, null, 'week');
+  assert.strictEqual(wk.length, 2);
+  assert.strictEqual(wk[0].value, 81); assert.strictEqual(wk[0].n, 3); assert.strictEqual(wk[0].date, '2026-11-04'); assert.strictEqual(wk[0].key, '2026-11-02');
+  assert.strictEqual(wk[1].value, 87.5);
+  assert.strictEqual(A.bucketPoints(pts, null, 'month').length, 1);
+  assert.deepStrictEqual([...A.niceTicks(82.1, 89.7, 4).ticks], [84, 86, 88]);
+});
+
+test('LineChart by month: the ends are labelled, and a tap reads the month', () => {
+  const pts = Array.from({ length: 120 }, (_, i) => ({ date: A.shiftISO('2026-08-01', i), value: 90 - i * 0.05 }));
+  const r = mount(A.LineChart, { points: pts, trend: pts, color: 'var(--weight)', decimals: 1, unitLabel: 'kg', bucket: 'month' });
+  try {
+    const svg = r.host.querySelector('svg[role="img"]');
+    assert.strictEqual(svg.querySelectorAll('rect[fill="var(--card)"]').length, 4, 'four months, four squares');
+    const labels = [...svg.querySelectorAll('text[font-weight="700"]')].map(t => t.textContent);
+    assert.deepStrictEqual(labels.slice(0, 2), ['89.3', '84.7'], 'August and November averages, on the line');
+    assert.ok(/Each square is a month's average/.test(r.host.querySelector('.ms-chart-strip').textContent));
+    const { act } = require('react');
+    act(() => { svg.dispatchEvent(new A.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); });
+    act(() => { svg.dispatchEvent(new A.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); });
+    const strip = r.host.querySelector('.ms-chart-strip').textContent;
+    assert.ok(/October 2026/.test(strip) && /kg average/.test(strip) && /31 weigh-ins\./.test(strip) && /−1\.[45] kg since then\./.test(strip), strip);
+  } finally { r.unmount(); }
+});
+
+test('Progress: step back a whole period, and the tiles give pace, change, high and low', () => {
+  const db = account({ weight_entries: yearOfWeighIns() });
+  const r = mount(A.ProgressHero, { db });
+  try {
+    const before = () => r.host.querySelector('button[aria-label="The 3 months before"]');
+    const after = () => r.host.querySelector('button[aria-label="The next 3 months"]');
+    assert.ok(before() && !before().disabled && after().disabled, "today's period: back, not forward");
+    assert.ok(r.has('past 3 months'));
+    assert.ok(r.host.querySelector('[aria-label^="Highest, "]') && r.host.querySelector('[aria-label^="Lowest, "]'));
+    const low = r.host.querySelector('[aria-label^="Lowest, "]').getAttribute('aria-label');
+    r.clickEl(before());
+    assert.ok(!r.has('past 3 months') && / – /.test(r.text), 'the header names the dates');
+    assert.ok(!after().disabled);
+    assert.notStrictEqual(r.host.querySelector('[aria-label^="Lowest, "]').getAttribute('aria-label'), low, 'the tiles follow the period');
+    r.clickEl(r.host.querySelector('[role="radio"]'));      // a new range starts at today again
+    assert.ok(r.has('past week'));
+  } finally { r.unmount(); }
+});
