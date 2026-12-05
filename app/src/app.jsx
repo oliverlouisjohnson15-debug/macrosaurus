@@ -8459,6 +8459,115 @@ function rangePrices(db, today) {
   }
   return out;
 }
+/* 45-charts: INTAKE OVER TIME. The days of the last week, or the last four weeks as daily averages,
+   against the target each day actually had (weekly shape and carryover move it, so it is a tick per
+   bar, not one line). A day with nothing logged is a gap, never a zero (the fibreWeek rule), and
+   today is pale while it is still going. Returns null with fewer than two logged days. */
+function intakeSeries(db, view, today) {
+  today = today || Store.todayISO();
+  const day = (d) => {
+    const ents = entriesOn(db, d);
+    const et = effectiveTarget(db, d);
+    const tg = et && et.eff ? et.eff : null;
+    if (!ents.length) return { date: d, kcal: null, target: tg ? Math.round(tg.kcal) : null, protein: null, proteinTarget: tg ? Math.round(tg.protein_g) : null, live: d === today };
+    const m = sumMacros(ents);
+    return { date: d, kcal: Math.round(m.kcal), target: tg ? Math.round(tg.kcal) : null, protein: Math.round(m.protein), proteinTarget: tg ? Math.round(tg.protein_g) : null, live: d === today };
+  };
+  const hit = (x) => x.kcal != null && x.proteinTarget > 0 && x.protein >= x.proteinTarget;
+  let bars;
+  if (view === 'month') {
+    bars = [3, 2, 1, 0].map(w => {
+      const days = Array.from({ length: 7 }, (_, i) => day(shiftISO(today, -(w * 7 + 6 - i))));
+      const done = days.filter(x => x.kcal != null && !x.live);
+      const avg = (k) => done.length ? Math.round(done.reduce((a, x) => a + (x[k] || 0), 0) / done.length) : null;
+      return { date: days[0].date, end: days[6].date, kcal: avg('kcal'), target: avg('target'), logged: done.length, hits: done.filter(hit).length, live: false, week: true };
+    });
+  } else {
+    bars = Array.from({ length: 7 }, (_, i) => day(shiftISO(today, -(6 - i)))).map(x => Object.assign(x, { hit: hit(x) }));
+  }
+  const days = view === 'month' ? bars.filter(b => b.kcal != null) : bars.filter(b => b.kcal != null && !b.live);
+  const loggedDays = view === 'month' ? bars.reduce((a, b) => a + b.logged, 0) : days.length;
+  if (loggedDays < 2) return null;
+  const avg = Math.round(days.reduce((a, b) => a + b.kcal, 0) / days.length);
+  const withT = days.filter(b => b.target != null);
+  const avgTarget = withT.length ? Math.round(withT.reduce((a, b) => a + b.target, 0) / withT.length) : null;
+  const hits = view === 'month' ? bars.reduce((a, b) => a + b.hits, 0) : days.filter(b => b.hit).length;
+  const logged = view === 'month' ? bars.reduce((a, b) => a + b.logged, 0) : days.length;
+  return { bars, avg, avgTarget, hits, logged };
+}
+function IntakeChart({ db }) {
+  const today = Store.todayISO();
+  const [view, setView] = useState('week');
+  const [sel, setSel] = useState(null);
+  const wk = intakeSeries(db, 'week', today), mo = intakeSeries(db, 'month', today);
+  if (!wk && !mo) return null;
+  const cur = (view === 'month' ? mo : wk) || wk || mo;
+  const v = cur === mo ? 'month' : 'week';
+  const fmt = (n) => Math.round(n).toLocaleString('en-GB');
+  const W = 320, H = 150, X0 = 30, X1 = W - 4, T = 8, B = H - 2;
+  const hi = Math.max(1000, ...cur.bars.map(b => Math.max(b.kcal || 0, b.target || 0))) * 1.12;
+  const Y = (k) => B - (k / hi) * (B - T);
+  const n = cur.bars.length, slot = (X1 - X0) / n, bw = Math.min(28, slot - 10);
+  const step = hi > 3500 ? 2000 : 1000, grid = []; for (let g = step; g < hi; g += step) grid.push(g);
+  const diff = cur.avgTarget != null ? cur.avg - cur.avgTarget : null;
+  const s = sel != null ? cur.bars[sel] : null;
+  const label = (b) => v === 'month' ? (b.end >= today ? 'This wk' : fmtShortDay(b.date)) : (b.live ? 'Today' : new Date(b.date + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short' }));
+  // Priced with each view's average (pixel figures stay ungrouped: Silkscreen's comma reads as a
+  // decimal point). Four weeks that hold no more logged days than this week add nothing: dimmed.
+  const moSame = !!(wk && mo && mo.logged <= wk.logged);
+  const opts = [wk && { v: 'week', l: 'This week', price: String(wk.avg), aria: 'This week, ' + fmt(wk.avg) + ' kcal a day' },
+    mo && { v: 'month', l: '4 weeks', price: String(mo.avg), off: moSame && v !== 'month', aria: '4 weeks, ' + fmt(mo.avg) + ' kcal a day' + (moSame ? ', the same days as this week' : '') }].filter(Boolean);
+  return (
+    <section className="ms-chart" aria-label="Am I eating to plan?">
+      <div className="px-4 pt-3">
+        <h2 className="text-[15px]" style={{ fontWeight: 700 }}>Am I eating to plan?</h2>
+        <div className="flex items-baseline gap-2 mt-1.5">
+          <span className="num text-[30px] leading-none">{cur.avg}</span>
+          <span className="text-[13px]" style={{ color: 'var(--muted)', fontWeight: 600 }}>kcal a day{v === 'week' ? ', days done this week' : ', last 4 weeks'}</span>
+        </div>
+        <p className="text-[13px] mt-1 mb-2.5 leading-snug" style={{ color: 'var(--text2)' }}>
+          {diff == null ? 'No target to measure against yet.' : Math.abs(diff) <= Math.max(50, cur.avgTarget * 0.03) ? 'On target, give or take ' + Math.abs(diff) + '.' : fmt(Math.abs(diff)) + (diff > 0 ? ' over' : ' under') + ' your targets on average.'}
+          {' '}Protein hit on {cur.hits} of {cur.logged} day{cur.logged === 1 ? '' : 's'}.
+        </p>
+        {opts.length > 1 && <div className="mb-3"><Seg value={v} onChange={(x) => { setView(x); setSel(null); }} options={opts} />
+          {moSame && v !== 'month' && <div className="text-[12px] mt-1" style={{ color: 'var(--muted)' }}>4 weeks shows nothing more until there are logged days before this week.</div>}</div>}
+      </div>
+      <div className="relative mx-2" style={{ height: H }}>
+        <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" aria-hidden="true" shapeRendering="crispEdges" className="absolute inset-0">
+          {grid.map(g => <g key={g}><line x1={X0} x2={X1} y1={Y(g)} y2={Y(g)} stroke="var(--hairline)" strokeWidth="1" /></g>)}
+          {cur.bars.map((b, i) => {
+            const x = X0 + slot * i + (slot - bw) / 2;
+            return <g key={i}>
+              {sel === i && <rect x={X0 + slot * i + 1} y={T - 6} width={slot - 2} height={B - T + 6} fill="var(--sunk)" />}
+              {b.kcal != null ? <rect x={x} y={Y(b.kcal)} width={bw} height={B - Y(b.kcal)} fill={b.live ? 'var(--cal-soft, #a8cfc4)' : 'var(--cal)'} />
+                : <rect x={x + 1} y={B - 10} width={bw - 2} height={9} fill="none" stroke="var(--hairline-strong)" strokeWidth="2" strokeDasharray="3 2" />}
+              {(v === 'week' ? b.hit : false) && <rect x={x + bw / 2 - 3} y={Y(b.kcal) + 4} width="6" height="6" fill="var(--card)" />}
+              {b.target != null && <line x1={x - 4} x2={x + bw + 4} y1={Y(b.target)} y2={Y(b.target)} stroke="var(--good-ink)" strokeWidth="2" strokeDasharray="3 2" />}
+            </g>;
+          })}
+          <line x1={X0} x2={X1} y1={B} y2={B} stroke="var(--border)" strokeWidth="2" />
+        </svg>
+        {grid.map(g => <span key={g} className="absolute text-[11px]" style={{ left: 0, top: Y(g) - 8, width: 24, textAlign: 'right', color: 'var(--muted)' }}>{g / 1000}k</span>)}
+        <div className="absolute flex" style={{ left: (X0 / W * 100) + '%', right: ((W - X1) / W * 100) + '%', top: 0, bottom: 0 }}>
+          {cur.bars.map((b, i) => <button key={i} type="button" onClick={() => setSel(sel === i ? null : i)} aria-pressed={sel === i}
+            aria-label={label(b) + ', ' + (b.kcal == null ? 'nothing logged' : fmt(b.kcal) + ' kcal' + (b.target != null ? ' of ' + fmt(b.target) : ''))}
+            className="flex-1 min-w-0 h-full" />)}
+        </div>
+      </div>
+      <div className="flex mx-2 mt-1" style={{ paddingLeft: (X0 / W * 100) + '%', paddingRight: ((W - X1) / W * 100) + '%' }}>
+        {cur.bars.map((b, i) => <span key={i} className="flex-1 min-w-0 text-center text-[12px] truncate" style={{ color: sel === i ? 'var(--text)' : 'var(--muted)', fontWeight: sel === i ? 700 : 400 }}>{label(b)}</span>)}
+      </div>
+      {s ? <ChartStrip title={v === 'month' ? 'Week of ' + fmtShortDay(s.date) : fmtDayShort(s.date)} fig={s.kcal == null ? null : fmt(s.kcal)} unit={v === 'month' ? 'kcal a day' : 'kcal'}>
+        {s.kcal == null ? 'Nothing logged, so it counts for nothing either way.'
+          : s.live ? 'Still going: ' + fmt(Math.max(0, (s.target || 0) - s.kcal)) + ' left of ' + fmt(s.target || 0) + '.'
+          : (s.target != null ? fmt(Math.abs(s.kcal - s.target)) + (s.kcal > s.target ? ' over ' : ' under ') + (v === 'month' ? 'an average target of ' : 'that day’s ') + fmt(s.target) + '. ' : '')
+            + (v === 'month' ? 'Protein hit on ' + s.hits + ' of ' + s.logged + ' logged days.' : 'Protein ' + s.protein + ' of ' + s.proteinTarget + ' g' + (s.hit ? ', hit.' : '.'))}
+      </ChartStrip> : <ChartStrip>
+        Dashes are each {v === 'month' ? 'week’s average' : 'day’s'} target{v === 'week' ? '; a white square is a protein hit, and today is pale until it’s done' : ''}. Tap a bar to read it.
+      </ChartStrip>}
+    </section>
+  );
+}
 function ProgressHero({ db }) {
   const v = progressVerdict(db);
   const unit = (db.profile || {}).weight_unit;
@@ -17997,6 +18106,7 @@ function Goals({ db, update, showToast, onCheckIn, onWeigh, onOpenSetting, onBac
 
       {/* THE ANSWER AND THE EVIDENCE, in one hero. */}
       <ProgressHero db={db} />
+      <IntakeChart db={db} />
 
       {/* WHAT THE PLAN IS SET TO, on the page that says how it is going. Each row opens the same
           screen it always did, and its back comes here. Three groups of at most four rows (DESIGN.md

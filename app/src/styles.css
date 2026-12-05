@@ -785,3 +785,8 @@ input[type="range"] { min-height: 44px; accent-color: var(--accent); }
 .theme-dark .ms-chart-strip { border-top-color: var(--hairline-strong); }
 svg[role="img"][tabindex]:focus:not(:focus-visible) { outline: none; }
 svg[role="img"][tabindex]:focus-visible { outline: 3px solid var(--cursor, var(--link)); outline-offset: 2px; }
+/* 45-charts: a chart's window - the 2px notched ring the start menu uses, so only the hero is heavier. */
+.ms-chart { background: var(--card); margin: 2px 2px 26px; box-shadow: 0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border); }
+.ms-chart .ms-chart-strip { margin-top: 10px; }
+:root { --cal-soft: #a8cfc4; }
+.theme-dark { --cal-soft: rgba(61,255,98,0.35); }
