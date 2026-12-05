@@ -4959,11 +4959,17 @@ function ConfirmDialog({ title, body, confirmLabel = 'Delete', confirmKind = 'da
 function Seg({ value, options, onChange }) {
   // 35-reset: one segmented window (DESIGN.md, Seg). The chosen segment is filled ink on paper and
   // neon after dark; the rest are plain. Settings choosers and lens switches are now the same control.
+  // An option can carry a price (`price`, a pixel figure under its label: what choosing it gives) and
+  // can be `off` (dimmed, still announced, with `why` in its label; the caller says why under the Seg).
   return (<div className="flex gap-[3px] p-[3px] m-[2px]" role="radiogroup" style={{ background: 'var(--card)', boxShadow: '0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border)' }}>
     {options.map(o => (
-      <button key={o.v} onClick={() => onChange(o.v)} role="radio" aria-checked={value === o.v}
-        className="flex-1 px-1 text-[13px] flex items-center justify-center gap-1.5"
-        style={{ minHeight: 44, fontWeight: 600, background: value === o.v ? 'var(--seg-on)' : 'transparent', color: value === o.v ? 'var(--seg-on-text)' : 'var(--muted)' }}>{o.l}</button>
+      <button key={o.v} onClick={() => { if (!o.off) onChange(o.v); }} role="radio" aria-checked={value === o.v}
+        aria-disabled={o.off ? 'true' : undefined} aria-label={o.aria || (o.off && o.why ? o.l + ', ' + o.why : undefined)}
+        className={'flex-1 min-w-0 px-1 text-[13px] flex items-center justify-center ' + (o.price != null ? 'flex-col gap-0.5' : 'gap-1.5')}
+        style={{ minHeight: o.price != null ? 52 : 44, fontWeight: 600, opacity: o.off ? 0.45 : 1, background: value === o.v ? 'var(--seg-on)' : 'transparent', color: value === o.v ? 'var(--seg-on-text)' : 'var(--muted)' }}>
+        <span>{o.l}</span>
+        {o.price != null && <span className="num text-[11px] leading-none" style={{ color: value === o.v ? 'var(--seg-on-text)' : 'var(--text)' }}>{o.price}</span>}
+      </button>
     ))}
   </div>);
 }
@@ -8396,6 +8402,23 @@ function milestoneLadder(v) {
    and the chart that all three are read off. It replaces two panels that told the same story twice
    (a buddy paragraph and a chart card), and the weigh-in log, energy and coach history moved one tap
    down into the rows under it. */
+/* The trend's change over each Progress range, in kg (null: fewer than two weigh-ins in it), and
+   whether the range adds anything: one that reaches back past the first weigh-in shows no more than
+   the smallest range that already covers it (`same`). The trend, not the scale, so one salty day
+   does not price a month. */
+function rangePrices(db, today) {
+  const ws = (db.weight_entries || []).filter(e => e.scale_weight != null).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const val = (e) => +(e.trend_weight != null ? e.trend_weight : e.scale_weight);
+  const out = { first: ws.length ? ws[0].date : null };
+  let covered = false;
+  for (const r of [30, 90, 180, 365, 'all']) {
+    const from = r === 'all' ? '' : shiftISO(today, -r);
+    const inR = ws.filter(e => e.date >= from && e.date <= today);
+    out[r] = { kg: inR.length >= 2 ? +(val(inR[inR.length - 1]) - val(inR[0])).toFixed(1) : null, same: covered };
+    if (ws.length && ws[0].date >= from) covered = true;
+  }
+  return out;
+}
 function ProgressHero({ db }) {
   const v = progressVerdict(db);
   const unit = (db.profile || {}).weight_unit;
@@ -8406,12 +8429,26 @@ function ProgressHero({ db }) {
   const metrics = [{ v: 'weight', l: 'Weight' }].concat(hasBf ? [{ v: 'bodyfat', l: 'Body fat' }, { v: 'lean', l: 'Lean' }] : []);
   const RANGES = [{ v: 30, l: '1M' }, { v: 90, l: '3M' }, { v: 180, l: '6M' }, { v: 365, l: '1Y' }, { v: 'all', l: 'All' }];
   const RANGE_WORDS = { 30: 'past month', 90: 'past 3 months', 180: 'past 6 months', 365: 'past year', all: 'all time' };
+  // 44-tab-roots: each range is priced with what it shows you - the trend's change over it - and a
+  // range with fewer than two weigh-ins in it is dimmed, with the reason said once under the control.
   const tone = v ? v.tone : 'none';
   const ink = tone === 'good' ? 'var(--good-ink)' : tone === 'warn' ? 'var(--fat-ink)' : tone === 'bad' ? 'var(--danger-ink)' : 'var(--muted)';
   const lb = unit === 'st_lb';
   const rateNum = (kg) => (kg < 0 ? '−' : kg > 0 ? '+' : '') + (lb ? (Math.abs(kg) * 2.20462).toFixed(1) : Math.abs(kg).toFixed(1));
   const last = (db.weight_entries || []).filter(e => e.scale_weight != null).sort((x, y) => (x.date < y.date ? 1 : -1))[0];
   const nowKg = v ? v.nowKg : last ? (last.trend_weight != null ? last.trend_weight : last.scale_weight) : null;
+  const priced = metric === 'weight' ? rangePrices(db, today) : {};
+  const rangeOpts = RANGES.map(o => { const pr = priced[o.v]; if (!pr) return o;
+    const why = pr.kg == null ? 'not enough weigh-ins yet' : pr.same ? 'the same as a shorter range' : null;
+    return Object.assign({}, o, {
+      price: pr.kg == null ? '–' : rateNum(pr.kg),
+      off: !!why && o.v !== range,
+      aria: o.l + ', ' + (pr.kg == null ? '' : rateNum(pr.kg) + (lb ? ' lb' : ' kg')) + (why ? (pr.kg == null ? '' : ', ') + why : ''),
+    }); });
+  const dimmed = rangeOpts.filter(o => o.off);
+  const dimNote = !dimmed.length ? null : dimmed.every(o => priced[o.v].kg == null)
+    ? 'Two weigh-ins price a range.'
+    : 'Your weigh-ins start ' + fmtShortDay(priced.first) + ', so ' + dimmed.filter(o => priced[o.v].kg != null).map(o => o.l).join(', ').replace(/, ([^,]*)$/, ' and $1') + ' show nothing more yet.';
   const lad = milestoneLadder(v);
   // Only when the news is bad, and only the most likely cause.
   const why = (() => {
@@ -8474,9 +8511,10 @@ function ProgressHero({ db }) {
       </div>
       <div className="px-4 pb-1">
         <div className="flex items-center gap-2 mb-2">
-          <div className="flex-1 min-w-0"><Seg value={range} onChange={setRange} options={RANGES} /></div>
+          <div className="flex-1 min-w-0"><Seg value={range} onChange={setRange} options={rangeOpts} /></div>
           {metrics.length > 1 && <Dropdown compact value={metric} onChange={setMetric} options={metrics} />}
         </div>
+        {dimNote && <div className="text-[12px] -mt-1 mb-2 leading-snug" style={{ color: 'var(--muted)' }}>{dimNote}</div>}
         <TrendCard db={db} tab={metric} range={range} bare
           header={<span className="text-[12px]" style={{ color: 'var(--muted)' }}>{RANGE_WORDS[range]}</span>} />
       </div>

@@ -85,3 +85,24 @@ test('Today: tapping a macro opens it in place, with where most of it came from 
     assert.ok(r.has('Most from Porridge, 7 g.'), r.text);
   } finally { r.unmount(); }
 });
+
+test('Progress: each range is priced by the trend over it, and one past the first weigh-in is dimmed', () => {
+  const db = account(); // weigh-ins over the last 6 days, 83.4 up to 84.0
+  const pr = A.rangePrices(db, today);
+  assert.strictEqual(pr[30].kg, pr[90].kg);
+  assert.ok(pr[30].kg > 0, JSON.stringify(pr));
+  assert.strictEqual(pr[30].same, false);
+  for (const k of [90, 180, 365, 'all']) assert.strictEqual(pr[k].same, true, k + ' adds nothing past 1M');
+  const r = mount(A.ProgressHero, { db });
+  try {
+    const radios = Array.from(r.host.querySelectorAll('[role="radio"]'));
+    const by = (l) => radios.find(b => b.textContent.startsWith(l));
+    assert.ok(/\+0\.\d/.test(by('1M').textContent), by('1M').textContent);
+    assert.strictEqual(by('6M').getAttribute('aria-disabled'), 'true');
+    assert.ok(/the same as a shorter range/.test(by('6M').getAttribute('aria-label')));
+    assert.strictEqual(by('3M').getAttribute('aria-disabled'), null, 'the chosen range is never dimmed');
+    assert.ok(r.has('show nothing more yet'), r.text);
+    r.clickEl(by('6M'));
+    assert.strictEqual(by('6M').getAttribute('aria-checked'), 'false', 'a dimmed range does not take the tap');
+  } finally { r.unmount(); }
+});
