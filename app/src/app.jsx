@@ -5469,6 +5469,20 @@ function HabitGrid({ days, color }) {
    actually put in. Every one of them is drawn on the same axis as the trend, which is the point: the
    week-six bar sits under the segment of line it produced, and "ahead of plan" stops being a claim
    in a sentence and becomes a gap you can see. */
+/* 45-charts: THE READOUT STRIP. The start menu's description strip, at the foot of a chart. It says
+   what the chart means until you tap the plot; then it reads out the point you tapped. Nothing floats
+   over the data, and the readout is a polite live region so it is heard as it changes. */
+function ChartStrip({ title, fig, unit, children, className = '' }) {
+  return (<div role="status" aria-live="polite" className={'ms-chart-strip ' + className}>
+    {(title || fig != null) && <div className="flex items-baseline gap-1.5 text-[13px]" style={{ fontWeight: 700 }}>
+      {title}{fig != null && fig !== '' && <span className="num text-[13px]" style={{ fontWeight: 400 }}>{fig}</span>}
+      {fig != null && fig !== '' && unit ? <span className="text-[12px]" style={{ fontWeight: 600, color: 'var(--muted)' }}>{unit}</span> : null}
+    </div>}
+    {children && <div className="text-[13px] leading-snug">{children}</div>}
+  </div>);
+}
+// The weekday and date the readouts use: "Tue 18 Nov".
+function fmtDayShort(iso) { return new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); }
 function LineChart({ points, trend, color, decimals, unitLabel, goal, plan, project, marks, weekly }) {
   const [sel, setSel] = useState(null);
   const barsH = (weekly && weekly.length) ? 74 : 0;
@@ -5524,17 +5538,35 @@ function LineChart({ points, trend, color, decimals, unitLabel, goal, plan, proj
   const bx = Math.max(2, Math.min(W - boxW - 2, selX - boxW / 2));
   const by = selPt ? (selY < H / 2 ? Math.min(H - padB - boxH, selY + 9) : Math.max(padT, selY - boxH - 9)) : 0;
   // Tap anywhere: select the nearest weigh-in (works at any density); tap empty space to dismiss.
-  function pick(e) {
+  const nearest = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     const sx = ((e.clientX - r.left) / r.width) * W;
     let best = null, bd = Infinity;
     pts.forEach(p => { const d = Math.abs(Xd(p.date) - sx); if (d < bd) { bd = d; best = p; } });
-    setSel(best && bd < 22 ? (sel === best.date ? null : best.date) : null);
+    return best && bd < 22 ? best : null;
+  };
+  // A tap toggles the nearest weigh-in; a drag with a finger or a held mouse scrubs along the line.
+  function pick(e) { const best = nearest(e); setSel(best ? (sel === best.date ? null : best.date) : null); }
+  function scrub(e) { if (!e.buttons && e.pointerType !== 'touch') return; const best = nearest(e); if (best) setSel(best.date); }
+  // Arrow keys walk the weigh-ins, Escape lets go.
+  function key(e) {
+    const i = sel ? pts.findIndex(p => p.date === sel) : -1;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const j = i < 0 ? pts.length - 1 : Math.max(0, Math.min(pts.length - 1, i + (e.key === 'ArrowRight' ? 1 : -1)));
+      setSel(pts[j].date);
+    } else if (e.key === 'Escape') setSel(null);
   }
+  const lastPt = pts[pts.length - 1];
+  const lastTrend = trendPts.length ? trendPts[trendPts.length - 1].value : lastPt.value;
+  const hitISO = projWeeks > 0 && !projClamped ? new Date(t1 + projWeeks * WEEK).toISOString().slice(0, 10) : null;
+  const sgn = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(dec);
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: H, cursor: 'pointer' }} onClick={pick}>
+    <div>
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: H, cursor: 'pointer', touchAction: 'pan-y' }} onClick={pick} onPointerMove={scrub}
+      tabIndex={0} onKeyDown={key} role="img" aria-label={'Chart, ' + fmtd(pts[0].date) + ' to ' + fmtd(lastPt.date) + '. Use the arrow keys to read each weigh-in.'}>
       <defs><linearGradient id={gid} x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={color} stopOpacity="0.22" /><stop offset="100%" stopColor={color} stopOpacity="0" /></linearGradient></defs>
-      {ticks.map((t, i) => { const y = Y(t); return <g key={i}><line x1={padL} y1={y} x2={W - padR} y2={y} stroke="var(--border)" strokeWidth="1" /><text x={2} y={y + 3} fill="var(--muted)" fontSize="11">{t.toFixed(dec)}</text></g>; })}
+      {ticks.map((t, i) => { const y = Y(t); return <g key={i}><line x1={padL} y1={y} x2={W - padR} y2={y} stroke="var(--hairline)" strokeWidth="1" /><text x={2} y={y + 3} fill="var(--muted)" fontSize="11">{t.toFixed(dec)}</text></g>; })}
       {/* The goal, as a line. The meter on the card above says 1.6 of 6.6 kg; this says the same
           thing in the one place where you can see the distance rather than read it. */}
       {/* The forecast half of the axis, tinted so history and guesswork are never confused. */}
@@ -5562,11 +5594,11 @@ function LineChart({ points, trend, color, decimals, unitLabel, goal, plan, proj
         </g>;
       })()}
       <polygon points={area} fill={`url(#${gid})`} />
-      {selPt && <line x1={selX} y1={padT} x2={selX} y2={H - padB} stroke={color} strokeWidth="1" strokeDasharray="2 2" opacity="0.5" />}
+      {selPt && <line x1={selX} y1={padT} x2={selX} y2={H - padB} stroke="var(--link)" strokeWidth="2" />}
       <polyline points={rawStr} fill="none" stroke={color} strokeWidth={useTrend ? 1 : 2} opacity={useTrend ? 0.3 : 1} strokeLinejoin="round" strokeLinecap="round" />
       {trendStr && <polyline points={trendStr} fill="none" stroke={color} strokeWidth={useTrend ? 2 : 1.5} opacity={useTrend ? 1 : 0.4} strokeDasharray={useTrend ? '' : '4 3'} strokeLinejoin="round" strokeLinecap="round" />}
-      {!dense && pts.map((p, i) => <circle key={'m' + i} cx={Xd(p.date)} cy={Y(p.value)} r={sel === p.date ? 3.4 : 2.2} fill={color} />)}
-      {selPt && <circle cx={selX} cy={selY} r="3.4" fill={color} />}
+      {!dense && pts.map((p, i) => <rect key={'m' + i} x={Xd(p.date) - 2} y={Y(p.value) - 2} width="4" height="4" fill={color} />)}
+      {selPt && <rect x={selX - 4} y={selY - 4} width="8" height="8" fill="var(--card)" stroke="var(--border)" strokeWidth="2" />}
       {/* YOUR OWN LINE, carried forward at the rate the verdict just quoted, to the day it meets
           the goal. "About four weeks" becomes a place on the page with a date under it. */}
       {projWeeks > 0 && (() => {
@@ -5615,13 +5647,22 @@ function LineChart({ points, trend, color, decimals, unitLabel, goal, plan, proj
       })()}
       <text x={padL} y={H - 4} fill="var(--muted)" fontSize="11">{fmtd(pts[0].date)}</text>
       <text x={W - padR} y={H - 4} fill="var(--muted)" fontSize="11" textAnchor="end">{fmtd(pts[pts.length - 1].date)}</text>
-      {selPt && <g style={{ pointerEvents: 'none' }}>
-        <rect x={bx} y={by} width={boxW} height={boxH} fill="var(--surface2)" stroke="var(--border)" strokeWidth="2" />
-        <text x={bx + 5} y={by + 12} fill="var(--muted)" fontSize="11">{fmtd(selPt.date)}</text>
-        <text x={bx + 5} y={by + 25} fill="var(--text)" fontSize="11" fontWeight="bold">{(+selPt.value).toFixed(dec)}{suffix}</text>
-        {trendByDate[selPt.date] != null && <text x={bx + 5} y={by + 38} fill="var(--muted)" fontSize="11">trend {(+trendByDate[selPt.date]).toFixed(dec)}</text>}
-      </g>}
     </svg>
+    {/* 45-charts: the readout, under the plot instead of over it. Idle, it says how to read the chart
+        and where the forecast lands; tapped, it reads the weigh-in and what has changed since. */}
+    {selPt ? (() => {
+      const tr = trendByDate[selPt.date];
+      const since = lastTrend - (tr != null ? tr : selPt.value);
+      return <ChartStrip title={fmtDayShort(selPt.date)} fig={(+(tr != null ? tr : selPt.value)).toFixed(dec)} unit={tr != null ? (unitLabel || '') + ' trend' : unitLabel}>
+        {tr != null ? 'Scale said ' + (+selPt.value).toFixed(dec) + ', trend ' + (+tr).toFixed(dec) + '. ' : ''}
+        {selPt.date === lastPt.date ? 'Your latest reading.' : sgn(since) + suffix + ' since then.'}
+        {tr != null && selPt.value - tr >= 0.6 ? ' A heavy morning: mostly water, which the trend reads past.' : ''}
+      </ChartStrip>;
+    })() : <ChartStrip>
+      {trendPts.length >= 2 ? (useTrend ? 'The bold line is your trend, the faint one each weigh-in. ' : 'Squares are weigh-ins, the dashed line your trend. ') : ''}
+      Tap or drag along the line to read any day.{hitISO ? ' Dashed ahead: this pace meets your goal around ' + fmtd(hitISO) + '.' : ''}
+    </ChartStrip>}
+    </div>
   );
 }
 // Signed weight delta in the user's unit (small deltas read better in lb than st/lb).
@@ -5770,7 +5811,6 @@ function TrendCard({ db, tab = 'weight', range = 90, bare, header }) {
           goal={tab === 'weight' && db.profile.goalWeightKg > 0 ? toDisp(db.profile.goalWeightKg) : null}
           plan={plan} project={project} marks={marks} weekly={weekly.filter(w => w.start >= cut)} />;
       })()}
-      <div className="text-[11px] text-[var(--muted)] mt-1 flex items-center gap-3"><span className="inline-flex items-center gap-1"><span style={{ width: 12, height: 2, background: color, opacity: (tab === 'weight' && valid.length > 45) ? 0.3 : 1, display: 'inline-block' }} /> {tab === 'weight' ? 'weight' : 'measured'}</span>{<span className="inline-flex items-center gap-1"><span style={{ width: 12, height: 0, borderTop: `2px ${valid.length > 45 ? 'solid' : 'dashed'} ${color}`, opacity: valid.length > 45 ? 1 : 0.6, display: 'inline-block' }} /> trend{valid.length > 45 ? ' (avg)' : ''}</span>}<span className="ml-auto text-[var(--muted)]">tap a point</span></div>
       {tab === 'weight' && <WeekdayRhythmNote db={db} />}
       </>}
   </>);

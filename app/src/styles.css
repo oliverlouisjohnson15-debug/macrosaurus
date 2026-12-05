@@ -779,3 +779,9 @@ input[type="range"] { min-height: 44px; accent-color: var(--accent); }
 .ms-slot { transition: none; }
 .ms-slot:active { transform: translateY(1px); }
 @media (prefers-reduced-motion: reduce) { .ms-deal, .ms-coin { animation: none; } }
+
+/* 45-charts: the readout strip at a chart's foot (ChartStrip), the start menu's description strip. */
+.ms-chart-strip { margin-top: 8px; padding: 10px 12px 12px; min-height: 44px; background: var(--sunk); border-top: 2px solid var(--border); display: flex; flex-direction: column; justify-content: center; gap: 2px; color: var(--text); }
+.theme-dark .ms-chart-strip { border-top-color: var(--hairline-strong); }
+svg[role="img"][tabindex]:focus:not(:focus-visible) { outline: none; }
+svg[role="img"][tabindex]:focus-visible { outline: 3px solid var(--cursor, var(--link)); outline-offset: 2px; }
