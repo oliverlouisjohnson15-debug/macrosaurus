@@ -5469,140 +5469,172 @@ function HabitGrid({ days, color }) {
    actually put in. Every one of them is drawn on the same axis as the trend, which is the point: the
    week-six bar sits under the segment of line it produced, and "ahead of plan" stops being a claim
    in a sentence and becomes a gap you can see. */
-function LineChart({ points, trend, color, decimals, unitLabel, goal, plan, project, marks, weekly }) {
+/* 45-charts: THE READOUT STRIP. The start menu's description strip, at the foot of a chart. It says
+   what the chart means until you tap the plot; then it reads out the point you tapped. Nothing floats
+   over the data, and the readout is a polite live region so it is heard as it changes. */
+function ChartStrip({ title, fig, unit, children, className = '' }) {
+  return (<div role="status" aria-live="polite" className={'ms-chart-strip ' + className}>
+    {(title || fig != null) && <div className="flex items-baseline gap-1.5 text-[13px]" style={{ fontWeight: 700 }}>
+      {title}{fig != null && fig !== '' && <span className="num text-[13px]" style={{ fontWeight: 400 }}>{fig}</span>}
+      {fig != null && fig !== '' && unit ? <span className="text-[12px]" style={{ fontWeight: 600, color: 'var(--muted)' }}>{unit}</span> : null}
+    </div>}
+    {children && <div className="text-[13px] leading-snug">{children}</div>}
+  </div>);
+}
+// The weekday and date the readouts use: "Tue 18 Nov".
+function fmtDayShort(iso) { return new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); }
+// Round gridlines for a fitted axis: 85, 86, 87 rather than wherever thirds happen to fall.
+function niceTicks(lo, hi, want = 4) {
+  const raw = (hi - lo) / want, mag = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+  const step = [1, 2, 2.5, 5, 10].map(k => k * mag).find(k => k >= raw) || 10 * mag;
+  const out = [];
+  for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(6));
+  return { ticks: out, step };
+}
+// One point per week or month: the average of that bucket's trend (or scale) values, placed on its
+// last weigh-in. A year of daily squares is a smear; twelve months of averages is a shape (45-charts,
+// after Renpho: 3M plots weeks, a year plots months).
+function bucketPoints(points, trend, bucket) {
+  const tBy = {}; (trend || []).forEach(p => { if (p.value != null) tBy[p.date] = p.value; });
+  const key = (d) => {
+    if (bucket === 'month') return d.slice(0, 7);
+    const dt = new Date(d + 'T00:00:00'); const dow = (dt.getDay() + 6) % 7;
+    return shiftISO(d, -dow);
+  };
+  const out = [];
+  (points || []).filter(p => p.value != null).forEach(p => {
+    const k = key(p.date), v = tBy[p.date] != null ? tBy[p.date] : p.value;
+    const last = out[out.length - 1];
+    if (last && last.key === k) { last.sum += v; last.n += 1; last.date = p.date; }
+    else out.push({ key: k, from: p.date, date: p.date, sum: v, n: 1 });
+  });
+  return out.map(b => ({ date: b.date, from: b.from, key: b.key, n: b.n, value: b.sum / b.n }));
+}
+function LineChart({ points, trend, color, decimals, unitLabel, goal, marks, weekly, bucket = 'day' }) {
   const [sel, setSel] = useState(null);
   const barsH = (weekly && weekly.length) ? 74 : 0;
-  const H = 150 + barsH, W = 320, padL = 36, padR = 8, padT = 14, padB = 18 + barsH, plotW = W - padL - padR;
-  const pts = (points || []).filter(p => p.value != null);
-  if (pts.length < 2) return <div className="h-[150px] flex items-center justify-center text-center text-[12px] text-[var(--muted)] px-6">Weigh in on another day and your weight line will appear here.</div>;
-  const trendPts = (trend || []).filter(p => p.value != null);
+  const H = 168 + barsH, W = 320, padL = 8, padR = 38, padT = 22, padB = 22 + barsH, plotW = W - padL - padR;
+  const raw = (points || []).filter(p => p.value != null);
+  if (raw.length < 2) return <div className="h-[150px] flex items-center justify-center text-center text-[12px] text-[var(--muted)] px-6">Weigh in on another day and your weight line will appear here.</div>;
+  const bucketed = bucket === 'week' || bucket === 'month';
+  const pts = bucketed ? bucketPoints(raw, trend, bucket) : raw;
+  const trendPts = bucketed ? [] : (trend || []).filter(p => p.value != null);
+  const dec = decimals != null ? decimals : 1;
   const allVals = pts.map(p => p.value).concat(trendPts.map(p => p.value));
   let min = Math.min(...allVals), max = Math.max(...allVals);
-  // Pull the goal into the scale, but only if it is close enough that doing so does not squash the
-  // line into a flat smear. A goal 20 kg away would cost every bit of resolution the trend has.
-  const goalInView = goal != null && goal > min - (max - min) * 4 && goal < max + (max - min) * 4;
+  // The goal joins the scale only when it is close: a goal 20 kg away would flatten the line.
+  const goalInView = goal != null && goal > min - (max - min) * 1.5 - 0.5 && goal < max + (max - min) * 1.5 + 0.5;
   if (goalInView) { min = Math.min(min, goal); max = Math.max(max, goal); }
-  if (min === max) { min -= 1; max += 1; } const pad = (max - min) * 0.18; min -= pad; max += pad;
+  if (max - min < 1) { const m = (max + min) / 2; min = m - 0.5; max = m + 0.5; }
+  const pad = (max - min) * 0.12; min -= pad; max += pad;
+  const { ticks } = niceTicks(min, max, 4);
   const ms = d => new Date(d + 'T00:00:00').getTime();
-  const WEEK = 7 * 86400000;
-  const t0 = ms(pts[0].date), t1 = ms(pts[pts.length - 1].date);
-  // How long the projection needs before it meets the goal. The axis has to make room for it up
-  // front: a forecast drawn past the right edge is a forecast nobody can read, and rescaling the
-  // history to fit it is what makes a chart lie about its own resolution.
-  const projWeeks = (() => {
-    if (!project || goal == null || !(Math.abs(project.rate) > 0.02)) return 0;
-    const need = (goal - project.from) / project.rate;     // both in display units
-    return (need > 0 && need < 78) ? need : 0;             // 18 months is the honest ceiling
-  })();
-  // The forecast never takes more than two fifths of the axis. A fortnight of weigh-ins pointed at a
-  // goal six weeks out would otherwise squash the history that earned the forecast into a quarter of
-  // the plot, which is the chart lying about its own resolution. When it is capped the line simply
-  // runs off the right edge, still carrying its date.
-  const maxProjMs = ((t1 - t0) || WEEK) * 0.7;
-  const projClamped = projWeeks * WEEK > maxProjMs;
-  const tEnd = t1 + Math.min(projWeeks * WEEK, maxProjMs);
-  const tspan = (tEnd - t0) || 1;
+  const t0 = ms(pts[0].date), t1 = ms(pts[pts.length - 1].date), tspan = (t1 - t0) || 1;
   const Xd = d => padL + ((ms(d) - t0) / tspan) * plotW;   // space by real date, not index
-  const Xt = t => padL + ((t - t0) / tspan) * plotW;       // ...and by raw time, for the forecast
   const Y = v => padT + (1 - (v - min) / (max - min)) * (H - padT - padB);
-  const dense = pts.length > 45;                            // long range → lead with the trend
-  const useTrend = dense && trendPts.length >= 2;
-  const rawStr = pts.map(p => `${Xd(p.date).toFixed(1)},${Y(p.value).toFixed(1)}`).join(' ');
-  const trendStr = trendPts.map(p => `${Xd(p.date).toFixed(1)},${Y(p.value).toFixed(1)}`).join(' ');
-  const primaryPts = useTrend ? trendPts : pts;
-  const area = `${Xd(primaryPts[0].date).toFixed(1)},${Y(min).toFixed(1)} ` + (useTrend ? trendStr : rawStr) + ` ${Xd(primaryPts[primaryPts.length - 1].date).toFixed(1)},${Y(min).toFixed(1)}`;
+  // Days: the trend is the line and each weigh-in a square. Weeks and months: one line through the
+  // averages, a square on each, and nothing else.
+  const dense = !bucketed && pts.length > 45;
+  const lineSrc = bucketed ? pts : (trendPts.length >= 2 ? trendPts : pts);
+  const lineStr = lineSrc.map(p => `${Xd(p.date).toFixed(1)},${Y(p.value).toFixed(1)}`).join(' ');
+  const area = `${Xd(lineSrc[0].date).toFixed(1)},${(H - padB).toFixed(1)} ` + lineStr + ` ${Xd(lineSrc[lineSrc.length - 1].date).toFixed(1)},${(H - padB).toFixed(1)}`;
   const trendByDate = {}; trendPts.forEach(p => { trendByDate[p.date] = p.value; });
-  const ticks = [max - pad * 0.4, (max + min) / 2, min + pad * 0.4];
   const fmtd = d => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-  const dec = decimals != null ? decimals : 1;
   const gid = 'lg' + color.replace(/[^a-z0-9]/gi, '');
   const suffix = unitLabel ? ' ' + unitLabel : '';
   const selPt = sel ? pts.find(p => p.date === sel) : null;
   const selX = selPt ? Xd(selPt.date) : 0;
   const selY = selPt ? Y(selPt.value) : 0;
-  const boxW = 84, boxH = (selPt && trendByDate[selPt.date] != null) ? 44 : 30;
-  const bx = Math.max(2, Math.min(W - boxW - 2, selX - boxW / 2));
-  const by = selPt ? (selY < H / 2 ? Math.min(H - padB - boxH, selY + 9) : Math.max(padT, selY - boxH - 9)) : 0;
-  // Tap anywhere: select the nearest weigh-in (works at any density); tap empty space to dismiss.
-  function pick(e) {
+  // X labels say where you are in time: days for a week, weeks for a month, months beyond, years for
+  // years. Each sits under its own date, not spread evenly.
+  const xLabels = (() => {
+    const days = Math.round(tspan / 86400000), out = [];
+    const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    if (days <= 8) {
+      for (let i = 0; i <= days; i++) { const d = shiftISO(pts[0].date, i); out.push({ x: Xd(d), t: new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short' }) }); }
+    } else if (days <= 45) {
+      for (let i = 0; i <= days; i += 7) { const d = shiftISO(pts[0].date, i); out.push({ x: Xd(d), t: fmtd(d) }); }
+    } else {
+      let d = pts[0].date.slice(0, 7) + '-01'; if (d < pts[0].date) d = shiftISO(d.slice(0, 8) + '28', 4).slice(0, 7) + '-01';
+      const years = days > 500;
+      for (; d <= pts[pts.length - 1].date; d = shiftISO(d.slice(0, 8) + '28', 4).slice(0, 7) + '-01') {
+        const m = +d.slice(5, 7) - 1;
+        if (years ? m === 0 : true) out.push({ x: Xd(d), t: years ? d.slice(0, 4) : MON[m] });
+      }
+    }
+    // Thin them so none collide (about 44 units apart at 320).
+    const kept = []; out.forEach(l => { if (!kept.length || l.x - kept[kept.length - 1].x >= 40) kept.push(l); });
+    return kept;
+  })();
+  // Direct labels, as Renpho does: where the line starts and ends, and its high and low if those are
+  // somewhere else. They name the figures the eye goes looking for without a tap.
+  const callouts = (() => {
+    const first = 0, lastI = pts.length - 1;
+    let hiI = 0, loI = 0; pts.forEach((p, i) => { if (p.value > pts[hiI].value) hiI = i; if (p.value < pts[loI].value) loI = i; });
+    const set = [{ i: first, up: pts[first].value >= pts[Math.min(lastI, 1)].value }, { i: lastI, up: pts[lastI].value >= pts[Math.max(0, lastI - 1)].value }];
+    if (hiI !== first && hiI !== lastI) set.push({ i: hiI, up: true });
+    if (loI !== first && loI !== lastI) set.push({ i: loI, up: false });
+    return set.map(c => {
+      const x = Xd(pts[c.i].date), y = Y(pts[c.i].value);
+      return { x, y: c.up ? y - 8 : y + 15, t: (+pts[c.i].value).toFixed(dec), anchor: c.i === first ? 'start' : c.i === lastI ? 'end' : 'middle' };
+    }).filter((c, k, arr) => !arr.slice(0, k).some(o => Math.abs(o.x - c.x) < 34 && Math.abs(o.y - c.y) < 12));
+  })();
+  const nearest = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     const sx = ((e.clientX - r.left) / r.width) * W;
     let best = null, bd = Infinity;
     pts.forEach(p => { const d = Math.abs(Xd(p.date) - sx); if (d < bd) { bd = d; best = p; } });
-    setSel(best && bd < 22 ? (sel === best.date ? null : best.date) : null);
+    return best && bd < 22 ? best : null;
+  };
+  // A tap toggles the nearest point; a drag with a finger or a held mouse scrubs along the line.
+  function pick(e) { const best = nearest(e); setSel(best ? (sel === best.date ? null : best.date) : null); }
+  function scrub(e) { if (!e.buttons && e.pointerType !== 'touch') return; const best = nearest(e); if (best) setSel(best.date); }
+  // Arrow keys walk the points, Escape lets go.
+  function key(e) {
+    const i = sel ? pts.findIndex(p => p.date === sel) : -1;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const j = i < 0 ? pts.length - 1 : Math.max(0, Math.min(pts.length - 1, i + (e.key === 'ArrowRight' ? 1 : -1)));
+      setSel(pts[j].date);
+    } else if (e.key === 'Escape') setSel(null);
   }
+  const lastPt = pts[pts.length - 1];
+  const lastVal = bucketed ? lastPt.value : (trendPts.length ? trendPts[trendPts.length - 1].value : lastPt.value);
+  const sgn = (v) => (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v).toFixed(dec);
+  const bucketName = (p) => bucket === 'month'
+    ? new Date(p.date + 'T00:00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
+    : 'Week of ' + fmtd(p.key);
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: H, cursor: 'pointer' }} onClick={pick}>
-      <defs><linearGradient id={gid} x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={color} stopOpacity="0.22" /><stop offset="100%" stopColor={color} stopOpacity="0" /></linearGradient></defs>
-      {ticks.map((t, i) => { const y = Y(t); return <g key={i}><line x1={padL} y1={y} x2={W - padR} y2={y} stroke="var(--border)" strokeWidth="1" /><text x={2} y={y + 3} fill="var(--muted)" fontSize="11">{t.toFixed(dec)}</text></g>; })}
-      {/* The goal, as a line. The meter on the card above says 1.6 of 6.6 kg; this says the same
-          thing in the one place where you can see the distance rather than read it. */}
-      {/* The forecast half of the axis, tinted so history and guesswork are never confused. */}
-      {projWeeks > 0 && <rect x={Xd(pts[pts.length - 1].date)} y={padT} width={Math.max(0, W - padR - Xd(pts[pts.length - 1].date))} height={H - padT - padB} fill="var(--surface2)" />}
+    <div>
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: H, cursor: 'pointer', touchAction: 'pan-y' }} onClick={pick} onPointerMove={scrub}
+      tabIndex={0} onKeyDown={key} role="img" aria-label={'Chart, ' + fmtd(raw[0].date) + ' to ' + fmtd(raw[raw.length - 1].date) + '. Use the arrow keys to read each ' + (bucketed ? bucket : 'weigh-in') + '.'}>
+      <defs><linearGradient id={gid} x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={color} stopOpacity="0.2" /><stop offset="100%" stopColor={color} stopOpacity="0" /></linearGradient></defs>
+      {ticks.map((t, i) => { const y = Y(t); return <g key={i}><line x1={padL} y1={y} x2={W - padR + 4} y2={y} stroke="var(--hairline)" strokeWidth="1" /><text x={W - 2} y={y + 4} fill="var(--muted)" fontSize="11" textAnchor="end">{t.toFixed(Number.isInteger(t) ? 0 : dec)}</text></g>; })}
+      {xLabels.map((l, i) => <line key={'v' + i} x1={l.x} y1={padT - 6} x2={l.x} y2={H - padB} stroke="var(--hairline)" strokeWidth="1" strokeDasharray="2 3" />)}
       {goalInView && (() => { const gy = Y(goal); return <g>
         <line x1={padL} y1={gy} x2={W - padR} y2={gy} stroke="var(--good-ink)" strokeWidth="1.5" strokeDasharray="4 3" opacity="0.9" />
-        <text x={W - padR} y={gy - 4} fill="var(--good-ink)" fontSize="11" textAnchor="end">goal {goal.toFixed(dec)}</text>
+        <text x={padL + 2} y={gy - 4} fill="var(--good-ink)" fontSize="11">goal {(+goal).toFixed(dec)}</text>
       </g>; })()}
-      {/* THE PLAN LINE: the rate you agreed to, from where this goal started. Your trend sitting
-          under it is what "ahead of plan" means, and the gap is the whole verdict in one picture.
-          It is muted and dashed because it is an agreement, not a measurement. */}
-      {plan && goalInView && (() => {
-        const x1 = Xd(plan.fromISO), y1 = Y(plan.from);
-        if (!(Math.abs(plan.perWeek) > 0.001)) return null;
-        const wks = (goal - plan.from) / plan.perWeek;
-        if (!(wks > 0)) return null;
-        const x2 = Math.min(W - padR, Xt(ms(plan.fromISO) + wks * WEEK)), y2 = Y(goal);
-        if (!(x2 > x1)) return null;
-        // A range shorter than the goal starts the plan off the left edge; walk it in to the plot
-        // rather than letting it run under the axis labels.
-        const cx1 = Math.max(padL, x1), cy1 = y1 + (y2 - y1) * ((cx1 - x1) / (x2 - x1));
-        return <g>
-          <line x1={cx1} y1={cy1} x2={x2} y2={y2} stroke="var(--muted)" strokeWidth="1.5" strokeDasharray="3 3" />
-          <text x={(cx1 + x2) / 2} y={(cy1 + y2) / 2 - 4} fill="var(--muted)" fontSize="11" textAnchor="middle">plan</text>
-        </g>;
-      })()}
       <polygon points={area} fill={`url(#${gid})`} />
-      {selPt && <line x1={selX} y1={padT} x2={selX} y2={H - padB} stroke={color} strokeWidth="1" strokeDasharray="2 2" opacity="0.5" />}
-      <polyline points={rawStr} fill="none" stroke={color} strokeWidth={useTrend ? 1 : 2} opacity={useTrend ? 0.3 : 1} strokeLinejoin="round" strokeLinecap="round" />
-      {trendStr && <polyline points={trendStr} fill="none" stroke={color} strokeWidth={useTrend ? 2 : 1.5} opacity={useTrend ? 1 : 0.4} strokeDasharray={useTrend ? '' : '4 3'} strokeLinejoin="round" strokeLinecap="round" />}
-      {!dense && pts.map((p, i) => <circle key={'m' + i} cx={Xd(p.date)} cy={Y(p.value)} r={sel === p.date ? 3.4 : 2.2} fill={color} />)}
-      {selPt && <circle cx={selX} cy={selY} r="3.4" fill={color} />}
-      {/* YOUR OWN LINE, carried forward at the rate the verdict just quoted, to the day it meets
-          the goal. "About four weeks" becomes a place on the page with a date under it. */}
-      {projWeeks > 0 && (() => {
-        const x1 = Xd(pts[pts.length - 1].date), y1 = Y(project.from);
-        const tHit = t1 + projWeeks * WEEK;
-        const hitISO = new Date(tHit).toISOString().slice(0, 10);
-        // Clamped or not, the line is drawn along the SAME slope; only where it stops changes.
-        const xFull = Xt(tHit), yFull = Y(goal);
-        const x2 = Math.min(W - padR, xFull);
-        const y2 = y1 + (yFull - y1) * ((x2 - x1) / ((xFull - x1) || 1));
-        return <g>
-          <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={color} strokeWidth="2" strokeDasharray="4 3" />
-          {!projClamped && <rect x={x2 - 3} y={y2 - 3} width="6" height="6" fill="var(--accent)" stroke="var(--border)" strokeWidth="1.5" />}
-          <text x={x2 - 1} y={y2 - 7} fill="var(--text)" fontSize="11" textAnchor="end">{fmtd(hitISO)}</text>
-        </g>;
-      })()}
-      {projWeeks > 0 && (() => { const nx = Xd(pts[pts.length - 1].date); return <g>
-        <line x1={nx} y1={padT} x2={nx} y2={H - padB} stroke="var(--border)" strokeWidth="1" opacity="0.55" />
-        <text x={nx + 3} y={padT + 9} fill="var(--muted)" fontSize="11">now</text>
-      </g>; })()}
-      {/* Every check-in that actually moved your numbers, as a notch on the axis. It is the one
-          thing joining this chart to the coach's timeline further down the page. */}
+      {selPt && <line x1={selX} y1={padT - 6} x2={selX} y2={H - padB} stroke="var(--link)" strokeWidth="2" />}
+      {!bucketed && trendPts.length >= 2 && <polyline points={raw.map(p => `${Xd(p.date).toFixed(1)},${Y(p.value).toFixed(1)}`).join(' ')} fill="none" stroke={color} strokeWidth="1" opacity="0.25" strokeLinejoin="round" />}
+      <polyline points={lineStr} fill="none" stroke={color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+      {!dense && pts.map((p, i) => <rect key={'m' + i} x={Xd(p.date) - 3} y={Y(p.value) - 3} width="6" height="6" fill="var(--card)" stroke={color} strokeWidth="2" />)}
+      {selPt && <rect x={selX - 5} y={selY - 5} width="10" height="10" fill={color} stroke="var(--border)" strokeWidth="2" />}
+      {!selPt && callouts.map((c, i) => <text key={'c' + i} x={c.x} y={c.y} fill={color} fontSize="12" fontWeight="700" textAnchor={c.anchor}>{c.t}</text>)}
       {(marks || []).map((d, i) => { const x = Xd(d); if (x < padL || x > W - padR) return null;
         return <polygon key={'k' + i} points={`${x},${H - padB - 1} ${x + 3},${H - padB + 5} ${x - 3},${H - padB + 5}`} fill="var(--border)" opacity="0.75" />; })}
-      {/* WHAT EACH WEEK PUT IN, on the axis it came from. Countable cells rather than a solid bar,
-          for the same reason every other meter in this app is: six of them is read at a glance. */}
       {barsH > 0 && (() => {
         const base = H - 14, top = base - 42, cellH = 5, gap = 1;
         const peak = Math.max(0.3, ...weekly.map(w => Math.abs(w.kg)));
-        const cellKg = peak / 7;                            // seven cells at the biggest week
+        const cellKg = peak / 7;
         const bw = Math.max(4, Math.min(14, plotW / Math.max(8, weekly.length) - 3));
         return <g>
-          <text x={2} y={top + 8} fill="var(--muted)" fontSize="11">each</text>
-          <text x={2} y={top + 20} fill="var(--muted)" fontSize="11">week</text>
+          <text x={W - 2} y={top + 8} fill="var(--muted)" fontSize="11" textAnchor="end">each</text>
+          <text x={W - 2} y={top + 20} fill="var(--muted)" fontSize="11" textAnchor="end">week</text>
           {weekly.map((w, i) => {
             const cx = (Xd(w.start) + Xd(w.end)) / 2, n = Math.max(1, Math.round(Math.abs(w.kg) / cellKg));
+            if (cx < padL || cx > W - padR) return null;
             const up = w.kg >= 0;
             return <g key={'w' + i}>
               {Array.from({ length: n }, (_, c) => <rect key={c} x={cx - bw / 2} width={bw} height={cellH}
@@ -5610,18 +5642,32 @@ function LineChart({ points, trend, color, decimals, unitLabel, goal, plan, proj
                 fill={up ? 'var(--good)' : 'var(--warn)'} />)}
             </g>;
           })}
-          <line x1={Xd(weekly[0].start)} y1={base} x2={Xd(weekly[weekly.length - 1].end)} y2={base} stroke="var(--border)" strokeWidth="1.5" />
+          <line x1={padL} y1={base} x2={W - padR} y2={base} stroke="var(--border)" strokeWidth="1.5" />
         </g>;
       })()}
-      <text x={padL} y={H - 4} fill="var(--muted)" fontSize="11">{fmtd(pts[0].date)}</text>
-      <text x={W - padR} y={H - 4} fill="var(--muted)" fontSize="11" textAnchor="end">{fmtd(pts[pts.length - 1].date)}</text>
-      {selPt && <g style={{ pointerEvents: 'none' }}>
-        <rect x={bx} y={by} width={boxW} height={boxH} fill="var(--surface2)" stroke="var(--border)" strokeWidth="2" />
-        <text x={bx + 5} y={by + 12} fill="var(--muted)" fontSize="11">{fmtd(selPt.date)}</text>
-        <text x={bx + 5} y={by + 25} fill="var(--text)" fontSize="11" fontWeight="bold">{(+selPt.value).toFixed(dec)}{suffix}</text>
-        {trendByDate[selPt.date] != null && <text x={bx + 5} y={by + 38} fill="var(--muted)" fontSize="11">trend {(+trendByDate[selPt.date]).toFixed(dec)}</text>}
-      </g>}
+      {xLabels.map((l, i) => <text key={'x' + i} x={Math.max(padL, Math.min(W - padR, l.x))} y={H - padB + 16} fill="var(--muted)" fontSize="11"
+        textAnchor={l.x < padL + 14 ? 'start' : l.x > W - padR - 14 ? 'end' : 'middle'}>{l.t}</text>)}
     </svg>
+    {/* 45-charts: the readout, under the plot instead of over it. */}
+    {selPt ? (() => {
+      if (bucketed) {
+        const since = lastVal - selPt.value;
+        return <ChartStrip title={bucketName(selPt)} fig={(+selPt.value).toFixed(dec)} unit={(unitLabel || '') + ' average'}>
+          {selPt.n} weigh-in{selPt.n === 1 ? '' : 's'}. {selPt === lastPt ? 'The latest ' + bucket + '.' : sgn(since) + suffix + ' since then.'}
+        </ChartStrip>;
+      }
+      const tr = trendByDate[selPt.date];
+      const since = lastVal - (tr != null ? tr : selPt.value);
+      return <ChartStrip title={fmtDayShort(selPt.date)} fig={(+(tr != null ? tr : selPt.value)).toFixed(dec)} unit={tr != null ? (unitLabel || '') + ' trend' : unitLabel}>
+        {tr != null ? 'Scale said ' + (+selPt.value).toFixed(dec) + ', trend ' + (+tr).toFixed(dec) + '. ' : ''}
+        {selPt.date === lastPt.date ? 'Your latest reading.' : sgn(since) + suffix + ' since then.'}
+        {tr != null && selPt.value - tr >= 0.6 ? ' A heavy morning: mostly water, which the trend reads past.' : ''}
+      </ChartStrip>;
+    })() : <ChartStrip>
+      {bucketed ? 'Each square is a ' + bucket + "'s average. " : trendPts.length >= 2 ? 'The bold line is your trend, the faint one each weigh-in. ' : ''}
+      Tap or drag along the line to read any {bucketed ? bucket : 'day'}.
+    </ChartStrip>}
+    </div>
   );
 }
 // Signed weight delta in the user's unit (small deltas read better in lb than st/lb).
@@ -5685,11 +5731,12 @@ function WeekdayRhythmNote({ db }) {
     </div>
   );
 }
-function TrendCard({ db, tab = 'weight', range = 90, bare, header }) {
+function TrendCard({ db, tab = 'weight', range = 90, bare, header, end, bucket, stats }) {
   const unit = db.profile.weight_unit;
   const today = Store.todayISO();
-  const cut = range === 'all' ? '0000-00-00' : shiftISO(today, -range);
-  const ents = db.weight_entries.slice().filter(e => e.date >= cut).sort((a, b) => a.date.localeCompare(b.date));
+  const endISO = end || today;
+  const cut = range === 'all' ? '0000-00-00' : shiftISO(endISO, -range);
+  const ents = db.weight_entries.slice().filter(e => e.date >= cut && e.date <= endISO).sort((a, b) => a.date.localeCompare(b.date));
   const toDisp = kg => unit === 'st_lb' ? +(kg * LB_PER_KG).toFixed(1) : +kg.toFixed(1);
   // Body fat gets a trend line for the same reason weight does: a smart-scale reading swings a couple
   // of points on hydration alone, and the trend is what the app acts on. Lean mass is built from BOTH
@@ -5726,7 +5773,7 @@ function TrendCard({ db, tab = 'weight', range = 90, bare, header }) {
   const headLast = validTrend.length ? validTrend[validTrend.length - 1] : last;
   const delta = (headFirst && headLast) ? +(headLast.value - headFirst.value).toFixed(1) : null;
   const rangeLabel = { 7: 'past week', 30: 'past month', 90: 'past 3 months', 180: 'past 6 months', 365: 'past year', all: 'all time' }[range];
-  const deltaStr = delta == null ? '' : delta === 0 ? 'no change' : (delta > 0 ? '+' : '−') + Math.abs(delta) + (tab === 'bodyfat' ? '%' : ' ' + yl);
+  const deltaStr = delta == null ? '' : delta === 0 ? 'no change' : (delta > 0 ? '+' : '−') + Math.abs(delta).toFixed(1) + (tab === 'bodyfat' ? '%' : ' ' + yl);
   const deltaGood = (delta == null || delta === 0) ? null : (tab === 'bodyfat' ? delta < 0 : tab === 'lean' ? delta > 0 : db.profile.goalType === 'gain' ? delta > 0 : db.profile.goalType === 'cut' ? delta < 0 : true);
   const body = (<>
       {tab === 'bodyfat' && window.MISPREMIUM === false && (
@@ -5756,11 +5803,9 @@ function TrendCard({ db, tab = 'weight', range = 90, bare, header }) {
       {(() => {
         // The plan furniture only means anything on the weight tab: body fat and lean mass have no
         // agreed rate to be measured against, so they get the plain chart they always had.
+        // 45-charts, after Renpho: the plan line, the forecast and the "now" rule are gone from the
+        // plot. The hero above already says the plan and the date in words; the chart is the line.
         const v = tab === 'weight' ? progressVerdict(db) : null;
-        const perDisp = kg => (unit === 'st_lb' ? kg * LB_PER_KG : kg);
-        const plan = (v && v.startISO && v.startKg != null && v.goal !== 'maintain' && Math.abs(v.target) > 0.01)
-          ? { fromISO: v.startISO, from: toDisp(v.startKg), perWeek: perDisp(v.goal === 'gain' ? Math.abs(v.target) : -Math.abs(v.target)) } : null;
-        const project = (v && v.nowKg != null) ? { from: toDisp(v.nowKg), rate: perDisp(v.rate) } : null;
         // Only the check-ins that actually moved a number. One notch a week for eight weeks of "no
         // change" is a picket fence, and it would say nothing.
         const marks = tab === 'weight' ? (db.checkins || []).filter(c => c && +c.deltaKcal).map(c => c.date) : [];
@@ -5768,9 +5813,30 @@ function TrendCard({ db, tab = 'weight', range = 90, bare, header }) {
         const weekly = (v && window.MISPREMIUM === true) ? weeklyContributions(db, v, 12) : [];
         return <LineChart points={dots} trend={series} color={color} decimals={1} unitLabel={tab === 'bodyfat' ? '%' : yl}
           goal={tab === 'weight' && db.profile.goalWeightKg > 0 ? toDisp(db.profile.goalWeightKg) : null}
-          plan={plan} project={project} marks={marks} weekly={weekly.filter(w => w.start >= cut)} />;
+          bucket={bucket} marks={marks} weekly={weekly.filter(w => w.start >= cut && w.end <= endISO)} />;
       })()}
-      <div className="text-[11px] text-[var(--muted)] mt-1 flex items-center gap-3"><span className="inline-flex items-center gap-1"><span style={{ width: 12, height: 2, background: color, opacity: (tab === 'weight' && valid.length > 45) ? 0.3 : 1, display: 'inline-block' }} /> {tab === 'weight' ? 'weight' : 'measured'}</span>{<span className="inline-flex items-center gap-1"><span style={{ width: 12, height: 0, borderTop: `2px ${valid.length > 45 ? 'solid' : 'dashed'} ${color}`, opacity: valid.length > 45 ? 1 : 0.6, display: 'inline-block' }} /> trend{valid.length > 45 ? ' (avg)' : ''}</span>}<span className="ml-auto text-[var(--muted)]">tap a point</span></div>
+      {stats && valid.length >= 2 && (() => {
+        // The four figures people look for under a weight chart (Renpho's tiles): the pace, the change,
+        // and the period's high and low weigh-ins.
+        const span = Math.max(1, daysBetween(headFirst.date, headLast.date));
+        const perWk = (headLast.value - headFirst.value) / span * 7;
+        const hi = valid.reduce((a, b) => (b.value > a.value ? b : a)), lo = valid.reduce((a, b) => (b.value < a.value ? b : a));
+        const sg = (x) => (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x).toFixed(dec);
+        const u = tab === 'bodyfat' ? '%' : yl;
+        const tiles = [
+          { l: 'A week', v: sg(perWk), u, sub: 'trend pace' },
+          { l: 'Change', v: sg(headLast.value - headFirst.value), u, sub: 'over these dates' },
+          { l: 'Highest', v: (+hi.value).toFixed(dec), u, sub: fmtShortDay(hi.date) },
+          { l: 'Lowest', v: (+lo.value).toFixed(dec), u, sub: fmtShortDay(lo.date) },
+        ];
+        return <div className="grid grid-cols-2 gap-2 mt-3">
+          {tiles.map(t => <div key={t.l} className="px-3 py-2.5" style={{ background: 'var(--sunk)' }} aria-label={t.l + ', ' + t.v + ' ' + t.u + ', ' + t.sub}>
+            <div className="text-[12px]" style={{ color: 'var(--muted)', fontWeight: 600 }}>{t.l}</div>
+            <div className="flex items-baseline gap-1 mt-0.5"><span className="num text-[18px]">{t.v}</span><span className="text-[12px]" style={{ fontWeight: 600, color: 'var(--muted)' }}>{t.u}</span></div>
+            <div className="text-[11px]" style={{ color: 'var(--muted2)' }}>{t.sub}</div>
+          </div>)}
+        </div>;
+      })()}
       {tab === 'weight' && <WeekdayRhythmNote db={db} />}
       </>}
   </>);
@@ -8411,7 +8477,7 @@ function rangePrices(db, today) {
   const val = (e) => +(e.trend_weight != null ? e.trend_weight : e.scale_weight);
   const out = { first: ws.length ? ws[0].date : null };
   let covered = false;
-  for (const r of [30, 90, 180, 365, 'all']) {
+  for (const r of [7, 30, 90, 365, 'all']) {
     const from = r === 'all' ? '' : shiftISO(today, -r);
     const inR = ws.filter(e => e.date >= from && e.date <= today);
     out[r] = { kg: inR.length >= 2 ? +(val(inR[inR.length - 1]) - val(inR[0])).toFixed(1) : null, same: covered };
@@ -8419,16 +8485,131 @@ function rangePrices(db, today) {
   }
   return out;
 }
+/* 45-charts: INTAKE OVER TIME. The days of the last week, or the last four weeks as daily averages,
+   against the target each day actually had (weekly shape and carryover move it, so it is a tick per
+   bar, not one line). A day with nothing logged is a gap, never a zero (the fibreWeek rule), and
+   today is pale while it is still going. Returns null with fewer than two logged days. */
+function intakeSeries(db, view, today) {
+  today = today || Store.todayISO();
+  const day = (d) => {
+    const ents = entriesOn(db, d);
+    const et = effectiveTarget(db, d);
+    const tg = et && et.eff ? et.eff : null;
+    if (!ents.length) return { date: d, kcal: null, target: tg ? Math.round(tg.kcal) : null, protein: null, proteinTarget: tg ? Math.round(tg.protein_g) : null, live: d === today };
+    const m = sumMacros(ents);
+    return { date: d, kcal: Math.round(m.kcal), target: tg ? Math.round(tg.kcal) : null, protein: Math.round(m.protein), proteinTarget: tg ? Math.round(tg.protein_g) : null, live: d === today };
+  };
+  const hit = (x) => x.kcal != null && x.proteinTarget > 0 && x.protein >= x.proteinTarget;
+  let bars;
+  if (view === 'month') {
+    bars = [3, 2, 1, 0].map(w => {
+      const days = Array.from({ length: 7 }, (_, i) => day(shiftISO(today, -(w * 7 + 6 - i))));
+      const done = days.filter(x => x.kcal != null && !x.live);
+      const avg = (k) => done.length ? Math.round(done.reduce((a, x) => a + (x[k] || 0), 0) / done.length) : null;
+      return { date: days[0].date, end: days[6].date, kcal: avg('kcal'), target: avg('target'), logged: done.length, hits: done.filter(hit).length, live: false, week: true };
+    });
+  } else {
+    bars = Array.from({ length: 7 }, (_, i) => day(shiftISO(today, -(6 - i)))).map(x => Object.assign(x, { hit: hit(x) }));
+  }
+  const days = view === 'month' ? bars.filter(b => b.kcal != null) : bars.filter(b => b.kcal != null && !b.live);
+  const loggedDays = view === 'month' ? bars.reduce((a, b) => a + b.logged, 0) : days.length;
+  if (loggedDays < 2) return null;
+  const avg = Math.round(days.reduce((a, b) => a + b.kcal, 0) / days.length);
+  const withT = days.filter(b => b.target != null);
+  const avgTarget = withT.length ? Math.round(withT.reduce((a, b) => a + b.target, 0) / withT.length) : null;
+  const hits = view === 'month' ? bars.reduce((a, b) => a + b.hits, 0) : days.filter(b => b.hit).length;
+  const logged = view === 'month' ? bars.reduce((a, b) => a + b.logged, 0) : days.length;
+  return { bars, avg, avgTarget, hits, logged };
+}
+function IntakeChart({ db }) {
+  const today = Store.todayISO();
+  const [view, setView] = useState('week');
+  const [sel, setSel] = useState(null);
+  const wk = intakeSeries(db, 'week', today), mo = intakeSeries(db, 'month', today);
+  if (!wk && !mo) return null;
+  const cur = (view === 'month' ? mo : wk) || wk || mo;
+  const v = cur === mo ? 'month' : 'week';
+  const fmt = (n) => Math.round(n).toLocaleString('en-GB');
+  const W = 320, H = 150, X0 = 30, X1 = W - 4, T = 8, B = H - 2;
+  const hi = Math.max(1000, ...cur.bars.map(b => Math.max(b.kcal || 0, b.target || 0))) * 1.12;
+  const Y = (k) => B - (k / hi) * (B - T);
+  const n = cur.bars.length, slot = (X1 - X0) / n, bw = Math.min(28, slot - 10);
+  const step = hi > 3500 ? 2000 : 1000, grid = []; for (let g = step; g < hi; g += step) grid.push(g);
+  const diff = cur.avgTarget != null ? cur.avg - cur.avgTarget : null;
+  const s = sel != null ? cur.bars[sel] : null;
+  const label = (b) => v === 'month' ? (b.end >= today ? 'This wk' : fmtShortDay(b.date)) : (b.live ? 'Today' : new Date(b.date + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short' }));
+  // Priced with each view's average (pixel figures stay ungrouped: Silkscreen's comma reads as a
+  // decimal point). Four weeks that hold no more logged days than this week add nothing: dimmed.
+  const moSame = !!(wk && mo && mo.logged <= wk.logged);
+  const opts = [wk && { v: 'week', l: 'This week', price: String(wk.avg), aria: 'This week, ' + fmt(wk.avg) + ' kcal a day' },
+    mo && { v: 'month', l: '4 weeks', price: String(mo.avg), off: moSame && v !== 'month', aria: '4 weeks, ' + fmt(mo.avg) + ' kcal a day' + (moSame ? ', the same days as this week' : '') }].filter(Boolean);
+  return (
+    <section className="ms-chart" aria-label="Am I eating to plan?">
+      <div className="px-4 pt-3">
+        <h2 className="text-[15px]" style={{ fontWeight: 700 }}>Am I eating to plan?</h2>
+        <div className="flex items-baseline gap-2 mt-1.5">
+          <span className="num text-[30px] leading-none">{cur.avg}</span>
+          <span className="text-[13px]" style={{ color: 'var(--muted)', fontWeight: 600 }}>kcal a day{v === 'week' ? ', days done this week' : ', last 4 weeks'}</span>
+        </div>
+        <p className="text-[13px] mt-1 mb-2.5 leading-snug" style={{ color: 'var(--text2)' }}>
+          {diff == null ? 'No target to measure against yet.' : Math.abs(diff) <= Math.max(50, cur.avgTarget * 0.03) ? 'On target, give or take ' + Math.abs(diff) + '.' : fmt(Math.abs(diff)) + (diff > 0 ? ' over' : ' under') + ' your targets on average.'}
+          {' '}Protein hit on {cur.hits} of {cur.logged} day{cur.logged === 1 ? '' : 's'}.
+        </p>
+        {opts.length > 1 && <div className="mb-3"><Seg value={v} onChange={(x) => { setView(x); setSel(null); }} options={opts} />
+          {moSame && v !== 'month' && <div className="text-[12px] mt-1" style={{ color: 'var(--muted)' }}>4 weeks shows nothing more until there are logged days before this week.</div>}</div>}
+      </div>
+      <div className="relative mx-2" style={{ height: H }}>
+        <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" aria-hidden="true" shapeRendering="crispEdges" className="absolute inset-0">
+          {grid.map(g => <g key={g}><line x1={X0} x2={X1} y1={Y(g)} y2={Y(g)} stroke="var(--hairline)" strokeWidth="1" /></g>)}
+          {cur.bars.map((b, i) => {
+            const x = X0 + slot * i + (slot - bw) / 2;
+            return <g key={i}>
+              {sel === i && <rect x={X0 + slot * i + 1} y={T - 6} width={slot - 2} height={B - T + 6} fill="var(--sunk)" />}
+              {b.kcal != null ? <rect x={x} y={Y(b.kcal)} width={bw} height={B - Y(b.kcal)} fill={b.live ? 'var(--cal-soft, #a8cfc4)' : 'var(--cal)'} />
+                : <rect x={x + 1} y={B - 10} width={bw - 2} height={9} fill="none" stroke="var(--hairline-strong)" strokeWidth="2" strokeDasharray="3 2" />}
+              {(v === 'week' ? b.hit : false) && <rect x={x + bw / 2 - 3} y={Y(b.kcal) + 4} width="6" height="6" fill="var(--card)" />}
+              {b.target != null && <line x1={x - 4} x2={x + bw + 4} y1={Y(b.target)} y2={Y(b.target)} stroke="var(--good-ink)" strokeWidth="2" strokeDasharray="3 2" />}
+            </g>;
+          })}
+          <line x1={X0} x2={X1} y1={B} y2={B} stroke="var(--border)" strokeWidth="2" />
+        </svg>
+        {grid.map(g => <span key={g} className="absolute text-[11px]" style={{ left: 0, top: Y(g) - 8, width: 24, textAlign: 'right', color: 'var(--muted)' }}>{g / 1000}k</span>)}
+        <div className="absolute flex" style={{ left: (X0 / W * 100) + '%', right: ((W - X1) / W * 100) + '%', top: 0, bottom: 0 }}>
+          {cur.bars.map((b, i) => <button key={i} type="button" onClick={() => setSel(sel === i ? null : i)} aria-pressed={sel === i}
+            aria-label={label(b) + ', ' + (b.kcal == null ? 'nothing logged' : fmt(b.kcal) + ' kcal' + (b.target != null ? ' of ' + fmt(b.target) : ''))}
+            className="flex-1 min-w-0 h-full" />)}
+        </div>
+      </div>
+      <div className="flex mx-2 mt-1" style={{ paddingLeft: (X0 / W * 100) + '%', paddingRight: ((W - X1) / W * 100) + '%' }}>
+        {cur.bars.map((b, i) => <span key={i} className="flex-1 min-w-0 text-center text-[12px] truncate" style={{ color: sel === i ? 'var(--text)' : 'var(--muted)', fontWeight: sel === i ? 700 : 400 }}>{label(b)}</span>)}
+      </div>
+      {s ? <ChartStrip title={v === 'month' ? 'Week of ' + fmtShortDay(s.date) : fmtDayShort(s.date)} fig={s.kcal == null ? null : fmt(s.kcal)} unit={v === 'month' ? 'kcal a day' : 'kcal'}>
+        {s.kcal == null ? 'Nothing logged, so it counts for nothing either way.'
+          : s.live ? 'Still going: ' + fmt(Math.max(0, (s.target || 0) - s.kcal)) + ' left of ' + fmt(s.target || 0) + '.'
+          : (s.target != null ? fmt(Math.abs(s.kcal - s.target)) + (s.kcal > s.target ? ' over ' : ' under ') + (v === 'month' ? 'an average target of ' : 'that day’s ') + fmt(s.target) + '. ' : '')
+            + (v === 'month' ? 'Protein hit on ' + s.hits + ' of ' + s.logged + ' logged days.' : 'Protein ' + s.protein + ' of ' + s.proteinTarget + ' g' + (s.hit ? ', hit.' : '.'))}
+      </ChartStrip> : <ChartStrip>
+        Dashes are each {v === 'month' ? 'week’s average' : 'day’s'} target{v === 'week' ? '; a white square is a protein hit, and today is pale until it’s done' : ''}. Tap a bar to read it.
+      </ChartStrip>}
+    </section>
+  );
+}
 function ProgressHero({ db }) {
   const v = progressVerdict(db);
   const unit = (db.profile || {}).weight_unit;
   const today = Store.todayISO();
   const hasBf = (db.weight_entries || []).some(e => e.bodyfat != null);
   const [metric, setMetric] = useState('weight');
-  const [range, setRange] = useState(90);
+  const [range, setRangeRaw] = useState(90);
+  // 45-charts, after Renpho: step back a whole period at a time (‹ 7 Jun – 5 Sep ›). 0 is the one
+  // ending today; a new range starts from today again.
+  const [back, setBack] = useState(0);
+  const setRange = (r) => { setRangeRaw(r); setBack(0); };
   const metrics = [{ v: 'weight', l: 'Weight' }].concat(hasBf ? [{ v: 'bodyfat', l: 'Body fat' }, { v: 'lean', l: 'Lean' }] : []);
-  const RANGES = [{ v: 30, l: '1M' }, { v: 90, l: '3M' }, { v: 180, l: '6M' }, { v: 365, l: '1Y' }, { v: 'all', l: 'All' }];
-  const RANGE_WORDS = { 30: 'past month', 90: 'past 3 months', 180: 'past 6 months', 365: 'past year', all: 'all time' };
+  const RANGES = [{ v: 7, l: '1W' }, { v: 30, l: '1M' }, { v: 90, l: '3M' }, { v: 365, l: '1Y' }, { v: 'all', l: 'All' }];
+  const RANGE_WORDS = { 7: 'past week', 30: 'past month', 90: 'past 3 months', 365: 'past year', all: 'all time' };
+  // A year plots months, three months plot weeks, and shorter ranges plot each weigh-in.
+  const BUCKET = { 7: 'day', 30: 'day', 90: 'week', 365: 'month' };
   // 44-tab-roots: each range is priced with what it shows you - the trend's change over it - and a
   // range with fewer than two weigh-ins in it is dimmed, with the reason said once under the control.
   const tone = v ? v.tone : 'none';
@@ -8448,7 +8629,7 @@ function ProgressHero({ db }) {
   const dimmed = rangeOpts.filter(o => o.off);
   const dimNote = !dimmed.length ? null : dimmed.every(o => priced[o.v].kg == null)
     ? 'Two weigh-ins price a range.'
-    : 'Your weigh-ins start ' + fmtShortDay(priced.first) + ', so ' + dimmed.filter(o => priced[o.v].kg != null).map(o => o.l).join(', ').replace(/, ([^,]*)$/, ' and $1') + ' show nothing more yet.';
+    : 'Your weigh-ins start ' + fmtShortDay(priced.first) + ', so ' + dimmed.filter(o => priced[o.v].kg != null).map(o => o.l).join(', ').replace(/, ([^,]*)$/, ' and $1') + (dimmed.filter(o => priced[o.v].kg != null).length === 1 ? ' shows' : ' show') + ' nothing more yet.';
   const lad = milestoneLadder(v);
   // Only when the news is bad, and only the most likely cause.
   const why = (() => {
@@ -8515,8 +8696,22 @@ function ProgressHero({ db }) {
           {metrics.length > 1 && <Dropdown compact value={metric} onChange={setMetric} options={metrics} />}
         </div>
         {dimNote && <div className="text-[12px] -mt-1 mb-2 leading-snug" style={{ color: 'var(--muted)' }}>{dimNote}</div>}
-        <TrendCard db={db} tab={metric} range={range} bare
-          header={<span className="text-[12px]" style={{ color: 'var(--muted)' }}>{RANGE_WORDS[range]}</span>} />
+        {(() => {
+          const ws = (db.weight_entries || []).filter(e => e.scale_weight != null).map(e => e.date).sort();
+          const firstISO = ws[0];
+          const span = range === 'all' ? 0 : range;
+          const endISO = span ? shiftISO(today, -span * back) : today;
+          const startISO = span ? shiftISO(endISO, -span) : firstISO;
+          const canBack = !!span && !!firstISO && startISO > firstISO;
+          const bucket = range === 'all' ? (firstISO && daysBetween(firstISO, today) > 240 ? 'month' : firstISO && daysBetween(firstISO, today) > 60 ? 'week' : 'day') : BUCKET[range];
+          const label = back === 0 ? RANGE_WORDS[range] : fmtShortDay(shiftISO(startISO, 1)) + ' – ' + fmtShortDay(endISO);
+          const step = (d) => <button type="button" onClick={() => setBack(b => Math.max(0, b + d))} disabled={d > 0 ? !canBack : back === 0}
+            aria-label={d > 0 ? 'The ' + RANGE_WORDS[range].replace('past ', '') + ' before' : 'The next ' + RANGE_WORDS[range].replace('past ', '')}
+            className="flex items-center justify-center shrink-0" style={{ width: 44, height: 44, color: 'var(--link)', opacity: (d > 0 ? canBack : back > 0) ? 1 : 0.3, fontWeight: 700, fontSize: 18 }}>{d > 0 ? '‹' : '›'}</button>;
+          return <TrendCard db={db} tab={metric} range={range} bare end={endISO} bucket={bucket} stats
+            header={span ? <div className="flex items-center -ml-3 min-w-0">{step(1)}<span className="text-[13px] text-center" style={{ fontWeight: 600, minWidth: 104 }}>{label}</span>{step(-1)}</div>
+              : <span className="text-[12px]" style={{ color: 'var(--muted)' }}>{RANGE_WORDS[range]}</span>} />;
+        })()}
       </div>
     </Hero>
   );
@@ -12684,33 +12879,63 @@ function StageLegend({ stages }) {
   );
 }
 
+// "Your usual": the middle half (25th to 75th percentile) of the days logged in the 4 weeks before
+// today, or null under 7 days, where a band would be guesswork. One bad night then reads as one bad
+// night, and a run of them reads as a run (45-charts).
+function usualBand(values) {
+  const v = values.filter(x => x != null && isFinite(x) && x > 0).sort((a, b) => a - b);
+  if (v.length < 7) return null;
+  const q = (f) => { const i = (v.length - 1) * f, lo = Math.floor(i), hi = Math.ceil(i); return v[lo] + (v[hi] - v[lo]) * (i - lo); };
+  return { lo: q(0.25), hi: q(0.75), n: v.length };
+}
+function last28Before(today) { return Array.from({ length: 28 }, (_, i) => shiftISO(today, -(28 - i))); }
+
 // A 7-day trend strip: one bar per day, height = fill (0..1), the most recent day highlighted. Missing
 // days show a faint stub so gaps read as "no data" rather than zero, and an optional dashed line marks a
-// goal/threshold.
-function DayBars({ items, color, height = 40, goalFill }) {
+// goal/threshold. 45-charts: each day is a button that reads out in the strip under the bars (`fig`,
+// `unit`, `note` on the item; `title` alone still works), and `usual` ({lo, hi} as fills) shades your own
+// usual range behind them. Days under the band are drawn pale.
+function DayBars({ items, color, height = 56, goalFill, usual, goalName = 'goal' }) {
+  const [sel, setSel] = useState(null);
+  const band = usual && usual.hi > usual.lo ? { lo: Math.max(0, Math.min(1, usual.lo)), hi: Math.max(0, Math.min(1, usual.hi)) } : null;
+  const showGoal = goalFill != null && goalFill > 0 && goalFill <= 1;
+  const it = sel != null ? items[sel] : null;
+  const vsUsual = (x) => !band || x.fill == null ? '' : x.fill < band.lo ? 'Below your usual.' : x.fill > band.hi ? 'Above your usual.' : 'Within your usual.';
+  const idle = [showGoal && 'The dashed line is your ' + goalName + '.', band && 'The shaded band is your usual: the middle half of the last 4 weeks.', 'Tap a day to read it.'].filter(Boolean).join(' ');
   return (
     <div>
-      <div className="flex items-end gap-1.5 relative" style={{ height }}>
-        {goalFill != null && goalFill > 0 && goalFill <= 1 && (
-          <div className="absolute left-0 right-0" style={{ bottom: (goalFill * 100) + '%', borderTop: '2px dashed var(--muted2)', opacity: 0.7 }} />
-        )}
-        {items.map((it, i) => (
-          <div key={i} className="flex-1 flex items-end h-full">
-            <div className="w-full" title={it.title || ''} style={{
-              height: it.fill != null ? Math.max(7, Math.round(Math.min(1, it.fill) * 100)) + '%' : '7%',
-              background: it.fill == null ? 'var(--track)' : (it.last ? color : 'var(--surface2)'),
-              border: '2px solid ' + (it.fill == null ? 'var(--border)' : color),
-              opacity: it.fill == null ? 1 : (it.last ? 1 : 0.6),
-              transition: 'height .3s',
-            }} />
-          </div>
-        ))}
+      <div className="relative">
+        <div className="absolute left-0 right-0 top-0" style={{ height }} aria-hidden="true">
+          {band && <div className="absolute left-0 right-0" style={{ bottom: (band.lo * 100) + '%', height: ((band.hi - band.lo) * 100) + '%', background: 'var(--sunk)', borderTop: '1px solid var(--hairline)', borderBottom: '1px solid var(--hairline)' }} />}
+          {showGoal && <div className="absolute left-0 right-0" style={{ bottom: (goalFill * 100) + '%', borderTop: '2px dashed var(--good-ink)', opacity: 0.8, zIndex: 1 }} />}
+        </div>
+        <div className="flex gap-1.5 relative">
+          {items.map((x, i) => {
+            const pale = band && x.fill != null && x.fill < band.lo && !x.last;
+            const on = sel === i;
+            const label = x.dow + ', ' + (x.fill == null ? 'nothing logged' : (x.fig != null ? x.fig + (x.unit ? ' ' + x.unit : '') : (x.title || '')));
+            return (
+              <button key={i} type="button" className="flex-1 flex flex-col items-stretch" aria-pressed={on} aria-label={label}
+                onClick={() => setSel(on ? null : i)} style={{ minHeight: 44 }}>
+                <div className="flex items-end w-full" style={{ height }}>
+                  <div className="w-full" title={x.title || ''} style={{
+                    height: x.fill != null ? Math.max(7, Math.round(Math.min(1, x.fill) * 100)) + '%' : '7%',
+                    background: x.fill == null ? 'var(--track)' : (x.last || on ? color : 'var(--surface2)'),
+                    border: '2px ' + (x.fill == null ? 'solid var(--border)' : (pale ? 'dashed ' : 'solid ') + color),
+                    outline: on ? '2px solid var(--text)' : 'none', outlineOffset: 1,
+                    opacity: x.fill == null ? 1 : (x.last || on ? 1 : pale ? 0.45 : 0.7),
+                    transition: 'height .3s',
+                  }} />
+                </div>
+                <div className="text-center pf mt-1" style={{ fontSize: 11, color: x.last || on ? 'var(--text)' : 'var(--muted2)' }}>{x.dow}</div>
+              </button>
+            );
+          })}
+        </div>
       </div>
-      <div className="flex gap-1.5 mt-1">
-        {items.map((it, i) => (
-          <div key={i} className="flex-1 text-center pf" style={{ fontSize: 11, color: it.last ? color : 'var(--muted2)' }}>{it.dow}</div>
-        ))}
-      </div>
+      <ChartStrip title={it ? (it.date ? fmtDayShort(it.date) : it.dow) : null} fig={it && it.fill != null ? (it.fig != null ? it.fig : null) : null} unit={it ? it.unit : null}>
+        {it ? (it.fill == null ? 'Nothing logged that day.' : [it.fig == null ? it.title : null, it.note, vsUsual(it)].filter(Boolean).join(' ')) : idle}
+      </ChartStrip>
     </div>
   );
 }
@@ -13150,8 +13375,11 @@ function MetricBreakdownSheet({ metric, db, onClose, onOpenPlay }) {
     // 7-day steps trend, bars scaled to the greater of the goal or the busiest day, with the goal marked.
     const dates = recLast7(today);
     const vals = dates.map(dt => +steps[dt] || 0);
-    const scale = Math.max(stepGoal || 0, ...vals, 1);
-    const trend = dates.map((dt, i) => ({ dow: recDow(dt), last: dt === today, fill: vals[i] > 0 ? vals[i] / scale : null, title: k(vals[i]) + ' steps' }));
+    const usualSteps = usualBand(last28Before(today).map(dt => +steps[dt] || 0));
+    const scale = Math.max(stepGoal || 0, ...vals, usualSteps ? usualSteps.hi : 0, 1);
+    const trend = dates.map((dt, i) => ({ date: dt, dow: recDow(dt), last: dt === today, fill: vals[i] > 0 ? vals[i] / scale : null, title: k(vals[i]) + ' steps',
+      fig: String(vals[i]), unit: 'steps',
+      note: stepGoal > 0 ? (vals[i] >= stepGoal ? k(vals[i] - stepGoal) + ' over your goal' + (dt === today ? ' so far.' : '.') : k(stepGoal - vals[i]) + ' short of your goal' + (dt === today ? ' so far.' : '.')) : null }));
     body = (
       <div>
         {synced ? (
@@ -13162,8 +13390,9 @@ function MetricBreakdownSheet({ metric, db, onClose, onOpenPlay }) {
             </div>
             {stepGoal > 0 && <PipLine className="mb-2" pct={pct} height={9} />}
             {streak >= 2 && <div className="pf uppercase mb-1" style={{ fontSize: 11, color: 'var(--good-ink)' }}>Step-goal streak · {streak} days</div>}
-            <div className="pf text-[11px] uppercase mb-2 mt-5" style={{ color: 'var(--muted)' }}>Last 7 days{stepGoal > 0 ? ' · dashed line is your goal' : ''}</div>
-            <DayBars items={trend} color="var(--good)" goalFill={stepGoal > 0 ? Math.min(1, stepGoal / scale) : null} />
+            <div className="pf text-[11px] uppercase mb-2 mt-5" style={{ color: 'var(--muted)' }}>Last 7 days</div>
+            <DayBars items={trend} color="var(--good)" goalFill={stepGoal > 0 ? Math.min(1, stepGoal / scale) : null} goalName="step goal"
+              usual={usualSteps ? { lo: usualSteps.lo / scale, hi: usualSteps.hi / scale } : null} />
             <div className="mt-5">
               <PartRow label="Steps today" detail={'Read from Google Health' + (lastSyncLabel ? ' · synced ' + lastSyncLabel : '')} value={k(todaySteps)} tint="var(--good)" />
               {stepGoal > 0 && <PartRow label="Daily goal" detail={custom ? 'Your custom goal, set in Settings' : 'From your activity level, set in Settings'} value={k(stepGoal)} tint="var(--good)" />}
@@ -13197,19 +13426,27 @@ function MetricBreakdownSheet({ metric, db, onClose, onOpenPlay }) {
     const nightLabel = night ? new Date(night.date).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }) : null;
     // 7-night score trend, recomputed from stages the same way the dial is, so it never drifts.
     const dates = recLast7(today);
-    const trend = dates.map(dt => {
+    const nightFill = (dt) => {
       const r = sleep[dt];
-      if (!r || !(r.min > 0)) return { dow: recDow(dt), fill: null, last: night && dt === night.date };
+      if (!r || !(r.min > 0)) return null;
       const st = (r.deep != null || r.rem != null || r.light != null || r.awake != null)
         ? { deep: r.deep || 0, rem: r.rem || 0, light: r.light || 0, awake: r.awake || 0 } : null;
       const sc = Game.sleepScore(r.min, st);
-      return { dow: recDow(dt), last: night && dt === night.date, fill: isFinite(sc) ? sc / 100 : Math.min(1, r.min / 600), title: isFinite(sc) ? sc + '/100' : hmLabel(r.min) };
+      const ok = sc != null && isFinite(sc); // a stage-less night scores null, and isFinite(null) is true
+      return { r, sc: ok ? sc : null, fill: ok ? sc / 100 : Math.min(1, r.min / 600) };
+    };
+    const trend = dates.map(dt => {
+      const n = nightFill(dt);
+      if (!n) return { date: dt, dow: recDow(dt), fill: null, last: night && dt === night.date };
+      return { date: dt, dow: recDow(dt), last: night && dt === night.date, fill: n.fill, title: n.sc != null ? n.sc + '/100' : hmLabel(n.r.min),
+        fig: n.sc != null ? String(n.sc) : null, unit: n.sc != null ? 'of 100' : null, note: n.sc != null ? hmLabel(n.r.min) + ' asleep.' : 'asleep, with no stages to score.' };
     });
+    const usualSleep = usualBand(last28Before(today).map(dt => { const n = nightFill(dt); return n ? n.fill : null; }));
     const hasTrend = trend.filter(t => t.fill != null).length >= 2;
     const TrendBlock = hasTrend ? (
       <div className="mt-5">
         <div className="pf text-[11px] uppercase mb-2" style={{ color: 'var(--muted)' }}>Last 7 nights</div>
-        <DayBars items={trend} color="var(--sleep)" />
+        <DayBars items={trend} color="var(--sleep)" usual={usualSleep} />
       </div>
     ) : null;
     if (!rec) {
@@ -13266,7 +13503,8 @@ function MetricBreakdownSheet({ metric, db, onClose, onOpenPlay }) {
     const rColor = band ? R_COLOR[band] : 'var(--muted)';
     // 7-day readiness trend, each day recomputed the same way today's is.
     const dates = recLast7(today);
-    const trend = dates.map(dt => { const sc = readinessFor(db, dt); return { dow: recDow(dt), last: dt === today, fill: sc != null ? sc / 100 : null, title: sc != null ? String(sc) : '' }; });
+    const trend = dates.map(dt => { const sc = readinessFor(db, dt); return { date: dt, dow: recDow(dt), last: dt === today, fill: sc != null ? sc / 100 : null, title: sc != null ? String(sc) : '', fig: sc != null ? String(sc) : null, unit: 'of 100' }; });
+    const usualReady = usualBand(last28Before(today).map(dt => { const sc = readinessFor(db, dt); return sc != null ? sc / 100 : null; }));
     const hasTrend = trend.filter(t => t.fill != null).length >= 2;
     body = (
       <div>
@@ -13283,7 +13521,7 @@ function MetricBreakdownSheet({ metric, db, onClose, onOpenPlay }) {
             <div className="text-[12px] mb-2 leading-snug" style={{ color: 'var(--muted)' }}>Based on {parts.anchorCount} of 3 recovery signals. The score renormalises to whatever's tracked, so more signals sharpen it.</div>
             {hasTrend && <div className="mt-4">
               <div className="pf text-[11px] uppercase mb-2" style={{ color: 'var(--muted)' }}>Last 7 days</div>
-              <DayBars items={trend} color={rColor} />
+              <DayBars items={trend} color={rColor} usual={usualReady} />
             </div>}
           </div>
         ) : (
@@ -17957,6 +18195,7 @@ function Goals({ db, update, showToast, onCheckIn, onWeigh, onOpenSetting, onBac
 
       {/* THE ANSWER AND THE EVIDENCE, in one hero. */}
       <ProgressHero db={db} />
+      <IntakeChart db={db} />
 
       {/* WHAT THE PLAN IS SET TO, on the page that says how it is going. Each row opens the same
           screen it always did, and its back comes here. Three groups of at most four rows (DESIGN.md
@@ -21629,6 +21868,18 @@ function demoStateBuild() {
   //                exemption and the streak protection are both visible.
   // ?demo&weeknow  a window running RIGHT NOW, for the dashboard banner and the shifted target.
   const demoQ = new URLSearchParams(window.location.search);
+  // ?demo&year  a year of weigh-ins (most mornings, a gain over the spring, then the cut), so the
+  //             1Y, 3M and All views of the weight chart have something to draw.
+  if (demoQ.has('year')) {
+    const rows = [];
+    for (let ago = 364; ago >= 0; ago--) {
+      if ((ago * 7) % 10 >= 8) continue;                     // a few mornings skipped
+      const d = 364 - ago;
+      const base = d < 150 ? 93 - d * 0.03 : d < 200 ? 88.5 + (d - 150) * 0.09 : 93 - (d - 200) * 0.06;
+      rows.push({ id: Store.uid(), date: shiftISO(today, -ago), scale_weight: +(base + Math.sin(d * 1.7) * 0.6).toFixed(1) });
+    }
+    s.weight_entries = rows;
+  }
   if (demoQ.has('week')) {
     s.week_plans = [{
       id: 'demo-week-past', start: shiftISO(today, -6), end: shiftISO(today, -2),

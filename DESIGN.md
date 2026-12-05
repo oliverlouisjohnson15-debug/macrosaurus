@@ -99,6 +99,8 @@ Rules:
 | `Btn` | **A**: gold fill with an ink ring, once per screen. **B**: cream with an ink ring. **Text**: `--link`, 44px target | `pixel-btn` variants |
 | `Field` | A cream window, 52px tall, focused with a 3px `--cursor` ring. It can hold buttons inside (barcode, mic, camera, import) | the input styles |
 | `Banner` | A `--sunk` strip for live context inside a sheet ("Left today", rest timer) | — |
+| `ChartStrip` | The `--sunk` strip at a chart's foot, under a 2px ink rule. Idle, it says how to read the chart; tapped, it reads the point (a Plex day, a pixel figure, a Plex unit, one sentence). `aria-live` | floating tooltip boxes over the plot |
+| `.ms-chart` | A chart's window: a question title, its answer, a priced `Seg`, the plot and a `ChartStrip` | chart cards with a caps label |
 
 ## Icons
 
@@ -173,3 +175,14 @@ did, with an Undo. Refuse a choice the data can't take before it is made, never 
 already eaten. Check at 390 px in both themes, measuring targets and contrast rather than
 eyeballing them. Every control has a spoken name with its value ("Every Saturday: very high,
 2,906 kcal").
+
+**8. Charts.** Added 2026-12-05 with design-plans/45. Every chart has the same five parts.
+(1) The title is a question ("Am I getting stronger?"); a pixel figure answers it, and one line says
+what that means against the plan. (2) Ranges and measures are a `Seg` priced with what each gives,
+dimmed with the reason when the data can't fill them. (3) The plot fits the job: a line on a fitted,
+round-numbered axis for what drifts (weight, strength); bars from zero against a dashed target for
+daily amounts; a shaded band for your usual (the middle half of the last 4 weeks, only from 7 days).
+Unlogged days are gaps, never zeros. (4) Tap, drag or arrow keys read a point into the
+`ChartStrip`, with a 2px `--link` cursor on the plot; nothing floats over the data. Each bar is a
+button with its value in its name. (5) Only a personal best is gold. Pixel figures stay ungrouped
+(their comma reads as a point) and units are Plex.
