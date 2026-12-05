@@ -112,7 +112,7 @@ test('the founder screen quotes Olly as written, with the disclaimer', () => {
   assert.ok(r.has('I went from 99 kg to 82 kg in about six months'));
   assert.ok(r.has('Olly, founder'));
   assert.ok(r.has('Results vary from person to person.'));
-  assert.ok(r.html.indexOf('/img/founder-before-after.jpg') > 0);
+  assert.ok(r.html.indexOf('/img/founder-before.jpg') > 0 && r.html.indexOf('/img/founder-after.jpg') > 0);
 });
 
 test('Premium is paid first, says the Stripe trial truthfully, and still offers Free', () => {
