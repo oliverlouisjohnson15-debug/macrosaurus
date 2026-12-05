@@ -12833,33 +12833,63 @@ function StageLegend({ stages }) {
   );
 }
 
+// "Your usual": the middle half (25th to 75th percentile) of the days logged in the 4 weeks before
+// today, or null under 7 days, where a band would be guesswork. One bad night then reads as one bad
+// night, and a run of them reads as a run (45-charts).
+function usualBand(values) {
+  const v = values.filter(x => x != null && isFinite(x) && x > 0).sort((a, b) => a - b);
+  if (v.length < 7) return null;
+  const q = (f) => { const i = (v.length - 1) * f, lo = Math.floor(i), hi = Math.ceil(i); return v[lo] + (v[hi] - v[lo]) * (i - lo); };
+  return { lo: q(0.25), hi: q(0.75), n: v.length };
+}
+function last28Before(today) { return Array.from({ length: 28 }, (_, i) => shiftISO(today, -(28 - i))); }
+
 // A 7-day trend strip: one bar per day, height = fill (0..1), the most recent day highlighted. Missing
 // days show a faint stub so gaps read as "no data" rather than zero, and an optional dashed line marks a
-// goal/threshold.
-function DayBars({ items, color, height = 40, goalFill }) {
+// goal/threshold. 45-charts: each day is a button that reads out in the strip under the bars (`fig`,
+// `unit`, `note` on the item; `title` alone still works), and `usual` ({lo, hi} as fills) shades your own
+// usual range behind them. Days under the band are drawn pale.
+function DayBars({ items, color, height = 56, goalFill, usual, goalName = 'goal' }) {
+  const [sel, setSel] = useState(null);
+  const band = usual && usual.hi > usual.lo ? { lo: Math.max(0, Math.min(1, usual.lo)), hi: Math.max(0, Math.min(1, usual.hi)) } : null;
+  const showGoal = goalFill != null && goalFill > 0 && goalFill <= 1;
+  const it = sel != null ? items[sel] : null;
+  const vsUsual = (x) => !band || x.fill == null ? '' : x.fill < band.lo ? 'Below your usual.' : x.fill > band.hi ? 'Above your usual.' : 'Within your usual.';
+  const idle = [showGoal && 'The dashed line is your ' + goalName + '.', band && 'The shaded band is your usual: the middle half of the last 4 weeks.', 'Tap a day to read it.'].filter(Boolean).join(' ');
   return (
     <div>
-      <div className="flex items-end gap-1.5 relative" style={{ height }}>
-        {goalFill != null && goalFill > 0 && goalFill <= 1 && (
-          <div className="absolute left-0 right-0" style={{ bottom: (goalFill * 100) + '%', borderTop: '2px dashed var(--muted2)', opacity: 0.7 }} />
-        )}
-        {items.map((it, i) => (
-          <div key={i} className="flex-1 flex items-end h-full">
-            <div className="w-full" title={it.title || ''} style={{
-              height: it.fill != null ? Math.max(7, Math.round(Math.min(1, it.fill) * 100)) + '%' : '7%',
-              background: it.fill == null ? 'var(--track)' : (it.last ? color : 'var(--surface2)'),
-              border: '2px solid ' + (it.fill == null ? 'var(--border)' : color),
-              opacity: it.fill == null ? 1 : (it.last ? 1 : 0.6),
-              transition: 'height .3s',
-            }} />
-          </div>
-        ))}
+      <div className="relative">
+        <div className="absolute left-0 right-0 top-0" style={{ height }} aria-hidden="true">
+          {band && <div className="absolute left-0 right-0" style={{ bottom: (band.lo * 100) + '%', height: ((band.hi - band.lo) * 100) + '%', background: 'var(--sunk)', borderTop: '1px solid var(--hairline)', borderBottom: '1px solid var(--hairline)' }} />}
+          {showGoal && <div className="absolute left-0 right-0" style={{ bottom: (goalFill * 100) + '%', borderTop: '2px dashed var(--good-ink)', opacity: 0.8, zIndex: 1 }} />}
+        </div>
+        <div className="flex gap-1.5 relative">
+          {items.map((x, i) => {
+            const pale = band && x.fill != null && x.fill < band.lo && !x.last;
+            const on = sel === i;
+            const label = x.dow + ', ' + (x.fill == null ? 'nothing logged' : (x.fig != null ? x.fig + (x.unit ? ' ' + x.unit : '') : (x.title || '')));
+            return (
+              <button key={i} type="button" className="flex-1 flex flex-col items-stretch" aria-pressed={on} aria-label={label}
+                onClick={() => setSel(on ? null : i)} style={{ minHeight: 44 }}>
+                <div className="flex items-end w-full" style={{ height }}>
+                  <div className="w-full" title={x.title || ''} style={{
+                    height: x.fill != null ? Math.max(7, Math.round(Math.min(1, x.fill) * 100)) + '%' : '7%',
+                    background: x.fill == null ? 'var(--track)' : (x.last || on ? color : 'var(--surface2)'),
+                    border: '2px ' + (x.fill == null ? 'solid var(--border)' : (pale ? 'dashed ' : 'solid ') + color),
+                    outline: on ? '2px solid var(--text)' : 'none', outlineOffset: 1,
+                    opacity: x.fill == null ? 1 : (x.last || on ? 1 : pale ? 0.45 : 0.7),
+                    transition: 'height .3s',
+                  }} />
+                </div>
+                <div className="text-center pf mt-1" style={{ fontSize: 11, color: x.last || on ? 'var(--text)' : 'var(--muted2)' }}>{x.dow}</div>
+              </button>
+            );
+          })}
+        </div>
       </div>
-      <div className="flex gap-1.5 mt-1">
-        {items.map((it, i) => (
-          <div key={i} className="flex-1 text-center pf" style={{ fontSize: 11, color: it.last ? color : 'var(--muted2)' }}>{it.dow}</div>
-        ))}
-      </div>
+      <ChartStrip title={it ? (it.date ? fmtDayShort(it.date) : it.dow) : null} fig={it && it.fill != null ? (it.fig != null ? it.fig : null) : null} unit={it ? it.unit : null}>
+        {it ? (it.fill == null ? 'Nothing logged that day.' : [it.fig == null ? it.title : null, it.note, vsUsual(it)].filter(Boolean).join(' ')) : idle}
+      </ChartStrip>
     </div>
   );
 }
@@ -13299,8 +13329,11 @@ function MetricBreakdownSheet({ metric, db, onClose, onOpenPlay }) {
     // 7-day steps trend, bars scaled to the greater of the goal or the busiest day, with the goal marked.
     const dates = recLast7(today);
     const vals = dates.map(dt => +steps[dt] || 0);
-    const scale = Math.max(stepGoal || 0, ...vals, 1);
-    const trend = dates.map((dt, i) => ({ dow: recDow(dt), last: dt === today, fill: vals[i] > 0 ? vals[i] / scale : null, title: k(vals[i]) + ' steps' }));
+    const usualSteps = usualBand(last28Before(today).map(dt => +steps[dt] || 0));
+    const scale = Math.max(stepGoal || 0, ...vals, usualSteps ? usualSteps.hi : 0, 1);
+    const trend = dates.map((dt, i) => ({ date: dt, dow: recDow(dt), last: dt === today, fill: vals[i] > 0 ? vals[i] / scale : null, title: k(vals[i]) + ' steps',
+      fig: String(vals[i]), unit: 'steps',
+      note: stepGoal > 0 ? (vals[i] >= stepGoal ? k(vals[i] - stepGoal) + ' over your goal' + (dt === today ? ' so far.' : '.') : k(stepGoal - vals[i]) + ' short of your goal' + (dt === today ? ' so far.' : '.')) : null }));
     body = (
       <div>
         {synced ? (
@@ -13311,8 +13344,9 @@ function MetricBreakdownSheet({ metric, db, onClose, onOpenPlay }) {
             </div>
             {stepGoal > 0 && <PipLine className="mb-2" pct={pct} height={9} />}
             {streak >= 2 && <div className="pf uppercase mb-1" style={{ fontSize: 11, color: 'var(--good-ink)' }}>Step-goal streak · {streak} days</div>}
-            <div className="pf text-[11px] uppercase mb-2 mt-5" style={{ color: 'var(--muted)' }}>Last 7 days{stepGoal > 0 ? ' · dashed line is your goal' : ''}</div>
-            <DayBars items={trend} color="var(--good)" goalFill={stepGoal > 0 ? Math.min(1, stepGoal / scale) : null} />
+            <div className="pf text-[11px] uppercase mb-2 mt-5" style={{ color: 'var(--muted)' }}>Last 7 days</div>
+            <DayBars items={trend} color="var(--good)" goalFill={stepGoal > 0 ? Math.min(1, stepGoal / scale) : null} goalName="step goal"
+              usual={usualSteps ? { lo: usualSteps.lo / scale, hi: usualSteps.hi / scale } : null} />
             <div className="mt-5">
               <PartRow label="Steps today" detail={'Read from Google Health' + (lastSyncLabel ? ' · synced ' + lastSyncLabel : '')} value={k(todaySteps)} tint="var(--good)" />
               {stepGoal > 0 && <PartRow label="Daily goal" detail={custom ? 'Your custom goal, set in Settings' : 'From your activity level, set in Settings'} value={k(stepGoal)} tint="var(--good)" />}
@@ -13346,19 +13380,27 @@ function MetricBreakdownSheet({ metric, db, onClose, onOpenPlay }) {
     const nightLabel = night ? new Date(night.date).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }) : null;
     // 7-night score trend, recomputed from stages the same way the dial is, so it never drifts.
     const dates = recLast7(today);
-    const trend = dates.map(dt => {
+    const nightFill = (dt) => {
       const r = sleep[dt];
-      if (!r || !(r.min > 0)) return { dow: recDow(dt), fill: null, last: night && dt === night.date };
+      if (!r || !(r.min > 0)) return null;
       const st = (r.deep != null || r.rem != null || r.light != null || r.awake != null)
         ? { deep: r.deep || 0, rem: r.rem || 0, light: r.light || 0, awake: r.awake || 0 } : null;
       const sc = Game.sleepScore(r.min, st);
-      return { dow: recDow(dt), last: night && dt === night.date, fill: isFinite(sc) ? sc / 100 : Math.min(1, r.min / 600), title: isFinite(sc) ? sc + '/100' : hmLabel(r.min) };
+      const ok = sc != null && isFinite(sc); // a stage-less night scores null, and isFinite(null) is true
+      return { r, sc: ok ? sc : null, fill: ok ? sc / 100 : Math.min(1, r.min / 600) };
+    };
+    const trend = dates.map(dt => {
+      const n = nightFill(dt);
+      if (!n) return { date: dt, dow: recDow(dt), fill: null, last: night && dt === night.date };
+      return { date: dt, dow: recDow(dt), last: night && dt === night.date, fill: n.fill, title: n.sc != null ? n.sc + '/100' : hmLabel(n.r.min),
+        fig: n.sc != null ? String(n.sc) : null, unit: n.sc != null ? 'of 100' : null, note: n.sc != null ? hmLabel(n.r.min) + ' asleep.' : 'asleep, with no stages to score.' };
     });
+    const usualSleep = usualBand(last28Before(today).map(dt => { const n = nightFill(dt); return n ? n.fill : null; }));
     const hasTrend = trend.filter(t => t.fill != null).length >= 2;
     const TrendBlock = hasTrend ? (
       <div className="mt-5">
         <div className="pf text-[11px] uppercase mb-2" style={{ color: 'var(--muted)' }}>Last 7 nights</div>
-        <DayBars items={trend} color="var(--sleep)" />
+        <DayBars items={trend} color="var(--sleep)" usual={usualSleep} />
       </div>
     ) : null;
     if (!rec) {
@@ -13415,7 +13457,8 @@ function MetricBreakdownSheet({ metric, db, onClose, onOpenPlay }) {
     const rColor = band ? R_COLOR[band] : 'var(--muted)';
     // 7-day readiness trend, each day recomputed the same way today's is.
     const dates = recLast7(today);
-    const trend = dates.map(dt => { const sc = readinessFor(db, dt); return { dow: recDow(dt), last: dt === today, fill: sc != null ? sc / 100 : null, title: sc != null ? String(sc) : '' }; });
+    const trend = dates.map(dt => { const sc = readinessFor(db, dt); return { date: dt, dow: recDow(dt), last: dt === today, fill: sc != null ? sc / 100 : null, title: sc != null ? String(sc) : '', fig: sc != null ? String(sc) : null, unit: 'of 100' }; });
+    const usualReady = usualBand(last28Before(today).map(dt => { const sc = readinessFor(db, dt); return sc != null ? sc / 100 : null; }));
     const hasTrend = trend.filter(t => t.fill != null).length >= 2;
     body = (
       <div>
@@ -13432,7 +13475,7 @@ function MetricBreakdownSheet({ metric, db, onClose, onOpenPlay }) {
             <div className="text-[12px] mb-2 leading-snug" style={{ color: 'var(--muted)' }}>Based on {parts.anchorCount} of 3 recovery signals. The score renormalises to whatever's tracked, so more signals sharpen it.</div>
             {hasTrend && <div className="mt-4">
               <div className="pf text-[11px] uppercase mb-2" style={{ color: 'var(--muted)' }}>Last 7 days</div>
-              <DayBars items={trend} color={rColor} />
+              <DayBars items={trend} color={rColor} usual={usualReady} />
             </div>}
           </div>
         ) : (

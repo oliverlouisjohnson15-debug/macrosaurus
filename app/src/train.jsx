@@ -1263,9 +1263,93 @@ function TwinsSheet({ db, update, onClose }) {
   );
 }
 
+// 45-charts: the lift chart. A line on a fitted axis, because strength moves a few per cent at a time
+// and bars from zero drew 89 → 84 kg as flat. Squares are sessions; the best one on this movement is
+// the screen's single gold mark. Sessions on an earlier movement (a rotation) stay grey and off the
+// line: their loads are not comparable. Tap, drag or arrow keys read a session out in the strip.
+function liftSeries(hist, exerciseId, measure) {
+  return hist.map(h => ({ h, own: h.exerciseId === exerciseId, v: measure === 'volume' ? (+h.tonnage || 0) : measure === 'top' ? (+h.topWeight || 0) : Training.strengthOf(h) }))
+    .filter(p => p.v > 0);
+}
+function LiftChart({ hist, exerciseId, measure, fmt, unit, readSet, axis = true }) {
+  const [sel, setSel] = useState(null);
+  const pts = liftSeries(hist, exerciseId, measure);
+  const own = pts.filter(p => p.own);
+  if (pts.length < 2 || !own.length) return null;
+  const W = 320, H = 140, padL = axis ? 38 : 10, padR = 10, padT = 12, padB = 20;
+  let lo = Math.min(...pts.map(p => p.v)), hi = Math.max(...pts.map(p => p.v));
+  if (hi - lo < hi * 0.04) { const m = (hi + lo) / 2; lo = m - hi * 0.02; hi = m + hi * 0.02; }
+  const pad = (hi - lo) * 0.15; lo -= pad; hi += pad;
+  const X = i => padL + (pts.length === 1 ? 0 : i * (W - padL - padR) / (pts.length - 1));
+  const Y = v => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
+  const bestV = Math.max(...own.map(p => p.v));
+  const bestI = pts.findIndex(p => p.own && p.v === bestV);
+  // Round gridlines (85, 90), not wherever 20% and 80% happen to fall.
+  const raw = (hi - lo) / 3, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(k => k * mag).find(k => k >= raw) || 10 * mag;
+  const ticks = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(v);
+  const ownLine = pts.map((p, i) => p.own ? X(i).toFixed(1) + ',' + Y(p.v).toFixed(1) : null).filter(Boolean).join(' ');
+  const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const months = [];
+  pts.forEach((p, i) => { const m = MONTH[+p.h.dateISO.slice(5, 7) - 1]; if (!months.length || months[months.length - 1].m !== m) months.push({ m, i }); });
+  const nearest = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const sx = ((e.clientX - r.left) / r.width) * W;
+    let best = -1, bd = Infinity;
+    pts.forEach((p, i) => { const d = Math.abs(X(i) - sx); if (d < bd) { bd = d; best = i; } });
+    return bd < 24 ? best : -1;
+  };
+  function pick(e) { const i = nearest(e); setSel(i < 0 || sel === i ? null : i); }
+  function scrub(e) { if (!e.buttons && e.pointerType !== 'touch') return; const i = nearest(e); if (i >= 0) setSel(i); }
+  function key(e) {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      setSel(sel == null ? pts.length - 1 : Math.max(0, Math.min(pts.length - 1, sel + (e.key === 'ArrowRight' ? 1 : -1))));
+    } else if (e.key === 'Escape') setSel(null);
+  }
+  const s = sel != null && pts[sel] ? pts[sel] : null;
+  const lastOwn = own[own.length - 1];
+  const since = s && s.own && s !== lastOwn ? lastOwn.v - s.v : null;
+  const sgn = v => (v > 0 ? '+' : v < 0 ? '−' : '±') + fmt(Math.abs(v));
+  const grey = pts.some(p => !p.own) ? pts.find(p => !p.own).h.name : null;
+  return (
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: H, cursor: 'pointer', touchAction: 'pan-y' }} onClick={pick} onPointerMove={scrub}
+        tabIndex={0} onKeyDown={key} role="img" aria-label={'Chart of ' + pts.length + ' sessions. Use the arrow keys to read each session.'}>
+        {axis && ticks.map((t, i) => <g key={i}>
+          <line x1={padL} y1={Y(t)} x2={W - padR} y2={Y(t)} stroke="var(--hairline)" strokeWidth="1" />
+          <text x={2} y={Y(t) + 4} fill="var(--muted)" fontSize="11">{fmt(t)}</text>
+        </g>)}
+        {s && <line x1={X(sel)} y1={padT - 4} x2={X(sel)} y2={H - padB + 2} stroke="var(--link)" strokeWidth="2" />}
+        {ownLine.includes(' ') && <polyline points={ownLine} fill="none" stroke="var(--link)" strokeWidth="2" strokeLinejoin="round" />}
+        {pts.map((p, i) => {
+          const x = X(i), y = Y(p.v), isBest = i === bestI, isSel = i === sel;
+          const z = isBest ? 10 : isSel ? 9 : 6;
+          return <rect key={i} x={x - z / 2} y={y - z / 2} width={z} height={z}
+            fill={isBest ? 'var(--accent)' : isSel ? 'var(--card)' : p.own ? 'var(--link)' : 'var(--surface3)'}
+            stroke={isBest || isSel ? 'var(--text)' : p.own ? 'none' : 'var(--muted2)'} strokeWidth={isBest || isSel ? 2 : 1} />;
+        })}
+        {months.map((m, k) => <text key={k} x={X(m.i)} y={H - 4} fill="var(--muted)" fontSize="11" textAnchor={m.i === 0 ? 'start' : m.i === pts.length - 1 ? 'end' : 'middle'}>{m.m}</text>)}
+      </svg>
+      <ChartStrip title={s ? relativeDay(s.h.dateISO, Store.todayISO()) : null} fig={s && axis ? fmt(s.v) : null} unit={s && axis ? unit : null}>
+        {s ? <span>
+          {readSet(s.h)}{' '}
+          {!s.own ? 'On ' + s.h.name.toLowerCase() + ', so not on the line.'
+            : sel === bestI ? 'Your best so far.'
+            : since != null && axis ? sgn(since) + ' ' + unit + ' since then.' : 'Your latest session.'}
+        </span> : <span>
+          The gold square is your best{grey ? ', grey ones were ' + grey.toLowerCase() : ''}. Tap or drag along the line to read any session.
+        </span>}
+      </ChartStrip>
+    </div>
+  );
+}
+
 function ExerciseDetail({ db, update, showToast, exerciseId, onBack, onMerged }) {
   useBackClose(onBack);
   const [merging, setMerging] = useState(false);
+  const [liftMeasure, setLiftMeasure] = useState('main');
   const t = tdb(db);
   const units = t.prefs.units;
   const ex = Training.byId(exerciseId, t.custom);
@@ -1357,37 +1441,53 @@ function ExerciseDetail({ db, update, showToast, exerciseId, onBack, onMerged })
       )}
       {merging && <MergeSheet db={db} update={update} showToast={showToast} fromId={exerciseId} onClose={() => setMerging(false)} onMerged={onMerged} />}
 
-      {hist.length > 1 && (
-        <Card className="p-4 mb-4">
-          <div className="pf text-[11px] uppercase mb-1" style={{ color: 'var(--muted)' }}>{pinned ? 'Top pin' : bestSetView ? 'Best set' : 'Estimated 1RM'}</div>
-          <div className="flex items-baseline gap-2 mb-4">
-            <span className="pf text-[18px] tnum">{pinned ? Training.toMachine(latest.topWeight, spec) + machineSuffix(spec, units)
-              : bestSetView ? (latest.bw ? (latest.topWeight > 0 ? '+' + Training.toMachine(latest.topWeight, spec) + machineSuffix(spec, units) : 'Bodyweight') : Training.toMachine(latest.topWeight, spec) + machineSuffix(spec, units)) + ' × ' + latest.topReps
-                : Training.toMachine(Training.strengthOf(latest), wholeSpec) + machineSuffix(wholeSpec, units)}</span>
-            {delta !== 0 && (
-              <span className="text-[12px] tnum font-bold" style={{ color: delta > 0 ? 'var(--good-ink)' : 'var(--danger)' }}>{delta > 0 ? '+' : ''}{delta}%</span>
+      {hist.length > 1 && (() => {
+        // 45-charts: question, answer, a priced measure, the plot, and the strip.
+        const setText = (h) => (h.bw ? (h.topWeight > 0 ? '+' + Training.toMachine(h.topWeight, spec) + machineSuffix(spec, units) : 'Bodyweight') : Training.toMachine(h.topWeight, spec) + machineSuffix(spec, units)) + ' × ' + h.topReps;
+        const readSet = (h) => 'Top set ' + setText(h) + ', ' + h.sets + (h.sets === 1 ? ' set.' : ' sets.');
+        const mainLabel = pinned ? 'Top pin' : bestSetView ? 'Best set' : 'Est. 1RM';
+        const mainFig = pinned ? Training.toMachine(latest.topWeight, spec) + machineSuffix(spec, units)
+          : bestSetView ? setText(latest) : Training.toMachine(Training.strengthOf(latest), wholeSpec) + machineSuffix(wholeSpec, units);
+        const ownVol = shownHist.filter(h => h.exerciseId === exerciseId && h.tonnage > 0);
+        const volOK = !pinned && ownVol.length >= 2;
+        const measure = liftMeasure === 'volume' && volOK ? 'volume' : 'main';
+        const volFig = (v) => String(Math.round(toDisplayWeight(v, units)));
+        const firstOwnVol = ownVol[0], lastOwnVol = ownVol[ownVol.length - 1];
+        const volDelta = firstOwnVol && lastOwnVol ? Math.round(((lastOwnVol.tonnage - firstOwnVol.tonnage) / firstOwnVol.tonnage) * 1000) / 10 : 0;
+        const shownDelta = measure === 'volume' ? volDelta : delta;
+        const answer = shownDelta > 0 ? 'Up ' + shownDelta + '% over these ' + shownHist.length + ' sessions.'
+          : shownDelta < 0 ? 'Down ' + Math.abs(shownDelta) + '% over these ' + shownHist.length + ' sessions.'
+          : 'Level over these ' + shownHist.length + ' sessions.';
+        return (
+          <section className="ms-chart p-4" aria-label="Am I getting stronger?">
+            <h3 className="text-[15px] mb-1" style={{ fontWeight: 700 }}>Am I getting stronger?</h3>
+            <div className="flex items-baseline gap-2">
+              {measure === 'main' && bestSetView ? <span className="text-[20px]" style={{ fontWeight: 700 }}>{mainFig}</span> : <>
+                <span className="num text-[22px]">{measure === 'volume' ? volFig(lastOwnVol.tonnage) : String(pinned ? Training.toMachine(latest.topWeight, spec) : Training.toMachine(Training.strengthOf(latest), wholeSpec))}</span>
+                <span className="text-[14px]" style={{ fontWeight: 600, color: 'var(--muted)' }}>{measure === 'volume' ? unitLabel(units) : (pinned ? machineSuffix(spec, units) : machineSuffix(wholeSpec, units)).trim()}</span>
+              </>}
+            </div>
+            <div className="text-[13px] leading-snug mb-3" style={{ color: shownDelta > 0 ? 'var(--good-ink)' : 'var(--text2)' }}>
+              {measure === 'volume' ? 'Volume, every working set added up. ' : ''}{answer}
+            </div>
+            {!pinned && (
+              <div className="mb-3">
+                <Seg value={measure} onChange={setLiftMeasure} options={[
+                  { v: 'main', l: mainLabel, price: bestSetView ? null : mainFig.replace(/[^0-9.]/g, '') || null, aria: mainLabel + ', ' + mainFig },
+                  { v: 'volume', l: 'Volume', price: volOK ? volFig(lastOwnVol.tonnage) : null, off: !volOK, why: 'needs two sessions with weights',
+                    aria: volOK ? 'Volume, ' + volFig(lastOwnVol.tonnage) + ' ' + unitLabel(units) : undefined },
+                ]} />
+                {!volOK && <div className="text-[12px] mt-1" style={{ color: 'var(--muted)' }}>Volume shows once two sessions have weights on them.</div>}
+              </div>
             )}
-          </div>
-          <div className="flex items-end gap-1 h-24">
-            {shownHist.map((h, i) => (
-              <div key={i} className="flex-1" title={h.dateISO + ' · ' + h.name}
-                style={{
-                  height: Math.max(2, (Training.strengthOf(h) / max) * 100) + '%',
-                  // The sessions on an earlier movement are shown, and shown as not-this-movement:
-                  // the shape of the run is the useful part, but the bars are not comparable loads.
-                  // Ink-purple, not gold: gold is a screen's one primary action (DESIGN.md, Colour).
-                  background: h.exerciseId === exerciseId ? 'var(--link)' : 'var(--surface3)',
-                  borderLeft: h.changed ? '2px solid var(--warn)' : 'none',
-                }} />
-            ))}
-          </div>
-          <div className="relative mt-2" style={{ height: 12 }}>
-            {monthTicks.map((tk, i) => (
-              <span key={i} className="absolute text-[11px]" style={{ color: 'var(--muted2)', left: (tk.i / shownHist.length * 100) + '%' }}>{tk.label}</span>
-            ))}
-          </div>
-        </Card>
-      )}
+            <LiftChart hist={shownHist} exerciseId={exerciseId} measure={measure === 'volume' ? 'volume' : pinned ? 'top' : 'e1rm'}
+              axis={measure === 'volume' || !bestSetView}
+              fmt={measure === 'volume' ? volFig : pinned ? (v => String(Training.toMachine(v, spec))) : (v => String(Training.toMachine(v, wholeSpec)))}
+              unit={measure === 'volume' ? unitLabel(units) : pinned ? machineSuffix(spec, units).trim() : machineSuffix(wholeSpec, units).trim()}
+              readSet={readSet} />
+          </section>
+        );
+      })()}
 
       {cameFrom && (
         <Card className="p-4 mb-4">

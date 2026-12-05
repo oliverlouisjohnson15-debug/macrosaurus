@@ -85,3 +85,67 @@ test('LineChart: the readout is a strip under the plot, with what changed since'
     assert.ok(!r.host.querySelector('svg rect[height="44"], svg rect[height="30"]'), 'no floating tooltip box inside the plot');
   } finally { r.unmount(); }
 });
+
+const liftRows = (vals, id = 'bench') => vals.map((v, i) => ({ exerciseId: id, name: 'Bench press', dateISO: sh(-60 + i * 7), sets: 4, tonnage: 2000 + i * 100,
+  e1rm: v, idx: v, topWeight: v - 15, topReps: 6, bw: false }));
+const fmt1 = v => String(Math.round(v * 10) / 10);
+
+test('LiftChart: a fitted line, the best in gold, and the strip reads a session with what changed since', () => {
+  const hist = liftRows([80, 86, 90, 88, 84]);
+  const r = mount(A.LiftChart, { hist, exerciseId: 'bench', measure: 'e1rm', fmt: fmt1, unit: 'kg', readSet: h => 'Top set ' + h.topWeight + 'kg × ' + h.topReps + '.' });
+  try {
+    const svg = r.host.querySelector('svg[role="img"]');
+    const gold = [...svg.querySelectorAll('rect')].filter(x => x.getAttribute('fill') === 'var(--accent)');
+    assert.strictEqual(gold.length, 1, 'one gold mark: the best session');
+    assert.ok(!/^0$/.test(svg.querySelector('text').textContent), 'the axis is fitted, not from zero');
+    assert.ok(/gold square is your best/.test(r.host.querySelector('.ms-chart-strip').textContent));
+    const { act } = require('react');
+    const key = () => act(() => { svg.dispatchEvent(new A.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); });
+    key(); key(); key(); // latest, then two back: the 90 kg best
+    let strip = r.host.querySelector('.ms-chart-strip').textContent;
+    assert.ok(/90/.test(strip) && /Top set 75kg × 6\./.test(strip) && /Your best so far\./.test(strip), strip);
+    key();
+    strip = r.host.querySelector('.ms-chart-strip').textContent;
+    assert.ok(/−2 kg since then\./.test(strip), strip);
+  } finally { r.unmount(); }
+});
+
+test('LiftChart: sessions on an earlier movement are grey, off the line, and say so', () => {
+  const hist = liftRows([70, 72], 'old').map(h => Object.assign(h, { name: 'Machine press' })).concat(liftRows([80, 82]).slice(0, 2).map((h, i) => Object.assign(h, { dateISO: sh(-10 + i) })));
+  const r = mount(A.LiftChart, { hist, exerciseId: 'bench', measure: 'e1rm', fmt: fmt1, unit: 'kg', readSet: () => '' });
+  try {
+    assert.ok(/grey ones were machine press/.test(r.host.querySelector('.ms-chart-strip').textContent));
+    const { act } = require('react');
+    const svg = r.host.querySelector('svg[role="img"]');
+    act(() => { svg.dispatchEvent(new A.KeyboardEvent('keydown', { key: 'Home', bubbles: true })); });
+    for (let i = 0; i < 4; i++) act(() => { svg.dispatchEvent(new A.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); });
+    assert.ok(/On machine press, so not on the line\./.test(r.host.querySelector('.ms-chart-strip').textContent));
+  } finally { r.unmount(); }
+});
+
+test('usualBand: the middle half of 4 weeks, and nothing under 7 days', () => {
+  assert.strictEqual(A.usualBand([1, 2, 3, 4, 5, 6]), null);
+  const b = A.usualBand([null, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.strictEqual(b.n, 9, 'gaps and zeros are not days');
+  assert.strictEqual(b.lo, 3); assert.strictEqual(b.hi, 7);
+});
+
+test('DayBars: every day is a button that reads out in the strip, against your goal and your usual', () => {
+  const items = [0.2, null, 0.6, 0.9].map((f, i) => ({ date: sh(-3 + i), dow: 'MTWT'[i], last: i === 3, fill: f, fig: f == null ? null : String(f * 10000), unit: 'steps', note: f == null ? null : 'Note ' + i + '.' }));
+  const r = mount(A.DayBars, { items, color: 'var(--good)', goalFill: 0.8, goalName: 'step goal', usual: { lo: 0.5, hi: 0.7 } });
+  try {
+    const strip = () => r.host.querySelector('.ms-chart-strip').textContent;
+    assert.ok(/dashed line is your step goal/.test(strip()) && /shaded band is your usual/.test(strip()), strip());
+    const btns = [...r.host.querySelectorAll('button[aria-pressed]')];
+    assert.strictEqual(btns.length, 4);
+    assert.strictEqual(btns[1].getAttribute('aria-label'), 'T, nothing logged');
+    assert.strictEqual(btns[0].getAttribute('aria-label'), 'M, 2000 steps');
+    r.clickEl(btns[0]);
+    assert.ok(/2000/.test(strip()) && /Note 0\./.test(strip()) && /Below your usual\./.test(strip()), strip());
+    assert.strictEqual(btns[0].getAttribute('aria-pressed'), 'true');
+    r.clickEl(btns[1]);
+    assert.ok(/Nothing logged that day\./.test(strip()));
+    r.clickEl(btns[2]);
+    assert.ok(/Within your usual\./.test(strip()));
+  } finally { r.unmount(); }
+});
