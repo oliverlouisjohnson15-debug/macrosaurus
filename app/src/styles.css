@@ -609,8 +609,8 @@ p, .leading-snug, .leading-relaxed { line-height: 1.55 !important; }
 
 /* ============ 35 RESET · page grammar ============
    design-plans/35-reset/01-direction.md, direction A. A screen is: the app bar, ONE hero (the only
-   inked frame), then sections of plain rows on the page. These classes back the primitives of the
-   same names in app.jsx (Hero, Section, Row); nothing else should draw a frame around a group. */
+   inked frame), then groups of choices as start-menu windows (.ms-menu, 2px ring) and lists as
+   plain rows on the page. These classes back Hero, Section and Row in app.jsx (DESIGN.md Shape). */
 .ms-hero { background: var(--card); margin: 3px 3px 24px; box-shadow: 0 -3px 0 0 var(--hero-ring), 0 3px 0 0 var(--hero-ring), -3px 0 0 0 var(--hero-ring), 3px 0 0 0 var(--hero-ring), inset 0 0 0 3px var(--card), inset 0 0 0 4px var(--hairline-strong); }
 .theme-dark .ms-hero { box-shadow: 0 -2px 0 0 var(--hero-ring), 0 2px 0 0 var(--hero-ring), -2px 0 0 0 var(--hero-ring), 2px 0 0 0 var(--hero-ring); }
 .ms-sec-h { display: flex; align-items: center; gap: 8px; min-height: 32px; border-bottom: 2px solid var(--border); padding-bottom: 6px; }
@@ -622,6 +622,25 @@ p, .leading-snug, .leading-relaxed { line-height: 1.55 !important; }
 .ms-row-t { display: block; font-weight: 600; font-size: 15px; line-height: 1.3; }
 .ms-row-d { display: block; font-size: 13px; line-height: 1.35; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ms-row-v { flex: none; font-size: 13px; color: var(--muted); }
+/* The start menu (design-plans/44 B): one 2px window per group of places to go, the ▶ cursor on the
+   chosen line, and a strip at the foot saying what it does. The hero keeps the only 3px frame. */
+.ms-menu { background: var(--card); margin: 2px 2px 26px; box-shadow: 0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border); }
+.ms-menu-h { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 8px 0 16px; }
+.ms-menu-lines { padding: 0 8px; }
+.ms-mline { display: flex; align-items: center; gap: 4px; border-top: 1px dotted var(--hairline-strong); transition: background .15s ease-out; }
+.ms-mline.is-on { background: var(--sunk); }
+.ms-mline-b { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 8px 0 4px; text-align: left; color: var(--text); }
+.ms-mline-cur { width: 10px; display: flex; align-items: center; justify-content: center; align-self: stretch; color: var(--link); flex: none; }
+.ms-mline-t { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-mline-v { flex: none; font-size: 16px; color: var(--text); white-space: nowrap; }
+.ms-mline-u { font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 12px; color: var(--muted); letter-spacing: 0; }
+.ms-menu-strip { margin-top: 6px; padding: 10px 16px 12px; min-height: 44px; background: var(--sunk); border-top: 2px solid var(--border); font-size: 13px; line-height: 1.4; color: var(--text); }
+.ms-menu-strip:empty { display: none; }
+.theme-dark .ms-menu-strip { border-top-color: var(--hairline-strong); }
+.ms-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@keyframes ms-cur { 50% { transform: translateX(2px); } }
+.ms-cur-bob { animation: ms-cur .6s steps(2) infinite; }
+@media (prefers-reduced-motion: reduce) { .ms-cur-bob { animation: none; } }
 .ms-chip { min-height: 44px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; font-weight: 600; background: var(--card); color: var(--text); margin: 2px;
   box-shadow: 0 -2px 0 0 var(--hairline-strong), 0 2px 0 0 var(--hairline-strong), -2px 0 0 0 var(--hairline-strong), 2px 0 0 0 var(--hairline-strong); }
 .ms-chip.on { box-shadow: 0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border); }

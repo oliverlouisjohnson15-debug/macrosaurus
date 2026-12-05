@@ -9,7 +9,7 @@ In the app the tokens live in `app/src/styles.css` and the primitives in `app/sr
 
 A Game Boy Color / GBA game that tracks your food and training. The pixel identity comes from a
 few exact details: notched windows, HP meters, a ▶ cursor, pixel numerals for the numbers you track,
-and the sprites. It does not come from styling every element. Everything else is calm: plain rows on
+and the sprites. It does not come from styling every element. Everything else is calm: start-menu windows on
 warm paper, readable sans text, and one hero per screen.
 
 Mode: Operate (app UI). The brief beats Impeccable's taste rules where they conflict. The one case
@@ -64,10 +64,19 @@ Rules:
   only). That gives the GBC window's missing corner pixel without any diagonal shadow. The **hero**
   window has a 3px ring plus a hairline inner frame. Each screen gets one hero window, plus at most
   one dialogue box.
-- **Rows** sit on the page between 1px hairlines. They are at least 56px tall, with a leading
-  24px pixel icon in `--link`, a 15/600 title, 13/400 detail, and a trailing value or chevron.
-- **Section**: a 15/700 heading over a 2px ink rule, with one optional link on the right ("All
-  12"). No title bars and no boxes.
+- **Start menu** (`Section menu`, which every `Row` inside it becomes a line of): a group of
+  choices is one 2px notched window on `--card`, like pressing Start. It has a 15/700 heading with one
+  optional link on the right ("Schedule"), then one line per choice: the ▶ cursor, a 24px pixel icon, a
+  16/600 title and an optional figure (Silkscreen number with a 12px Plex unit). Lines are at least
+  52px and split by a dotted hairline. The detail does not sit under each title: a `--sunk`
+  **description strip** at the foot of the window says what the highlighted line does. The first
+  line starts highlighted. The first tap moves the cursor, a tap on the highlighted line opens it, and
+  a keyboard press opens at once. The strip is a polite live region, and each line also carries its
+  detail as screen-reader text.
+- **Plain rows** (a `Row` outside a menu) sit on the page between 1px hairlines for lists of things,
+  not choices: diary entries, history, lifts. At least 56px, leading 24px icon, 15/600 title, 13/400
+  detail, trailing value or chevron.
+- **Section** (plain): a 15/700 heading over a 2px ink rule, with one optional link on the right.
 - **No card inside a card.** Scenes, sprites and charts count as art, not cards.
 
 ## Components
@@ -82,7 +91,8 @@ Rules:
 | `Dialogue` | The buddy's one voice. A small scene (ground line, dunes, a cactus) with the sprite standing in it, a "!" / "?" / "♪" emote, and below it a wide window. The window has a pixel speech tail pointing at the sprite, the name in Silkscreen with the mood beside it, a 15px line, and either a ▶ menu of answers or a blinking ▼. The same pattern is used on Today, check-ins, session done, onboarding, Talk, milestones and hatching | the buddy card, the buddy strip, "ASKS" tags, kicker-plus-title pairs |
 | `MiniDialogue` | The same box at 48px with a side tail, for the one place a sheet needs the buddy (Premium) | — |
 | `Menu` | Rows of answers, each 44px or more. The selected answer shows the ▶ cursor (a 4×7 pixel SVG) | button pairs, choice cards |
-| `Row` / `Section` | See Shape | `SettingsRow`, the Train "More" rows, diary entry cards, `CardHead` strips |
+| `Section menu` / `Row` | The start menu, see Shape. Every group of choices (Today, Progress, Train, Cook, You) | `SettingsRow` lists, the Train "More" rows, `CardHead` strips |
+| `Row` (plain) | A list item, see Shape | diary entry cards |
 | `Sheet` | Rises from the bottom: a 3px ink top edge, a grab handle, a 20px title, a close button, and a sticky footer for the one primary action | `Sheet` (kept, restyled) |
 | `Seg` | A window with segments; the active one is filled ink (paper) or neon (dark) | `Pill`, `Seg`, the LEFT/EATEN switch, log-sheet tabs |
 | `Chip` | A 44px soft-ring button with an icon, for log routes and filters | — |
@@ -125,7 +135,7 @@ says it in plain words, cheers you on and never scolds.
 
 **1. Anatomy, in this order.** App bar (back, name, at most one action) → one line of intro, only
 if the name doesn't say it → **the hero**: the page's subject drawn as itself and editable in place,
-one per screen → starting points (presets as `Row`s, active one ticked) → at most one buddy box (what just happened and why, two lines) → settings that apply now →
+one per screen → starting points (presets as menu lines, active one ticked) → at most one buddy box (what just happened and why, two lines) → settings that apply now →
 detail or forecast as one row that opens it → secondary features as one row each, with their state
 → at most one reassurance line at the foot.
 

@@ -897,12 +897,6 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
 
           The arithmetic is `Training.blockWeeks`, shared with `blockSpine`, so there is one
           definition of a finished week rather than two that drift. */}
-      {block && !blockDone && weeks.length > 1 && (
-        <div className="mb-4">
-          <div className="flex items-baseline justify-between text-[13px] mb-2"><span style={{ fontWeight: 600 }}>Week {prog.week} of {block.weeks}</span><span className="tnum" style={{ color: 'var(--muted)' }}>{weeksDone} of {weeksTotal} sessions</span></div>
-          <PipMeter value={weeksDone} target={Math.max(1, weeksTotal)} scale={1} cells={Math.max(4, Math.min(24, weeksTotal))} color="var(--weight)" small overIsFine />
-        </div>
-      )}
 
       {/* The block spine used to sit here: every block you had run, drawn end to end. It went
           because Olly could not tell what it was for, which is the only verdict that matters on an
@@ -968,6 +962,15 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
               Week {prog.week} done. That is the whole week, in the bag.
             </div>
           </Card>
+        )}
+
+        {/* WHERE THIS WEEK SITS IN THE BLOCK. Under the hero, not over it (DESIGN.md Page rules 1:
+            the hero comes first): the next hour matters more than the block's arithmetic. */}
+        {weeks.length > 1 && (
+          <div className="mb-6">
+            <div className="flex items-baseline justify-between text-[13px] mb-2"><span style={{ fontWeight: 600 }}>Week {prog.week} of {block.weeks}</span><span className="tnum" style={{ color: 'var(--muted)' }}>{weeksDone} of {weeksTotal} sessions</span></div>
+            <PipMeter value={weeksDone} target={Math.max(1, weeksTotal)} scale={1} cells={Math.max(4, Math.min(24, weeksTotal))} color="var(--weight)" small overIsFine />
+          </div>
         )}
 
         {/* ---- THE WEEK, AS SEVEN DAYS ----
@@ -1097,7 +1100,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
               )}
             </div>
           ))}
-          {shownWeekPlan.some(x => !x.log) && (
+          {viewingAhead && shownWeekPlan.some(x => !x.log) && (
             <div className="text-[11px] px-3 pb-2 leading-snug" style={{ color: 'var(--muted2)' }}>
               Hold a session and drag it to another day to move it, this week only.
             </div>
@@ -1106,11 +1109,13 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
               way to change which days it falls on, used to be two ruled bands for one thought. */}
           {!viewingAhead && (
             <div className="flex items-center justify-between gap-3 text-[12px] px-3 py-2.5" style={{ borderTop: '2px solid var(--border)' }}>
-              <span className="min-w-0" style={{ color: 'var(--muted)' }}>
+              <span className="min-w-0" style={{ color: 'var(--muted)', textWrap: 'pretty' }}>
                 {doneShown >= shownWeekPlan.length
                   ? 'That is the whole week done.'
                   : (shownWeekPlan.length - doneShown) + ' session' + (shownWeekPlan.length - doneShown === 1 ? '' : 's') + ' left this week'
-                    + (live ? '. ' + live.session.name.split(' - ')[0] + ' is still open.' : '.')}
+                    + (live ? '. ' + live.session.name.split(' - ')[0] + ' is still open.' : '.')
+                    // The drag hint, said once, in the footer of the strip it is about.
+                    + (doneShown < shownWeekPlan.length ? ' Hold one to move it.' : '')}
               </span>
               {/* The way to change which days you train, on the object that shows them. It was
                   reachable only by moving one session inside the builder, one week at a time, which
@@ -1264,7 +1269,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
           { key: 'block', label: block && !blockDone ? 'My programme' : 'Programmes', status: block && !blockDone ? (block.weeks + ' weeks · ' + (block.sessions || []).slice().sort((x, y) => x.dayOfWeek - y.dayOfWeek).map(x => WEEKDAYS[x.dayOfWeek]).filter((d, i, arr) => arr.indexOf(d) === i).join(' ')) : 'Start or pick one', icon: 'calendar', onClick: () => go('block') },
           block && !blockDone && onFreeform && { key: 'empty', label: 'Empty session', status: 'For a day that is not in the plan', icon: 'plus', onClick: () => setWhyEmpty(true) },        ].filter(Boolean);
         return (
-          <Section title="More">
+          <Section menu title="More">
             {rows.map(r => <Row key={r.key} icon={<PixelGlyph kind={r.icon} size={24} />} title={r.label} sub={r.status} onClick={r.onClick} />)}
           </Section>
         );
@@ -1327,7 +1332,7 @@ function BlockPlace({ db, block, go }) {
         actions={[{ icon: <Icon.help width="24" />, label: 'How it works', onClick: () => go('how') }]} />
       {block && !done && <>
         <div className="text-[13px] mb-4" style={{ color: 'var(--muted)' }}>Week {prog.week} of {block.weeks} · {weekRangeLabel(block.startISO, prog.week)}</div>
-        <Section title="Schedule" right={{ label: 'Move days', onClick: () => go('schedule', { blockId: block.id }) }}>
+        <Section menu title="Schedule" right={{ label: 'Move days', onClick: () => go('schedule', { blockId: block.id }) }}>
           {days.filter((s, i, arr) => arr.findIndex(x => x.name === s.name) === i).map(s => (
             <Row key={s.id} title={s.name.split(' - ')[0]} sub={(s.focus ? s.focus + ' · ' : '') + (s.exercises || []).length + ' exercises · about ' + sessionMins(s.exercises, t.prefs.restSec) + ' min'}
               icon={<span className="text-[13px]" style={{ color: 'var(--text2)', fontWeight: 600 }}>{WEEKDAYS[s.dayOfWeek]}</span>}
@@ -1335,7 +1340,7 @@ function BlockPlace({ db, block, go }) {
         </Section>
       </>}
       {block && !done && (
-        <Section title="This programme">
+        <Section menu title="This programme">
           {Training.blockSlots(block, t.custom).length > 0 && (() => {
             const ks = Training.blockSlots(block, t.custom);
             return <Row icon={<Icon.sliders width="24" />} title="Your kit"
@@ -1348,11 +1353,11 @@ function BlockPlace({ db, block, go }) {
           <Row icon={<Icon.trophy width="24" />} title="Review this programme" sub="How it went, and what comes next" onClick={() => go('review', { blockId: block.id, from: 'block' })} />
         </Section>
       )}
-      <Section title="Start one">
+      <Section menu title="Start one">
         {block && done && <Row icon={<Icon.trophy width="24" />} title="Review this programme" sub="How it went, and what comes next" onClick={() => go('review', { blockId: block.id, from: 'block' })} />}
         <Row icon={<Icon.plus width="24" />} title="Pick a programme" sub={Training.PROGRAMMES.length + ' written plans, ready to run'} onClick={() => go('programmes', { from: 'block' })} />
       </Section>
-      <Section title="More">
+      <Section menu title="More">
         <Row icon={<Icon.book width="24" />} title="Community programmes" sub="What other members are running" onClick={() => go('library')} />
         <Row icon={<Icon.history width="24" />} title="Saved programmes" sub={(t.blocks || []).length + ' saved'} onClick={() => go('blocks')} />
         <Row icon={<Icon.book width="24" />} title="Bring your history" sub="From Strong, Hevy or FitNotes" onClick={() => go('import')} />

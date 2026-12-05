@@ -4725,7 +4725,51 @@ function Hero({ className = '', style, children, ...rest }) {
   return <div className={'ms-hero ' + className} style={style} {...rest}>{children}</div>;
 }
 /* A labelled group of rows. `right` is one fact or one action ({ label, onClick }) on the label's line. */
-function Section({ title, right, className = '', children }) {
+/* THE START MENU (design-plans/44, option B). A group of rows that lead somewhere is drawn as one
+   window, the way a handheld game's Start menu is: one line per item (icon, name, a figure in pixel
+   type), a ▶ cursor on the chosen line, and a strip at the foot that says what that line does. The
+   first tap moves the cursor; a tap on the line under the cursor opens it. A keyboard press (or a
+   click with no pointer behind it, detail 0) opens straight away, so nothing is two steps from a
+   keyboard or a screen reader. `Section menu` turns it on, and every Row inside follows (MenuCtx),
+   wrappers like JourneyRow included, so a list becomes a menu by changing one prop. */
+const MenuCtx = React.createContext(null);
+function MenuWindow({ title, right, className = '', children }) {
+  const [sel, setSel] = useState(null);
+  const [strip, setStrip] = useState(null);
+  // The first line to render claims the cursor until someone moves it. Reset on every render of the
+  // window, and children render after it, in order.
+  const first = useRef(null);
+  first.current = null;
+  return (<section className={'ms-menu mb-6 ' + className} aria-label={typeof title === 'string' ? title : undefined}>
+    {(title || right) && <div className="ms-menu-h">
+      <h2 className="ms-sec-label">{title}</h2>
+      {right && (right.onClick
+        ? <button onClick={right.onClick} className="hit text-[13px] shrink-0" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>{right.label}</button>
+        : <span className="text-[13px] shrink-0" style={{ color: 'var(--muted)' }}>{right}</span>)}
+    </div>}
+    <div className="ms-menu-lines"><MenuCtx.Provider value={{ sel, setSel, first, strip }}>{children}</MenuCtx.Provider></div>
+    <div ref={setStrip} className="ms-menu-strip" aria-live="polite" />
+  </section>);
+}
+function MenuLine({ m, icon, title, sub, value, fig, unit, onClick, trailing, menuKey, className = '', ariaLabel }) {
+  const key = menuKey || (typeof title === 'string' ? title : '');
+  if (m.first.current == null) m.first.current = key;
+  const on = m.sel != null ? m.sel === key : m.first.current === key;
+  const press = (e) => { if (on || !e || e.detail === 0) { if (onClick) onClick(e); } else m.setSel(key); };
+  return (<div className={'ms-mline' + (on ? ' is-on' : '') + (className ? ' ' + className : '')}>
+    <button type="button" onClick={press} aria-current={on ? 'true' : undefined} aria-label={ariaLabel} className="ms-mline-b">
+      <span className="ms-mline-cur"><Cursor className={on ? 'ms-cur-bob' : ''} style={{ opacity: on ? 1 : 0 }} /></span>
+      {icon && <span className="shrink-0 w-7 flex justify-center ms-row-icon">{icon}</span>}
+      <span className="ms-mline-t">{title}{sub && !on && <span className="ms-sr">{' · '}{sub}</span>}</span>
+      {fig != null && fig !== '' && <span className="ms-mline-v"><span className="num">{fig}</span>{unit ? <span className="ms-mline-u"> {unit}</span> : null}</span>}
+      {value != null && <span className="ms-row-v">{value}</span>}
+    </button>
+    {trailing}
+    {on && sub && m.strip && ReactDOM.createPortal(sub, m.strip)}
+  </div>);
+}
+function Section({ title, right, className = '', children, menu }) {
+  if (menu) return <MenuWindow title={title} right={right} className={className}>{children}</MenuWindow>;
   return (<section className={'mb-6 ' + className}>
     {(title || right) && <div className="ms-sec-h">
       <h2 className="ms-sec-label">{title}</h2>
@@ -4738,10 +4782,13 @@ function Section({ title, right, className = '', children }) {
 }
 /* One line of a list: an optional leading glyph, a title with one muted detail line, an optional value,
    and a chevron when it leads somewhere. 52px tall at least, so the whole row is the tap target. */
-function Row({ icon, title, sub, value, onClick, chevron = !!onClick, trailing, className = '', ...rest }) {
+function Row({ icon, title, sub, value, onClick, chevron = !!onClick, trailing, className = '', fig, unit, menuKey, ...rest }) {
+  const m = React.useContext(MenuCtx);
+  if (m) return <MenuLine m={m} icon={icon} title={title} sub={sub} value={value} fig={fig} unit={unit} onClick={onClick} trailing={trailing} menuKey={menuKey} className={className} ariaLabel={rest['aria-label']} />;
   const body = (<>
     {icon && <span className="shrink-0 w-7 flex justify-center ms-row-icon">{icon}</span>}
     <span className="min-w-0 flex-1"><span className="ms-row-t">{title}</span>{sub && <span className="ms-row-d">{sub}</span>}</span>
+    {fig != null && fig !== '' && <span className="ms-mline-v"><span className="num">{fig}</span>{unit ? <span className="ms-mline-u"> {unit}</span> : null}</span>}
     {value != null && <span className="ms-row-v">{value}</span>}
     {trailing}
     {chevron && <span className="shrink-0" style={{ color: 'var(--muted)' }}><Icon.chevron width="16" /></span>}
@@ -4912,11 +4959,17 @@ function ConfirmDialog({ title, body, confirmLabel = 'Delete', confirmKind = 'da
 function Seg({ value, options, onChange }) {
   // 35-reset: one segmented window (DESIGN.md, Seg). The chosen segment is filled ink on paper and
   // neon after dark; the rest are plain. Settings choosers and lens switches are now the same control.
+  // An option can carry a price (`price`, a pixel figure under its label: what choosing it gives) and
+  // can be `off` (dimmed, still announced, with `why` in its label; the caller says why under the Seg).
   return (<div className="flex gap-[3px] p-[3px] m-[2px]" role="radiogroup" style={{ background: 'var(--card)', boxShadow: '0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border)' }}>
     {options.map(o => (
-      <button key={o.v} onClick={() => onChange(o.v)} role="radio" aria-checked={value === o.v}
-        className="flex-1 px-1 text-[13px] flex items-center justify-center gap-1.5"
-        style={{ minHeight: 44, fontWeight: 600, background: value === o.v ? 'var(--seg-on)' : 'transparent', color: value === o.v ? 'var(--seg-on-text)' : 'var(--muted)' }}>{o.l}</button>
+      <button key={o.v} onClick={() => { if (!o.off) onChange(o.v); }} role="radio" aria-checked={value === o.v}
+        aria-disabled={o.off ? 'true' : undefined} aria-label={o.aria || (o.off && o.why ? o.l + ', ' + o.why : undefined)}
+        className={'flex-1 min-w-0 px-1 text-[13px] flex items-center justify-center ' + (o.price != null ? 'flex-col gap-0.5' : 'gap-1.5')}
+        style={{ minHeight: o.price != null ? 52 : 44, fontWeight: 600, opacity: o.off ? 0.45 : 1, background: value === o.v ? 'var(--seg-on)' : 'transparent', color: value === o.v ? 'var(--seg-on-text)' : 'var(--muted)' }}>
+        <span>{o.l}</span>
+        {o.price != null && <span className="num text-[11px] leading-none" style={{ color: value === o.v ? 'var(--seg-on-text)' : 'var(--text)' }}>{o.price}</span>}
+      </button>
     ))}
   </div>);
 }
@@ -8349,6 +8402,23 @@ function milestoneLadder(v) {
    and the chart that all three are read off. It replaces two panels that told the same story twice
    (a buddy paragraph and a chart card), and the weigh-in log, energy and coach history moved one tap
    down into the rows under it. */
+/* The trend's change over each Progress range, in kg (null: fewer than two weigh-ins in it), and
+   whether the range adds anything: one that reaches back past the first weigh-in shows no more than
+   the smallest range that already covers it (`same`). The trend, not the scale, so one salty day
+   does not price a month. */
+function rangePrices(db, today) {
+  const ws = (db.weight_entries || []).filter(e => e.scale_weight != null).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const val = (e) => +(e.trend_weight != null ? e.trend_weight : e.scale_weight);
+  const out = { first: ws.length ? ws[0].date : null };
+  let covered = false;
+  for (const r of [30, 90, 180, 365, 'all']) {
+    const from = r === 'all' ? '' : shiftISO(today, -r);
+    const inR = ws.filter(e => e.date >= from && e.date <= today);
+    out[r] = { kg: inR.length >= 2 ? +(val(inR[inR.length - 1]) - val(inR[0])).toFixed(1) : null, same: covered };
+    if (ws.length && ws[0].date >= from) covered = true;
+  }
+  return out;
+}
 function ProgressHero({ db }) {
   const v = progressVerdict(db);
   const unit = (db.profile || {}).weight_unit;
@@ -8359,12 +8429,26 @@ function ProgressHero({ db }) {
   const metrics = [{ v: 'weight', l: 'Weight' }].concat(hasBf ? [{ v: 'bodyfat', l: 'Body fat' }, { v: 'lean', l: 'Lean' }] : []);
   const RANGES = [{ v: 30, l: '1M' }, { v: 90, l: '3M' }, { v: 180, l: '6M' }, { v: 365, l: '1Y' }, { v: 'all', l: 'All' }];
   const RANGE_WORDS = { 30: 'past month', 90: 'past 3 months', 180: 'past 6 months', 365: 'past year', all: 'all time' };
+  // 44-tab-roots: each range is priced with what it shows you - the trend's change over it - and a
+  // range with fewer than two weigh-ins in it is dimmed, with the reason said once under the control.
   const tone = v ? v.tone : 'none';
   const ink = tone === 'good' ? 'var(--good-ink)' : tone === 'warn' ? 'var(--fat-ink)' : tone === 'bad' ? 'var(--danger-ink)' : 'var(--muted)';
   const lb = unit === 'st_lb';
   const rateNum = (kg) => (kg < 0 ? '−' : kg > 0 ? '+' : '') + (lb ? (Math.abs(kg) * 2.20462).toFixed(1) : Math.abs(kg).toFixed(1));
   const last = (db.weight_entries || []).filter(e => e.scale_weight != null).sort((x, y) => (x.date < y.date ? 1 : -1))[0];
   const nowKg = v ? v.nowKg : last ? (last.trend_weight != null ? last.trend_weight : last.scale_weight) : null;
+  const priced = metric === 'weight' ? rangePrices(db, today) : {};
+  const rangeOpts = RANGES.map(o => { const pr = priced[o.v]; if (!pr) return o;
+    const why = pr.kg == null ? 'not enough weigh-ins yet' : pr.same ? 'the same as a shorter range' : null;
+    return Object.assign({}, o, {
+      price: pr.kg == null ? '–' : rateNum(pr.kg),
+      off: !!why && o.v !== range,
+      aria: o.l + ', ' + (pr.kg == null ? '' : rateNum(pr.kg) + (lb ? ' lb' : ' kg')) + (why ? (pr.kg == null ? '' : ', ') + why : ''),
+    }); });
+  const dimmed = rangeOpts.filter(o => o.off);
+  const dimNote = !dimmed.length ? null : dimmed.every(o => priced[o.v].kg == null)
+    ? 'Two weigh-ins price a range.'
+    : 'Your weigh-ins start ' + fmtShortDay(priced.first) + ', so ' + dimmed.filter(o => priced[o.v].kg != null).map(o => o.l).join(', ').replace(/, ([^,]*)$/, ' and $1') + ' show nothing more yet.';
   const lad = milestoneLadder(v);
   // Only when the news is bad, and only the most likely cause.
   const why = (() => {
@@ -8427,9 +8511,10 @@ function ProgressHero({ db }) {
       </div>
       <div className="px-4 pb-1">
         <div className="flex items-center gap-2 mb-2">
-          <div className="flex-1 min-w-0"><Seg value={range} onChange={setRange} options={RANGES} /></div>
+          <div className="flex-1 min-w-0"><Seg value={range} onChange={setRange} options={rangeOpts} /></div>
           {metrics.length > 1 && <Dropdown compact value={metric} onChange={setMetric} options={metrics} />}
         </div>
+        {dimNote && <div className="text-[12px] -mt-1 mb-2 leading-snug" style={{ color: 'var(--muted)' }}>{dimNote}</div>}
         <TrendCard db={db} tab={metric} range={range} bare
           header={<span className="text-[12px]" style={{ color: 'var(--muted)' }}>{RANGE_WORDS[range]}</span>} />
       </div>
@@ -11069,11 +11154,11 @@ function PlayBuddyView({ db, bp, streak, freezeReady, onOpenName, onTrophies, on
             </>}
         </div>
       </Hero>
-      <Section title={incubating ? null : who}>
-        {!incubating && onChat && <Row icon={<Icon.chat width="24" />} title={'Talk to ' + (named ? bp.name : 'your buddy')} onClick={onChat} />}
-        <Row icon={<Icon.trophy width="24" />} title="Trophies" onClick={onTrophies} />
-        <Row icon={<Icon.shirt width="24" />} title="Dress up" sub={sceneName} onClick={onDressUp} />
-        {!incubating && <Row icon={<Icon.flame width="24" />} title="Streak" sub={streak + ' day' + (streak === 1 ? '' : 's') + ' \u00b7 ' + (freezeReady ? 'freeze ready' : 'freeze used this month')} />}
+      <Section menu title={incubating ? null : who}>
+        {!incubating && onChat && <Row icon={<Icon.chat width="24" />} title={'Talk to ' + (named ? bp.name : 'your buddy')} sub="Ask about your day, or have it log and fix things for you." onClick={onChat} />}
+        <Row icon={<Icon.trophy width="24" />} title="Trophies" sub="Every badge you have earned, and the ones still to find." onClick={onTrophies} />
+        <Row icon={<Icon.shirt width="24" />} title="Dress up" sub={'Outfits and scenes. Now: ' + sceneName + '.'} onClick={onDressUp} />
+        {!incubating && <Row icon={<Icon.flame width="24" />} title="Streak" fig={streak} unit={streak === 1 ? 'day' : 'days'} sub={'Days in a row you have logged. ' + (freezeReady ? 'A freeze is ready if you miss one.' : 'Your freeze is used this month.')} />}
       </Section>
     </div>
   );
@@ -13808,15 +13893,20 @@ function journeyBand(db, today, eggIncubating) {
    that used to stack under it in the plan card - fibre, the drinks note, balance, the
    carryover breakdown - is one tap away on `onDetails`; what stays on the card is what is acted on
    daily (`footer`: the target adjustment and Done for today). */
-function TodayHero({ et, tot, onDetails, footer }) {
-  // 35-reset: the hero is one button. Tapping it opens the day in detail (it replaced the LEFT/EATEN
-  // switch and the "Details ›" link - one way to see the day).
+function TodayHero({ et, tot, onDetails, footer, entries, onLog }) {
+  // 35-reset: the calorie figure is one button that opens the day in detail (it replaced the
+  // LEFT/EATEN switch and the "Details ›" link). 44-tab-roots: each macro is its own button that
+  // opens that macro in place, under the columns - eaten of target, where most of it came from, and
+  // one way to log - so the commonest question ("why am I low on protein?") needs no sheet.
+  const [sel, setSel] = useState(null);
   const remaining = et.eff.kcal - tot.kcal;
   const over = remaining < 0;
-  const MAC = [['Protein', tot.protein, et.eff.protein_g, PRO, 'pro'], ['Carbs', tot.carbs, et.eff.carbs_g, CARB, 'carb'], ['Fat', tot.fat, et.eff.fat_g, FAT, 'fat'], ['Fibre', tot.fiber, E.fiberTarget(et.eff.kcal).min, 'var(--fib)', 'fib']];
+  const MAC = [['Protein', tot.protein, et.eff.protein_g, PRO, 'pro', 'protein'], ['Carbs', tot.carbs, et.eff.carbs_g, CARB, 'carb', 'carbs'], ['Fat', tot.fat, et.eff.fat_g, FAT, 'fat', 'fat'], ['Fibre', tot.fiber, E.fiberTarget(et.eff.kcal).min, 'var(--fib)', 'fib', 'fiber']];
+  const cur = MAC.find(m => m[4] === sel);
+  const top = cur && (entries || []).reduce((b, e) => { const g = +((e.computed_macros || {})[cur[5]]) || 0; return g > (b ? b.g : 0) ? { name: e.name, g } : b; }, null);
   return (
     <Hero className="mb-2">
-      <button onClick={onDetails} aria-label="Open today in detail" className="block w-full text-left px-4 pt-4 pb-4">
+      <button onClick={onDetails} aria-label={Math.abs(Math.round(remaining)).toLocaleString('en-GB') + (over ? ' kcal over' : ' kcal left') + '. Open today in detail'} className="block w-full text-left px-4 pt-4 pb-1">
         <span className="flex items-start justify-between gap-3">
           <span className="flex items-baseline gap-2.5 min-w-0">
             <span className="num tnum" style={{ color: over ? 'var(--danger-ink)' : 'var(--good-ink)', fontSize: 48, lineHeight: 1 }}>{Math.abs(Math.round(remaining))}</span>
@@ -13826,24 +13916,35 @@ function TodayHero({ et, tot, onDetails, footer }) {
         </span>
         <span className="block text-[13px] mt-1.5 mb-2.5 tnum" style={{ color: 'var(--muted)' }}>{Math.round(tot.kcal).toLocaleString('en-GB')} eaten of {Math.round(et.eff.kcal).toLocaleString('en-GB')}</span>
         <PipMeter value={tot.kcal} target={et.eff.kcal} color={over ? 'var(--danger)' : 'var(--cal)'} cells={PLAN_CELLS} />
-        <span className="grid grid-cols-4 gap-2.5 mt-4">
-          {MAC.map(([l, v, tg, c, k]) => {
-            const isFib = k === 'fib';
-            // Fibre is a goal to reach, never a limit: past the target it says "hit", not "over".
-            const o = !isFib && tg > 0 && v > tg;
-            const hit = isFib && tg > 0 && v >= tg;
-            const n = o ? Math.round(v - tg) : Math.max(0, Math.round(tg - v));
-            return (<span key={l} className="min-w-0 block">
-              <span className="block text-[12px]" style={{ color: 'var(--' + k + '-ink)', fontWeight: 600 }}>{l}</span>
-              <span className="flex items-baseline gap-1 mt-0.5 mb-1.5">
-                {hit ? <span className="num text-[16px]" style={{ color: 'var(--good-ink)' }}>hit</span>
-                  : <><span className="num text-[16px]" style={{ color: o ? 'var(--danger-ink)' : 'var(--text)' }}>{n}</span><span className="text-[13px] truncate" style={{ color: 'var(--muted)', fontWeight: 600 }}>g {o ? 'over' : 'left'}</span></>}
-              </span>
-              <PipMeter value={v} target={tg} color={c} cells={10} small overIsFine={isFib} />
-            </span>);
-          })}
-        </span>
       </button>
+      <span className="grid grid-cols-4 gap-1 px-2.5 pt-2 pb-3">
+        {MAC.map(([l, v, tg, c, k]) => {
+          const isFib = k === 'fib';
+          // Fibre is a goal to reach, never a limit: past the target it says "hit", not "over".
+          const o = !isFib && tg > 0 && v > tg;
+          const hit = isFib && tg > 0 && v >= tg;
+          const n = o ? Math.round(v - tg) : Math.max(0, Math.round(tg - v));
+          const on = sel === k;
+          return (<button key={l} type="button" onClick={() => setSel(on ? null : k)} aria-expanded={on}
+            aria-label={l + ', ' + (hit ? 'target hit' : n + ' g ' + (o ? 'over' : isFib ? 'to go' : 'left')) + (on ? '. Close' : '. Show where it came from')}
+            className="min-w-0 block text-left px-1 pt-1.5 pb-2" style={{ background: on ? 'var(--sunk)' : 'transparent', minHeight: 64 }}>
+            <span className="flex items-center gap-1 text-[12px]" style={{ color: 'var(--' + k + '-ink)', fontWeight: 600 }}>{l}</span>
+            <span className="flex items-baseline gap-1 mt-0.5 mb-1.5">
+              {hit ? <span className="text-[15px]" style={{ color: 'var(--good-ink)', fontWeight: 700 }}>hit</span>
+                : <><span className="num text-[16px]" style={{ color: o ? 'var(--danger-ink)' : 'var(--text)' }}>{n}</span><span className="text-[12px] truncate" style={{ color: 'var(--muted)', fontWeight: 600 }}>g {o ? 'over' : isFib ? 'to go' : 'left'}</span></>}
+            </span>
+            <PipMeter value={v} target={tg} color={c} cells={10} small overIsFine={isFib} />
+          </button>);
+        })}
+      </span>
+      {cur && <div className="px-3.5 pb-4"><div className="px-3 pt-2.5 pb-1" style={{ background: 'var(--sunk)' }} aria-live="polite">
+        <div className="flex items-baseline gap-1.5">
+          <span className="num text-[16px]">{Math.round(cur[1])}</span>{' '}
+          <span className="text-[13px]" style={{ color: 'var(--muted)', fontWeight: 600 }}>of {Math.round(cur[2])} g {cur[0].toLowerCase()}{cur[4] === 'fib' ? ', a floor to reach, not a limit' : ''}</span>
+        </div>
+        <div className="text-[13px] mt-1 leading-snug" style={{ color: 'var(--text)' }}>{top ? 'Most from ' + top.name + ', ' + Math.round(top.g) + ' g.' : 'Nothing logged with ' + cur[0].toLowerCase() + ' yet today.'}</div>
+        {onLog && <button type="button" onClick={onLog} className="hit text-[13px] mt-0.5" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Log food</button>}
+      </div></div>}
       {footer}
     </Hero>
   );
@@ -14629,7 +14730,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
         const due = !!(week && week.due);
         const tn = trainNextSummary(db);
         const BLOCKS = {
-          plan: <TodayHero et={et} tot={tot} onDetails={() => setDetailOpen(true)} footer={<>{phaseRow}{adjRow}{doneRow}</>} />,
+          plan: <TodayHero et={et} tot={tot} entries={entriesOn(db, Store.todayISO())} onLog={() => onQuickAdd(false)} onDetails={() => setDetailOpen(true)} footer={<>{phaseRow}{adjRow}{doneRow}</>} />,
           buddy: (<>
             <BuddyLine db={db} buddy={buddy} bp={bp} onOpenPlay={onOpenPlay} tasks={eggIncubating ? hatchTasks : null} msg={msg}
               away={forageNow.status === 'away'} dueCheckin={due && !msgChecksIn} />
@@ -14659,7 +14760,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
                 render: () => <PremiumNudge compact db={db} update={update} reason="manual" trackKey="today_top" headline="Log a meal in one snap" /> },
             ]} />
           </>),
-          recovery: (<Section title="Today">
+          recovery: (<Section menu title="Today">
             <Row icon={<Icon.dumbbell width="24" />} title="Training" onClick={() => setView('train')}
               sub={!tn ? 'Set up a training block' : tn.done ? tn.name + ' is finished' : tn.weekDone ? 'This week is done' : (tn.live ? 'In progress · ' : '') + tn.session + (tn.day ? ' · ' + tn.day : '')} />
             <JourneyRow week={week} />
@@ -14789,6 +14890,26 @@ function MealHeadMacros({ macros }) {
 /* Food's two views (35-reset): the diary, and the recipes that used to be the Cook tab. */
 function FoodSwitch({ value, onChange }) {
   return <div className="mb-3"><Pill wide value={value} onChange={onChange} options={[{ v: 'diary', l: 'Diary' }, { v: 'recipes', l: 'Cook' }]} /></div>;
+}
+/* The last time a meal of this name was logged before `date`, within a fortnight: its date and its
+   entries. Matched by name, not id, because ids are per-day layouts and "Breakfast" is the meal people mean. */
+function lastMealLike(db, date, name) {
+  const want = String(name || '').trim().toLowerCase();
+  if (!want) return null;
+  for (let i = 1; i <= 14; i++) {
+    const d = shiftISO(date, -i);
+    const meal = mealsForDay(db, d).find(x => String(x.name || '').trim().toLowerCase() === want);
+    if (!meal) continue;
+    const entries = (db.log_entries || []).filter(e => e.date === d && e.meal_id === meal.id);
+    if (entries.length) return { date: d, entries };
+  }
+  return null;
+}
+// "yesterday", "Tuesday" (this past week), or "28 Nov" - how a day reads next to `from`.
+function fmtDayWord(iso, from) {
+  if (iso === shiftISO(from, -1)) return 'yesterday';
+  if (iso > shiftISO(from, -7)) return new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long' });
+  return fmtShortDay(iso);
 }
 function FoodLog({ db, update, openLog, showToast, onSwitch }) {
   const today = Store.todayISO();
@@ -15202,10 +15323,10 @@ function FoodLog({ db, update, openLog, showToast, onSwitch }) {
             carrying the target, then one row per instrument. */}
         const isPast = date < today;
         const word = isPast ? 'under' : 'left';
-        const macroRows = [['P', 'protein', et.eff.protein_g, 'var(--pro)', 'var(--pro-ink)'], ['C', 'carbs', et.eff.carbs_g, 'var(--carb)', 'var(--carb-ink)'], ['F', 'fat', et.eff.fat_g, 'var(--fat)', 'var(--fat-ink)'], ['Fi', 'fiber', E.fiberTarget(et.eff.kcal).min, 'var(--fib)', 'var(--fib-ink)']];
+        const macroRows = [['Protein', 'protein', et.eff.protein_g, 'var(--pro)', 'var(--pro-ink)'], ['Carbs', 'carbs', et.eff.carbs_g, 'var(--carb)', 'var(--carb-ink)'], ['Fat', 'fat', et.eff.fat_g, 'var(--fat)', 'var(--fat-ink)'], ['Fibre', 'fiber', E.fiberTarget(et.eff.kcal).min, 'var(--fib)', 'var(--fib-ink)']];
         return <div className="mb-2">
           <div className="flex items-baseline justify-between gap-2">
-            <span className="tnum"><span className="num text-[16px]" style={{ color: over ? 'var(--danger-ink)' : 'var(--good-ink)' }}>{Math.abs(Math.round(rem)).toLocaleString('en-GB')}</span> <span className="text-[13px]" style={{ color: over ? 'var(--danger-ink)' : 'var(--good-ink)', fontWeight: 600 }}>kcal {over ? 'over' : word}</span></span>
+            <span className="tnum"><span className="num text-[16px]" style={{ color: over ? 'var(--danger-ink)' : 'var(--good-ink)' }}>{Math.abs(Math.round(rem))}</span> <span className="text-[13px]" style={{ color: over ? 'var(--danger-ink)' : 'var(--good-ink)', fontWeight: 600 }}>kcal {over ? 'over' : word}</span></span>
             <span className="text-[13px] tnum" style={{ color: 'var(--muted)' }}>{Math.round(tot.kcal).toLocaleString('en-GB')} of {Math.round(et.eff.kcal).toLocaleString('en-GB')} eaten</span>
           </div>
           <div className="mt-2"><PipMeter value={tot.kcal} target={et.eff.kcal} color={over ? 'var(--danger)' : 'var(--cal)'} cells={PLAN_CELLS} small /></div>
@@ -15216,7 +15337,7 @@ function FoodLog({ db, update, openLog, showToast, onSwitch }) {
               const left = Math.round(tgt - tot[k]); const mOver = !isFib && left < 0;
               const fibHit = isFib && left <= 0;
               return <div key={k} className="flex items-center gap-3" style={{ minHeight: 24 }}>
-                <span className="text-[13px] w-5 shrink-0" style={{ fontWeight: 600, color: ink }}>{l}</span>
+                <span className="text-[13px] shrink-0" style={{ width: 52, fontWeight: 600, color: ink }}>{l}</span>
                 <div className="flex-1 min-w-0"><PipMeter value={tot[k]} target={tgt} color={mOver ? 'var(--danger)' : fill} cells={10} small overIsFine={isFib} /></div>
                 <span className="text-[13px] tnum shrink-0 text-right" style={{ minWidth: 84, color: mOver ? 'var(--danger-ink)' : fibHit ? 'var(--good-ink)' : 'var(--text2)', fontWeight: 600 }}>{fibHit ? 'hit' : Math.abs(left) + ' g ' + (mOver ? 'over' : isFib ? 'to go' : word)}</span>
               </div>;
@@ -15263,19 +15384,36 @@ function FoodLog({ db, update, openLog, showToast, onSwitch }) {
               <button data-no-mealdrag onClick={() => { if (Date.now() - mealDraggedAt.current < 500) return; setMealMenu({ id: m.id }); }} aria-label={'Rename or move ' + m.name}
                 className="text-[15px] text-left truncate min-w-0" style={{ fontWeight: 700, minHeight: 44, minWidth: 44 }}>{m.name}</button>
               <div className="flex items-center gap-2 shrink-0">
-                {me.length !== 1 && <div className="flex flex-col items-end leading-tight">
+                {/* A total only when it adds something: one item already shows its own, and an empty meal says "Nothing yet" below. */}
+                {me.length > 1 && <div className="flex flex-col items-end leading-tight">
                   <span className="text-[13px] tnum" style={{ color: 'var(--muted)', fontWeight: 600 }}>{me.length ? <><span className="num" style={{ color: 'var(--text)' }}>{Math.round(ms.kcal)}</span> kcal</> : '–'}</span>
                   {me.length > 1 && <MealHeadMacros macros={ms} />}
                 </div>}
                 {/* The way into the meal's actions (copy, save, move, clear) is a real control again; tapping the name still works too. */}
-                <button data-no-mealdrag onClick={() => { if (Date.now() - mealDraggedAt.current < 500) return; setMealMenu({ id: m.id }); }} aria-label="Meal options" className="w-11 h-11 -mr-1 flex items-center justify-center" style={{ color: 'var(--link)' }}><Icon.more width="24" /></button>
+                <button data-no-mealdrag onClick={() => { if (Date.now() - mealDraggedAt.current < 500) return; setMealMenu({ id: m.id }); }} aria-label={m.name + ' options'} className="w-11 h-11 -mr-1 flex items-center justify-center" style={{ color: 'var(--link)' }}><Icon.more width="24" /></button>
                 <button data-no-mealdrag onClick={() => openLog({ date, mealId: m.id })} aria-label={'Add to ' + m.name} className="w-11 h-11 -mr-2 flex items-center justify-center" style={{ color: 'var(--link)' }}>
                   <span className="flex items-center justify-center" style={{ width: 28, height: 28, boxShadow: '0 -2px 0 0 currentColor, 0 2px 0 0 currentColor, -2px 0 0 0 currentColor, 2px 0 0 0 currentColor' }}><Icon.plus width="16" /></span></button>
               </div>
             </div>
             <div className="ms-rows">
               {me.map(e => renderEntry(e, m, mc))}
-              {!me.length && !drag && <div className="text-[13px] py-3" style={{ color: 'var(--muted)', minHeight: 44 }}>Nothing yet</div>}
+              {!me.length && !drag && (() => {
+                // 44-tab-roots: an empty meal offers its likeliest starting point, priced - the same
+                // meal the last time it was logged - as one tap with Undo, rather than only an empty
+                // box. Nothing to repeat: it says so plainly.
+                const last = lastMealLike(db, date, m.name);
+                if (!last) return <div className="text-[13px] py-3" style={{ color: 'var(--muted)', minHeight: 44 }}>Nothing yet</div>;
+                const kc = Math.round(last.entries.reduce((a, x) => a + ((x.computed_macros || {}).kcal || 0), 0));
+                const when = fmtDayWord(last.date, date);
+                return <button type="button" data-no-mealdrag onClick={() => copyEntriesTo(last.entries, date, m.id)}
+                  aria-label={'Same as ' + when + ', ' + kc.toLocaleString('en-GB') + ' kcal, ' + last.entries.length + (last.entries.length === 1 ? ' item' : ' items')}
+                  className="w-full flex items-center gap-2.5 text-left" style={{ minHeight: 52 }}>
+                  <span className="shrink-0 w-7 flex justify-center" style={{ color: 'var(--link)' }}><Icon.copy width="24" /></span>
+                  <span className="flex-1 min-w-0"><span className="block text-[15px]" style={{ fontWeight: 600, color: 'var(--link)' }}>Same as {when}</span>
+                    <span className="block text-[13px] truncate" style={{ color: 'var(--muted)' }}>{last.entries.map(x => x.name).join(', ')}</span></span>
+                  <span className="shrink-0 flex items-baseline gap-1"><span className="num text-[15px]">{kc}</span><span className="text-[12px]" style={{ color: 'var(--muted)' }}>kcal</span></span>
+                </button>;
+              })()}
               {drag && me.length === 0 && <div className="my-2 py-4 text-center text-[13px]" style={{ color: 'var(--link)', fontWeight: 600, border: '2px dashed var(--accent)' }}>Drop here</div>}
             </div>
           </section>
@@ -17821,25 +17959,31 @@ function Goals({ db, update, showToast, onCheckIn, onWeigh, onOpenSetting, onBac
       <ProgressHero db={db} />
 
       {/* WHAT THE PLAN IS SET TO, on the page that says how it is going. Each row opens the same
-          screen it always did, and its back comes here. */}
-      <Section title="Your plan">
+          screen it always did, and its back comes here. Three groups of at most four rows (DESIGN.md
+          Content budget): what the plan is, when it gets read, and the rest. */}
+      <Section menu title="Your plan">
         {base ? planRow('goal') : <Row icon={<Icon.goal width="24" />} title="Set your goal" onClick={() => onOpenSetting && onOpenSetting('goal')} />}
         {planRow('macros')}
-        {checkinRow}
+        {planRow('weekly')}
         {planRow('weekplans')}
       </Section>
 
-      <Section title="More">
-        <Row icon={<Icon.bolt width="24" />} title="Energy" onClick={() => setOpen('energy')}
-          sub={est.ok && !est.implausible ? 'You burn about ' + Math.round(est.tdee).toLocaleString() + ' kcal a day' : 'Still learning what you burn'} />
+      {/* WHEN IT GETS READ. The schedule is the section's one link, so its row doesn't repeat the
+          check-in and weigh-in rows under it. */}
+      <Section menu title="Check-ins" right={onOpenSetting && base ? { label: 'Schedule', onClick: () => onOpenSetting('checkins') } : null}>
+        {checkinRow}
         <Row icon={<Icon.scale width="24" />} title="Weigh-ins" onClick={() => setOpen('weighins')}
-          sub={weighedThisWeek + ' in the last 7 days' + (todays ? ' \u00b7 weighed today' : '')}
+          fig={weighedThisWeek} unit="this week" sub={'Weigh-ins in the last 7 days' + (todays ? ', and you weighed today' : '') + '. Tap again for the log.'}
           trailing={!todays && onWeigh ? <button type="button" onClick={onWeigh} className="shrink-0 px-2 text-[13px]" style={{ minHeight: 44, color: 'var(--link)', fontWeight: 600 }}>Weigh in</button> : null} />
-        {(db.checkins || []).length > 0 && <Row icon={<Icon.history width="24" />} title="Your plan over time" sub={(db.checkins || []).length + ' check-in' + ((db.checkins || []).length === 1 ? '' : 's')} onClick={() => setOpen('history')} />}
+        {(db.checkins || []).length > 0 && <Row icon={<Icon.history width="24" />} title="Plan over time" fig={(db.checkins || []).length} unit={(db.checkins || []).length === 1 ? 'check-in' : 'check-ins'} sub="Every check-in and what it changed." onClick={() => setOpen('history')} />}
+      </Section>
+
+      <Section menu title="More">
+        <Row icon={<Icon.bolt width="24" />} title="Energy" onClick={() => setOpen('energy')}
+          fig={est.ok && !est.implausible ? Math.round(est.tdee) : null} unit="kcal a day"
+          sub={est.ok && !est.implausible ? 'What you burn in a day, learned from your food and your trend.' : 'Still learning what you burn'} />
         {planRow('coaching')}
-        {planRow('weekly')}
-        {planRow('checkins')}
-        {onOpenSetting && <Row icon={<Icon.swap width="24" />} title="Fresh start" sub={(db.fresh_start ? 'Line drawn ' + fmtShortDay(db.fresh_start) : 'Draw a line at today and set up again') + ' \u00b7 nothing is deleted'} onClick={() => onOpenSetting('freshstart')} />}
+        {onOpenSetting && <Row icon={<Icon.swap width="24" />} title="Fresh start" sub={db.fresh_start ? 'Line drawn ' + fmtShortDay(db.fresh_start) : 'Nothing is deleted'} onClick={() => onOpenSetting('freshstart')} />}
       </Section>
 
       {open === 'energy' && <Sheet title="Energy" onClose={() => setOpen(null)}>
@@ -18267,12 +18411,13 @@ function useCommit(update) {
 // A row on the overview: what it is, and what it is currently set to. The status line is the whole
 // point of the overview - it answers most settings questions without a tap.
 // 35-reset: settings lists are the app's one list - a labelled Section of Rows - not boxed cards.
-function SettingsRow({ label, status, onClick, icon, value }) {
-  return <Row icon={icon} title={label} sub={status} value={value} onClick={onClick} />;
+function SettingsRow({ label, status, onClick, icon, value, fig, unit }) {
+  return <Row icon={icon} title={label} sub={status} value={value} fig={fig} unit={unit} onClick={onClick} />;
 }
 function MenuList({ children }) { return <>{children}</>; }
+// design-plans/44: settings lists are start menus, like every other list of places to go.
 function SettingsGroup({ title, children }) {
-  return <Section title={title}>{children}</Section>;
+  return <Section menu title={title}>{children}</Section>;
 }
 // Where a settings subscreen goes back to. You, normally; Progress when it was opened from the plan
 // rows on Progress (design-plans/34-overhaul/07), so the bar names the place you will land on.
@@ -19888,7 +20033,7 @@ function planRows(db) {
   const setBy = lastTarget && lastTarget.source === 'manual' ? 'set by you' : 'set by Macrosaurus';
   return [
       { key: 'goal', label: 'Goal', status: goalStatusLine(p, db.paused, db.phase), kw: 'goal lose weight loss fat cut maintain gain bulk rate pace speed target weight faster slower kg per week' },
-      { key: 'macros', label: 'Calories & macros', status: (base.kcal != null ? Math.round(base.kcal) + ' kcal' : 'not set') + ' · ' + setBy, kw: 'calories macros protein carbs fat kcal targets custom own numbers' },
+      { key: 'macros', label: 'Calories & macros', status: (base.kcal != null ? Math.round(base.kcal).toLocaleString('en-GB') + ' kcal' : 'not set') + ' · ' + setBy, kw: 'calories macros protein carbs fat kcal targets custom own numbers' },
       { key: 'coaching', label: 'Coaching', status: mode.l + ' · ' + (p.program_mode === 'manual' ? 'your macros never change on their own' : p.program_mode === 'collaborative' ? 'suggests a change at each check-in' : 'adjusts at each check-in'), kw: 'coaching coached approve manual adapt adjust automatic' },
       { key: 'weekly', label: 'Weekly shape', status: weeklyShapeSummary(cyc) + ' · evening out ' + (carry.enabled ? 'on' : 'off')
         // A running or imminent window is the reason this row's numbers won't match what you're eating.
@@ -19961,7 +20106,8 @@ function SettingsOverview({ db, update, onOpen, onFreshStart, onOpenProgress }) 
               // Turning it on backfills the pool with what you've already priced, same as the
               // one-time prompt in Discover does.
               if (next) (db.recipes || []).forEach(rec => { if (!rec.private) submitPublicRecipe(rec); });
-            }} className="ms-row">
+            }} className="ms-mline ms-mline-b w-full">
+              <span className="ms-mline-cur" />
               <span className="shrink-0 w-7 flex justify-center ms-row-icon"><PixelGlyph kind={ICONS[r.key]} size={24} /></span>
               <span className="min-w-0 flex-1"><span className="ms-row-t">{r.label}</span><span className="ms-row-d">{r.status}</span></span>
               <Toggle on={r.on} />
@@ -20258,8 +20404,8 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
     <div className="max-w-md lg:max-w-2xl mx-auto px-5 pb-28 lg:pb-12 pt-6 fade-in">
       <PageBar context="Your profile & settings" />
       {!isPremium && <PremiumHero onUpgrade={() => onUpgrade('you_hero')} freeLeft={freeLeft} />}
-      <Section>
-        <Row icon={<Icon.user width="24" />} title={<span className="break-all">{email || 'Your account'}</span>} sub={planLine} onClick={() => setScreen('account')} aria-label="Account" />
+      <Section menu title="Account">
+        <Row icon={<Icon.user width="24" />} menuKey="account" title={<span className="break-all">{email || 'Your account'}</span>} sub={planLine} onClick={() => setScreen('account')} aria-label="Account" />
       </Section>
       <SettingsOverview db={db} update={update} onOpen={setScreen} onFreshStart={onFreshStart} onOpenProgress={onOpenProgress} />
       {overlays}
@@ -23291,7 +23437,7 @@ function Recipes({ onSwitch, db, update, showToast, importUrl, onConsumeImport, 
           {allRecipes.length > 4 && <Row icon={<Icon.plus width="24" />} title="New recipe" sub="Build from ingredients" onClick={() => setScreen('build')} />}
         </Section>
       </>}
-      {!q && <Section title="More">
+      {!q && <Section menu title="More">
         <Row icon={<Icon.calendar width="24" />} title="Meal plan" sub="Plan the week's dinners" onClick={() => setScreen('plan')} />
         <Row icon={<Icon.cart width="24" />} title="Shopping list" sub={shoppingCount > 0 ? shoppingCount + ' item' + (shoppingCount === 1 ? '' : 's') : 'Nothing on it'} onClick={() => setScreen('shopping')} />
         <Row icon={<Icon.book width="24" />} title="Discover" sub={isPremium ? 'Recipes from the community' : 'Recipes from the community · Premium'} onClick={() => setHubTab('discover')} />
