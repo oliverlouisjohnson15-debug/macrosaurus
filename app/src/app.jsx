@@ -17906,14 +17906,12 @@ const COACH_MODES = [
 // trained, which is what "Match my training" now does for real.
 // Each preset is a starting point drawn as a little week of bars, not a name to remember
 // (design-plans/42). `levels` marks a day that leans twice as far: very high or very low.
-// v3 (design-plans/42/02): "Sat big, Sun light" is the case flex makes possible, a very high day
-// paid for by one very low day and every weekday left exactly where it was.
+// Kept to three starting points and "Match my training" (when there is a block): the chart below is
+// where a week gets shaped, so this is a short row of chips, not a list that doubles the page.
 const PLAN_PRESETS = [
   { id: 'even', label: 'Even', highDays: [] },
   { id: 'weekend', label: 'Weekends up', highDays: [0, 6] },
   { id: 'friSat', label: 'Fri up, Sat big', highDays: [5, 6], levels: { 6: 2 } },
-  { id: 'satSun', label: 'Sat big, Sun light', highDays: [6], lowDays: [0], levels: { 6: 2, 0: -2 } },
-  { id: 'training', label: 'Mon, Wed, Fri up', highDays: [1, 3, 5] },
   { id: 'match', label: 'Match my training', highDays: null },
   { id: 'custom', label: 'Custom', highDays: null },
 ];
@@ -18560,11 +18558,15 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
           const names = a => listOf(a.map(d => DOW_FULL[d]));
           const figs = a => listOf(a.map(d => DOW_FULL[d] + ' ' + sgnK(wk.deltas[d])));
           const share = fl.length ? wk.deltas[fl[0]] : 0;
+          // Low days sit their size below the flex days, so the sentence names the gap, not a delta.
+          const gaps = downs.map(d => DOW_FULL[d] + ' ' + Math.abs(wk.deltas[d] - (fl.length ? share : 0)));
+          const lowPart = downs.length ? (fl.length ? listOf(gaps) + ' kcal below your other days' : names(downs) + ' ' + figs(downs).replace(/^.*?(?=[+\u2212])/, '')) : '';
           let note;
-          if (wk.unbalanced) note = 'No day is left to flex, so ' + (wk.setSum > 0 ? names(ups) + ' come down to what ' + names(downs) + ' can cover' : names(downs) + ' only give what ' + names(ups) + ' take') + ': ' + figs(ups.concat(downs)) + '.';
-          else if (!wk.setSum && ups.length && downs.length) note = names(downs) + ' cover' + (downs.length === 1 ? 's' : '') + ' ' + names(ups) + ' exactly, so every other day stays on your usual ' + fmtK(base.kcal) + ' kcal.';
-          else if (share < 0) note = (ups.length ? figs(ups) + ' kcal' : names(downs) + ' come down less than') + (ups.length ? '. ' : ' ') + 'The ' + fl.length + ' flex day' + (fl.length === 1 ? '' : 's') + ' chip in ' + Math.abs(share) + ' kcal' + (fl.length === 1 ? '' : ' each') + ', so the week still adds up.';
-          else if (share > 0) note = figs(downs) + ' kcal, so the ' + fl.length + ' flex day' + (fl.length === 1 ? ' gets' : 's each get') + ' ' + share + ' kcal more. Nothing is lost.';
+          if (wk.unbalanced) note = 'No day is left to pay for ' + names(ups) + ', so ' + (ups.length === 1 ? 'it lands' : 'they land') + ' short: ' + figs(ups) + '. Let a day flex to give ' + (ups.length === 1 ? 'it' : 'them') + ' more.';
+          else if (!share && ups.length && downs.length) note = names(downs) + ' cover' + (downs.length === 1 ? 's' : '') + ' ' + names(ups) + ' exactly, so every other day stays on your usual ' + fmtK(base.kcal) + ' kcal.';
+          else if (!fl.length && downs.length) note = names(downs) + ' pay' + (downs.length === 1 ? 's' : '') + ' for ' + names(ups) + ': ' + figs(ups.concat(downs)) + '.';
+          else if (share < 0) note = [ups.length ? figs(ups) + ' kcal' : null, downs.length ? lowPart : null].filter(Boolean).join('. ') + '. The ' + (downs.length ? 'other ' : '') + fl.length + ' flex day' + (fl.length === 1 ? '' : 's') + ' chip in ' + Math.abs(share) + ' kcal' + (fl.length === 1 ? '' : ' each') + ', so the week still adds up.';
+          else if (share > 0) note = lowPart + ', so the ' + fl.length + ' flex day' + (fl.length === 1 ? ' gets' : 's each get') + ' ' + share + ' kcal more. Nothing is lost.';
           else note = 'Your set days cancel out, so every other day stays on your usual ' + fmtK(base.kcal) + ' kcal.';
           const warn = wk.floorLimited ? 'The high days land short: that is everything the flex days can give before your floor of ' + fmtK(floorK || 0) + ' kcal.' : null;
           return { note, warn };
@@ -18663,18 +18665,20 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
               {(() => {
                 const d = selD, cur = lvR(d), k = usual(d);
                 const m = E.applyKcalDelta(base, k - base.kcal);
-                let reason = null;
                 const opts = DAY_LEVELS.map(o => {
                   const on = cur === o.v, t = tryLevel(d, o.v);
                   const off = !on && !!t.wk && t.wk.floorLimited;
-                  if (off && !reason) reason = o.l + ' isn’t available: other days would drop below your floor of ' + fmtK(floorK || 0) + ' kcal.';
                   return { o, on, off, t, dd: t.wk ? t.wk.deltas[d] : 0 };
                 });
+                const offL = opts.filter(x => x.off).map(x => x.o.l);
+                const reason = offL.length ? listOf(offL.map((l, i) => i ? l.toLowerCase() : l)) + (offL.length === 1 ? ' isn\u2019t' : ' aren\u2019t') + ' available: a day would drop below your floor of ' + fmtK(floorK || 0) + ' kcal.' : null;
                 // Fine-tune a set day by hand, 50 kcal a step. It stays on its own side of the
                 // usual day and the week has to be able to take it.
                 const adjNow = +((cyc.adj || {})[d]) || 0;
                 const tune = (by) => {
-                  const next = Object.assign({}, cyc, { flex: true, adj: Object.assign({}, cyc.adj, { [d]: adjNow + by }) });
+                  const adjN = Object.assign({}, cyc.adj, { [d]: adjNow + by });
+                  if (!adjN[d]) delete adjN[d];   // back at its preset size: no fine-tune left to store
+                  const next = Object.assign({}, cyc, { flex: true, adj: Object.keys(adjN).length ? adjN : undefined });
                   const wk = E.cyclingWeek(next, base.kcal, floorK);
                   const kk = base.kcal + (wk ? wk.deltas[d] : 0);
                   const ok = !!wk && !wk.floorLimited && (cur > 0 ? kk > base.kcal : kk < base.kcal) && kk >= (floorK || 0);
@@ -18742,15 +18746,18 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
       const presets = (
         <div className={windowLive ? 'opacity-50' : ''}>
           <Section title="Start from" right={activePreset === 'custom' ? 'Yours: custom' : null}>
-            {PLAN_PRESETS.filter(pr => pr.id !== 'custom').map(pr => {
-              const off = pr.id === 'match' && !trainShape;
-              const mw = presetWeek(pr) || (pr.id === 'even' ? ORDER.map(d => ({ d, delta: 0, lv: 0 })) : null);
-              const on = activePreset === pr.id;
-              return <Row key={pr.id} onClick={off ? undefined : () => pickPreset(pr.id)} chevron={false} aria-pressed={on} disabled={off}
-                style={off ? { opacity: 0.55 } : undefined}
-                icon={mw ? <ShapeMiniWeek days={mw} /> : null} title={pr.label} sub={presetSub(pr)}
-                trailing={on ? <span className="shrink-0 text-[15px]" style={{ color: 'var(--link)', fontWeight: 700 }} aria-hidden="true">{'✓'}</span> : null} />;
-            })}
+            <div className="flex flex-wrap gap-1.5 pt-2.5 pb-1" role="group" aria-label="Start from">
+              {PLAN_PRESETS.filter(pr => pr.id !== 'custom' && (pr.id !== 'match' || trainShape)).map(pr => {
+                const mw = presetWeek(pr) || (pr.id === 'even' ? ORDER.map(d => ({ d, delta: 0, lv: 0 })) : null);
+                const on = activePreset === pr.id;
+                return <button key={pr.id} type="button" onClick={() => pickPreset(pr.id)} aria-pressed={on}
+                  aria-label={pr.label + (presetSub(pr) ? ': ' + presetSub(pr) : '')}
+                  className={'ms-chip' + (on ? ' on' : '')}
+                  style={on ? { background: 'var(--seg-on)', color: 'var(--seg-on-text)' } : undefined}>
+                  {mw ? <ShapeMiniWeek days={mw} /> : null}{pr.label}
+                </button>;
+              })}
+            </div>
           </Section>
         </div>
       );
