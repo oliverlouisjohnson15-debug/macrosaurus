@@ -13855,15 +13855,20 @@ function journeyBand(db, today, eggIncubating) {
    that used to stack under it in the plan card - fibre, the drinks note, balance, the
    carryover breakdown - is one tap away on `onDetails`; what stays on the card is what is acted on
    daily (`footer`: the target adjustment and Done for today). */
-function TodayHero({ et, tot, onDetails, footer }) {
-  // 35-reset: the hero is one button. Tapping it opens the day in detail (it replaced the LEFT/EATEN
-  // switch and the "Details ›" link - one way to see the day).
+function TodayHero({ et, tot, onDetails, footer, entries, onLog }) {
+  // 35-reset: the calorie figure is one button that opens the day in detail (it replaced the
+  // LEFT/EATEN switch and the "Details ›" link). 44-tab-roots: each macro is its own button that
+  // opens that macro in place, under the columns - eaten of target, where most of it came from, and
+  // one way to log - so the commonest question ("why am I low on protein?") needs no sheet.
+  const [sel, setSel] = useState(null);
   const remaining = et.eff.kcal - tot.kcal;
   const over = remaining < 0;
-  const MAC = [['Protein', tot.protein, et.eff.protein_g, PRO, 'pro'], ['Carbs', tot.carbs, et.eff.carbs_g, CARB, 'carb'], ['Fat', tot.fat, et.eff.fat_g, FAT, 'fat'], ['Fibre', tot.fiber, E.fiberTarget(et.eff.kcal).min, 'var(--fib)', 'fib']];
+  const MAC = [['Protein', tot.protein, et.eff.protein_g, PRO, 'pro', 'protein'], ['Carbs', tot.carbs, et.eff.carbs_g, CARB, 'carb', 'carbs'], ['Fat', tot.fat, et.eff.fat_g, FAT, 'fat', 'fat'], ['Fibre', tot.fiber, E.fiberTarget(et.eff.kcal).min, 'var(--fib)', 'fib', 'fiber']];
+  const cur = MAC.find(m => m[4] === sel);
+  const top = cur && (entries || []).reduce((b, e) => { const g = +((e.computed_macros || {})[cur[5]]) || 0; return g > (b ? b.g : 0) ? { name: e.name, g } : b; }, null);
   return (
     <Hero className="mb-2">
-      <button onClick={onDetails} aria-label={Math.abs(Math.round(remaining)).toLocaleString('en-GB') + (over ? ' kcal over' : ' kcal left') + '. Open today in detail'} className="block w-full text-left px-4 pt-4 pb-4">
+      <button onClick={onDetails} aria-label={Math.abs(Math.round(remaining)).toLocaleString('en-GB') + (over ? ' kcal over' : ' kcal left') + '. Open today in detail'} className="block w-full text-left px-4 pt-4 pb-1">
         <span className="flex items-start justify-between gap-3">
           <span className="flex items-baseline gap-2.5 min-w-0">
             <span className="num tnum" style={{ color: over ? 'var(--danger-ink)' : 'var(--good-ink)', fontSize: 48, lineHeight: 1 }}>{Math.abs(Math.round(remaining))}</span>
@@ -13873,24 +13878,35 @@ function TodayHero({ et, tot, onDetails, footer }) {
         </span>
         <span className="block text-[13px] mt-1.5 mb-2.5 tnum" style={{ color: 'var(--muted)' }}>{Math.round(tot.kcal).toLocaleString('en-GB')} eaten of {Math.round(et.eff.kcal).toLocaleString('en-GB')}</span>
         <PipMeter value={tot.kcal} target={et.eff.kcal} color={over ? 'var(--danger)' : 'var(--cal)'} cells={PLAN_CELLS} />
-        <span className="grid grid-cols-4 gap-2.5 mt-4">
-          {MAC.map(([l, v, tg, c, k]) => {
-            const isFib = k === 'fib';
-            // Fibre is a goal to reach, never a limit: past the target it says "hit", not "over".
-            const o = !isFib && tg > 0 && v > tg;
-            const hit = isFib && tg > 0 && v >= tg;
-            const n = o ? Math.round(v - tg) : Math.max(0, Math.round(tg - v));
-            return (<span key={l} className="min-w-0 block">
-              <span className="block text-[12px]" style={{ color: 'var(--' + k + '-ink)', fontWeight: 600 }}>{l}</span>
-              <span className="flex items-baseline gap-1 mt-0.5 mb-1.5">
-                {hit ? <span className="text-[15px]" style={{ color: 'var(--good-ink)', fontWeight: 700 }}>hit</span>
-                  : <><span className="num text-[16px]" style={{ color: o ? 'var(--danger-ink)' : 'var(--text)' }}>{n}</span><span className="text-[13px] truncate" style={{ color: 'var(--muted)', fontWeight: 600 }}>g {o ? 'over' : isFib ? 'to go' : 'left'}</span></>}
-              </span>
-              <PipMeter value={v} target={tg} color={c} cells={10} small overIsFine={isFib} />
-            </span>);
-          })}
-        </span>
       </button>
+      <span className="grid grid-cols-4 gap-1 px-2.5 pt-2 pb-3">
+        {MAC.map(([l, v, tg, c, k]) => {
+          const isFib = k === 'fib';
+          // Fibre is a goal to reach, never a limit: past the target it says "hit", not "over".
+          const o = !isFib && tg > 0 && v > tg;
+          const hit = isFib && tg > 0 && v >= tg;
+          const n = o ? Math.round(v - tg) : Math.max(0, Math.round(tg - v));
+          const on = sel === k;
+          return (<button key={l} type="button" onClick={() => setSel(on ? null : k)} aria-expanded={on}
+            aria-label={l + ', ' + (hit ? 'target hit' : n + ' g ' + (o ? 'over' : isFib ? 'to go' : 'left')) + (on ? '. Close' : '. Show where it came from')}
+            className="min-w-0 block text-left px-1 pt-1.5 pb-2" style={{ background: on ? 'var(--sunk)' : 'transparent', minHeight: 64 }}>
+            <span className="flex items-center gap-1 text-[12px]" style={{ color: 'var(--' + k + '-ink)', fontWeight: 600 }}>{l}</span>
+            <span className="flex items-baseline gap-1 mt-0.5 mb-1.5">
+              {hit ? <span className="text-[15px]" style={{ color: 'var(--good-ink)', fontWeight: 700 }}>hit</span>
+                : <><span className="num text-[16px]" style={{ color: o ? 'var(--danger-ink)' : 'var(--text)' }}>{n}</span><span className="text-[12px] truncate" style={{ color: 'var(--muted)', fontWeight: 600 }}>g {o ? 'over' : isFib ? 'to go' : 'left'}</span></>}
+            </span>
+            <PipMeter value={v} target={tg} color={c} cells={10} small overIsFine={isFib} />
+          </button>);
+        })}
+      </span>
+      {cur && <div className="px-3.5 pb-4"><div className="px-3 pt-2.5 pb-1" style={{ background: 'var(--sunk)' }} aria-live="polite">
+        <div className="flex items-baseline gap-1.5">
+          <span className="num text-[16px]">{Math.round(cur[1])}</span>{' '}
+          <span className="text-[13px]" style={{ color: 'var(--muted)', fontWeight: 600 }}>of {Math.round(cur[2])} g {cur[0].toLowerCase()}{cur[4] === 'fib' ? ', a floor to reach, not a limit' : ''}</span>
+        </div>
+        <div className="text-[13px] mt-1 leading-snug" style={{ color: 'var(--text)' }}>{top ? 'Most from ' + top.name + ', ' + Math.round(top.g) + ' g.' : 'Nothing logged with ' + cur[0].toLowerCase() + ' yet today.'}</div>
+        {onLog && <button type="button" onClick={onLog} className="hit text-[13px] mt-0.5" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Log food</button>}
+      </div></div>}
       {footer}
     </Hero>
   );
@@ -14676,7 +14692,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
         const due = !!(week && week.due);
         const tn = trainNextSummary(db);
         const BLOCKS = {
-          plan: <TodayHero et={et} tot={tot} onDetails={() => setDetailOpen(true)} footer={<>{phaseRow}{adjRow}{doneRow}</>} />,
+          plan: <TodayHero et={et} tot={tot} entries={entriesOn(db, Store.todayISO())} onLog={() => onQuickAdd(false)} onDetails={() => setDetailOpen(true)} footer={<>{phaseRow}{adjRow}{doneRow}</>} />,
           buddy: (<>
             <BuddyLine db={db} buddy={buddy} bp={bp} onOpenPlay={onOpenPlay} tasks={eggIncubating ? hatchTasks : null} msg={msg}
               away={forageNow.status === 'away'} dueCheckin={due && !msgChecksIn} />

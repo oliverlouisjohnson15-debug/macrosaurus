@@ -57,3 +57,31 @@ test('Today: the hero speaks its value, and fibre reads "to go" as it does on Fo
     assert.ok(r.has('g to go'), r.text);
   } finally { r.unmount(); }
 });
+
+test('Today: tapping a macro opens it in place, with where most of it came from and one way to log', () => {
+  const et = { eff: { kcal: 2236, protein_g: 170, carbs_g: 230, fat_g: 70 } };
+  const tot = { kcal: 1135, protein: 114, carbs: 123, fat: 22, fiber: 20 };
+  const entries = [
+    { name: 'Porridge', computed_macros: { protein: 20, carbs: 60, fat: 8, fiber: 7 } },
+    { name: 'Chicken & rice bowl', computed_macros: { protein: 48, carbs: 50, fat: 13, fiber: 3 } },
+  ];
+  let logged = 0;
+  const r = mount(A.TodayHero, { et, tot, entries, onDetails() {}, onLog: () => { logged++; } });
+  try {
+    assert.ok(!r.has('Most from'), 'nothing is open until a macro is tapped');
+    const pro = Array.from(r.host.querySelectorAll('button')).find(b => /^Protein, 56 g left/.test(b.getAttribute('aria-label') || ''));
+    assert.ok(pro, 'the protein column is its own button');
+    r.clickEl(pro);
+    assert.strictEqual(pro.getAttribute('aria-expanded'), 'true');
+    assert.ok(r.has('114 of 170 g protein'), r.text);
+    assert.ok(r.has('Most from Chicken & rice bowl, 48 g.'), r.text);
+    r.click('Log food');
+    assert.strictEqual(logged, 1);
+    r.clickEl(pro);
+    assert.ok(!r.has('Most from'), 'a second tap closes it');
+    const fib = Array.from(r.host.querySelectorAll('button')).find(b => /^Fibre/.test(b.getAttribute('aria-label') || ''));
+    r.clickEl(fib);
+    assert.ok(r.has('a floor to reach, not a limit'), r.text);
+    assert.ok(r.has('Most from Porridge, 7 g.'), r.text);
+  } finally { r.unmount(); }
+});
