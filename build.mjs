@@ -109,6 +109,7 @@ const cofidJs = banner('cofid.js') + minJs(read('app/cofid.js'));
 const trainingJs = banner('training.js') + minJs(read('app/training.js'));
 const talkJs = banner('talk.js') + minJs(read('app/talk.js'));
 const menuJs = banner('menu.js') + minJs(read('app/menu.js'));
+const insightJs = banner('insight.js') + minJs(read('app/insight.js'));
 
 let html = read('index.html');
 
@@ -190,6 +191,17 @@ if (html.includes('<script>\n/*\n * menu.js')) {
   const kEnd = html.indexOf('</script>', html.indexOf('<script>\n/*\n * talk.js')) + '</script>'.length;
   if (kEnd < '</script>'.length) throw new Error('talk block end not found for menu.js insertion');
   html = html.slice(0, kEnd) + '\n' + menuBlock + html.slice(kEnd);
+}
+
+// insight block (what the buddy has noticed across the fortnight) - splice if present, else
+// first-time insert after menu. Load order only has to put it before the app script that reads Insight.
+const insightBlock = '<script>\n' + insightJs + '\n</script>';
+if (html.includes('<script>\n/*\n * insight.js')) {
+  spliceBlock('<script>\n/*\n * insight.js', insightBlock, '</script>');
+} else {
+  const mEnd = html.indexOf('</script>', html.indexOf('<script>\n/*\n * menu.js')) + '</script>'.length;
+  if (mEnd < '</script>'.length) throw new Error('menu block end not found for insight.js insertion');
+  html = html.slice(0, mEnd) + '\n' + insightBlock + html.slice(mEnd);
 }
 
 // app block (transpiled): the script holding the React app. Babel's output start can vary between

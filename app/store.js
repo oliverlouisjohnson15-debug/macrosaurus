@@ -55,6 +55,8 @@
     newToTracking: false,   // set at onboarding; true = the buddy runs its teaching curriculum
     lessonState: { seen: [], lastAck: null }, // curriculum progress: lesson keys learnt + last ack date
     readAckDate: null,      // ISO date the buddy's morning read was dismissed, so it shows once a day
+    insightAckDate: null,   // ISO date the buddy's fortnight insight was answered, so it says it once a day
+    insightSeen: {},        // insight key -> ISO date last shown, so the same finding does not open every morning
     greetedDate: null,      // ISO date the buddy last greeted an arrival (wave/wake/yawn), so the
                             // hello happens once a day and not on every render or tab switch
     premiumSince: null,     // ISO date the current Premium run began; null while free. Bounds how far
@@ -276,6 +278,10 @@
       // ({ id, start, end, kind, label, intent, eating, moving, data, acceptRateKgPerWeek,
       // createdAt, outcome }). Append-only and unioned by id, like meal_templates and targets.
       week_plans: [],
+      // The buddy's read of the last fortnight for one day (app/insight.js). Premium only: the model's
+      // write-up, cached so a day costs one call however many times Today opens. { date, key, text,
+      // action, ai } or { date, failed } when the read did not come back (the free finding stands in).
+      buddy_insight: null,
       paused: false,      // goal paused (holiday mode)
       diet_break: null,       // temporary maintenance phase: { start, end, returnGoal }
       // A goal weight by a date ("80 kg by 21 Dec"). One at a time; the app works out the rate and
