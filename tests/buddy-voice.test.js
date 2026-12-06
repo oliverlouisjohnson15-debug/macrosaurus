@@ -88,7 +88,10 @@ test('both coaching surfaces speak through the buddy, not a fixed tail', () => {
   // in, and the personality silently stops mattering again.
   const coach = SRC.slice(SRC.indexOf('function recoveryCoachLine('), SRC.indexOf('function readinessRecap('));
   const recap = SRC.slice(SRC.indexOf('function readinessRecap('), SRC.indexOf('function BuddyReadinessSheet('));
-  assert.ok((coach.match(/buddySay\(/g) || []).length >= 3, 'a readiness band coaches without the buddy');
+  // Every readiness band speaks through the buddy: either a buddySay per band, or one `said` helper
+  // that calls buddySay and is used by every band.
+  const viaHelper = /const said = [^\n]*buddySay\(/.test(coach) && (coach.match(/return said\(/g) || []).length >= 3;
+  assert.ok(viaHelper || (coach.match(/buddySay\(/g) || []).length >= 3, 'a readiness band coaches without the buddy');
   assert.ok((recap.match(/buddySay\(/g) || []).length >= 3, 'a morning read line coaches without the buddy');
   // The old fixed tails, by name, so they cannot creep back.
   for (const dead of ["I'm right behind you", 'Go get it', 'I like you rested, let', 'Keep that up and I grow strong']) {

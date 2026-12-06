@@ -2926,6 +2926,13 @@ function insightInput(db, today) {
     .map(w => ({ date: w.date, kg: +(w.trend_weight != null ? w.trend_weight : w.scale_weight) }));
   return { days, weights, goal: { type: (db.profile || {}).goalType || null, weeklyKg: null } };
 }
+// The last month of what they ate, one row per entry, for Insight.proteinFix. Today is left out so a
+// food just logged is not suggested back at them as the answer to the gap it already shrank.
+function recentFoodLog(db, today) {
+  const from = shiftISO(today, -30);
+  return (db.log_entries || []).filter(e => e.date >= from && e.date < today && e.computed_macros)
+    .map(e => ({ date: e.date, name: e.name, kcal: +e.computed_macros.kcal || 0, protein: +e.computed_macros.protein || 0 }));
+}
 // Which findings the buddy has said lately, so the same one does not open every morning.
 function insightRecent(db) { return ((db.profile || {}).insightSeen) || {}; }
 /* PREMIUM: the fortnight, read by the model. One call a day at most, cached on the db with the date
@@ -9785,19 +9792,14 @@ function nextLesson(db, today) {
 // only starts when you actually tap its CTA, snoozed in the resolver), and the whole set only surfaces
 // on alternate days, so the buddy points you somewhere new without ever nagging. Returns one or null.
 function engagementNudge(db, today) {
-  const who = (db.buddy && db.buddy.name) || 'Your buddy';
   const dm = (db.profile && db.profile.nudgesDismissed) || {};
   const fresh = (key, days) => !(dm[key] && (Date.now() - dm[key]) < days * 864e5);
-  const loggedToday = (db.log_entries || []).some(e => e.date === today);
   const cands = [];
-  const lastFight = (db.fight && db.fight.lastDailyDate) || null;
-  const fightIdle = loggedToday && (!lastFight || Game.daysBetween(lastFight, today) >= 3);
-  if (fightIdle && fresh('nudge_fight', 3)) cands.push({ key: 'nudge_fight', text: who + " is itching for a scrap. Take this week's eating into a fight and win some Amber.", cta: 'To battle', action: 'fight' });
   // Profile completion, drip-fed after onboarding: offer the deferred body-fat number so protein sharpens.
   // Only for people who've never given a body-fat reading. If they already log it (profile or any
   // weigh-in), their protein is already sized to fat-free mass and this nudge is just noise.
   const hasBodyFat = (db.profile && db.profile.bodyFatPct != null) || (db.weight_entries || []).some(w => w.bodyfat != null);
-  if (!hasBodyFat && fresh('nudge_finetune', 14)) cands.push({ key: 'nudge_finetune', text: "Want me to sharpen your plan? Pop your body fat in with a weigh-in over in Progress and I'll size your protein just right.", cta: 'Show me', action: 'progress' });
+  if (!hasBodyFat && fresh('nudge_finetune', 14)) cands.push({ key: 'nudge_finetune', text: 'Add a body-fat reading at your next weigh-in and I’ll size your protein to your lean mass.', cta: 'Show me', action: 'progress' });
   // Body fat goes stale by MOVEMENT, not by calendar: your protein target is sized off lean mass, so
   // what matters is how far the body has travelled since the reading. Someone holding steady is never
   // chased; someone 4 kg down is told exactly why it's worth measuring again.
@@ -9805,26 +9807,15 @@ function engagementNudge(db, today) {
     const rd = bodyFatReadingDue(db, today);
     if (rd.due) cands.push({ key: 'nudge_bf_refresh', action: 'progress', cta: 'Update it',
       text: rd.reason === 'moved'
-        ? "You're " + fmtWeightDelta(-Math.abs(rd.kgMoved), (db.profile || {}).weight_unit).replace('−', '') + " different since your last body-fat reading, so the one I'm using is out of date. A fresh one keeps your protein sized to the body you've got now."
-        : "It's been a few months since your last body-fat reading. Take a fresh one when you get a chance and I'll re-size your protein around it." });
+        ? "You've moved " + fmtWeightDelta(-Math.abs(rd.kgMoved), (db.profile || {}).weight_unit).replace('−', '') + " since your last body-fat reading. A fresh one keeps your protein target right."
+        : 'Your body-fat reading is a few months old. A fresh one keeps your protein target right.' });
   }
-  if (fresh('nudge_amber', 6)) cands.push({ key: 'nudge_amber', text: "Did you know I earn you Amber? A little for logging each day, more for winning fights. Spend it in the shop to kit me out.", cta: 'See shop', action: 'shop' });
-  // Buy-me-something: a friendly explainer of how the shop works, so the Amber has an obvious payoff.
-  const amber = Game.amberBalance(db.amber_ledger);
-  if (amber >= 60 && fresh('nudge_shop', 7)) cands.push({ key: 'nudge_shop', text: "Psst, you've got " + amber + " Amber. Open the Shop from the Play hub and treat me to a glowing aura or a whole new colour.", cta: 'Buy me something', action: 'shop' });
-  if (fresh('nudge_cook', 6)) cands.push({ key: 'nudge_cook', text: "Fancy something new? The Cook tab has quick high-protein ideas you can log in a tap.", cta: 'Open Cook', action: 'cook' });
-  // Predictive: when the trend supports an honest projection, the buddy names the finish line. Makes it
-  // feel like it's reading your progress, not just reminding you to log.
-  const proj = goalProjection(db);
-  /* nudge_eta is retired under option B. It said "at this rate you will be there in N weeks, see
-     progress" - which is now the clause on the end of every line the buddy says, and a card band
-     underneath it with the chevron on. A nudge that repeats the card it is sitting in is the noise
-     this whole pass exists to remove. */
-  // Cook-from-fridge: only worth suggesting once there are enough saved recipes to match against, so a
-  // tap actually lands on results rather than an empty "nothing to match yet" screen.
-  if ((db.recipes || []).length >= 3 && fresh('nudge_fridge', 8)) cands.push({ key: 'nudge_fridge', text: "Got food that needs using up? Snap your fridge or cupboard and I'll find recipes you can make right now.", cta: 'Cook from my fridge', action: 'cook_fridge' });
-  if (fresh('nudge_ig', 9)) cands.push({ key: 'nudge_ig', text: "Find me on Instagram @macrosaurus.app for tips, recipes and a daily nudge.", cta: 'Follow', action: 'instagram' });
-  if (fresh('nudge_feedback', 12)) cands.push({ key: 'nudge_feedback', text: "Got an idea to make me better? Pop it in Settings, the team reads every one.", cta: 'Suggest', action: 'feedback' });
+  /* NO ADS IN THE BUDDY'S MOUTH. The Amber explainer, the shop, the Cook tab, cook-from-fridge,
+     Instagram and "send us feedback" all used to rotate through this box every other day, in the
+     same voice and the same place as real coaching. That is how a coach becomes something you tap
+     past: once a third of what it says is marketing, all of it reads like marketing. Those things
+     live where they belong now (the Play hub, Cook, Settings) and the buddy only says things about
+     the person's own food, body and training. */
   if (!cands.length) return null;
   const doy = Math.floor((new Date(today + 'T00:00:00') - new Date(today.slice(0, 4) + '-01-01T00:00:00')) / 864e5);
   if (doy % 2 !== 0) return null; // surface at most every other day
@@ -9851,7 +9842,7 @@ function buddyCoach(db, today, streak) {
   // session counts as activity, so somebody who trained after work is never told their run is about
   // to break: they have already done the hardest thing anyone does all day.
   if (Game.streakAtRisk(streak, logged.length > 0 || weighedToday || trainedToday, hour, 18) && !snoozed('coach_streaksave', 4)) {
-    return { text: 'Anything logged before midnight keeps our ' + streak + ' days going. A weight or a session counts too, and I’ll be here either way.', cta: 'Log it', action: 'log', key: 'coach_streaksave' };
+    return { text: 'Log anything before midnight to keep your ' + streak + '-day streak. A weigh-in or a session counts too.', cta: 'Log it', action: 'log', key: 'coach_streaksave' };
   }
   // THE DAY'S ONE OPEN LOOP. This used to be two separate branches here (nothing-logged and a
   // protein gap) plus a bar at the top of the macro card that answered the same question on its own
@@ -9874,22 +9865,28 @@ function buddyCoach(db, today, streak) {
     const meter = one.key === 'firstmeal' ? null : { pct: one.pct, color: ONE_THING_COLOR[one.key] };
     const k = 'coach_loop_' + one.key;
     if (one.key === 'firstmeal') {
-      return hour < 11
-        ? { text: 'Morning! I’m getting hungry. What did you have for breakfast?', cta: 'Log it', action: 'log', key: k }
-        : { text: 'Nothing in the bowl yet today. Pop your ' + meal + ' in and I’ll do the maths.', cta: 'Log it', action: 'log', key: k };
+      return { text: 'Nothing logged yet today. What did you have for ' + meal + '?', cta: 'Log it', action: 'log', key: k };
     }
-    if (one.key === 'protein')
-      return { text: 'I could do with ' + one.remaining + 'g more protein today. That’s the one that actually grows me.', cta: 'Log it', action: 'log', key: k, meter };
+    // The number alone is on the macro card right above this, so the line earns its place by saying
+    // what would close it: a food they actually eat, sized from their own log (Insight.proteinFix).
+    if (one.key === 'protein') {
+      const kcalLeft = et ? et.eff.kcal - sumMacros(logged).kcal : null;
+      const fix = Insight.proteinFix(recentFoodLog(db, today), one.remaining, kcalLeft);
+      return { text: fix
+          ? one.remaining + 'g protein to go. Your usual ' + fix.name.toLowerCase() + ' covers ' + fix.protein + 'g of it.'
+          : one.remaining + 'g protein to go. Chicken, Greek yoghurt, eggs or tofu are the quickest way to close it.',
+        cta: 'Log it', action: 'log', key: k, meter };
+    }
     if (one.key === 'fibre')
-      return { text: one.remaining + 'g more fibre and I’d be properly sorted. Veg, pulses or fruit does it.', cta: 'Find something', action: 'cook', key: k, meter };
-    return { text: 'Room for ' + one.remaining + ' more kcal today. No rush, but I’ll take them.', cta: 'Log it', action: 'log', key: k, meter };
+      return { text: one.remaining + 'g fibre to go. Beans, oats or an extra portion of veg will do it.', cta: 'Find something', action: 'cook', key: k, meter };
+    return { text: one.remaining + ' kcal left today. Worth a proper meal rather than leaving it unspent.', cta: 'Log it', action: 'log', key: k, meter };
   }
   // Fibre: the evening nudge. The open loop above already names fibre when it is the biggest gap in
   // the day; this is the late reminder for a day that is still well short, once a real day's food is in.
   if (et && logged.length >= 2 && hour >= 17 && !snoozed('coach_fibre_low', 20)) {
     const ftg = E.fiberTarget(et.eff.kcal).min, fgot = Math.round(sumMacros(logged).fiber);
     if (fgot < ftg * 0.5) {
-      return { text: 'Fibre is at ' + fgot + ' g of ' + ftg + ' g. Beans, lentils, oats or a pile of veg would sort it.', cta: 'Find something', action: 'cook', key: 'coach_fibre_low' };
+      return { text: 'Fibre is at ' + fgot + 'g of ' + ftg + 'g. A tin of beans or a bowl of oats would sort it.', cta: 'Find something', action: 'cook', key: 'coach_fibre_low' };
     }
   }
   // Protein nudge only makes sense once something's been logged (a gap against zero intake is just the
@@ -9903,19 +9900,17 @@ function buddyCoach(db, today, streak) {
   if (ta && !snoozed('coach_train_' + ta.kind, 20)) {
     const tk = 'coach_train_' + ta.kind;
     if (ta.kind === 'week_done')
-      return { text: 'That is week ' + ta.week + ' of ' + ta.weeks + ' done, every session of it. Weeks like that are the ones the block is actually made of.', cta: null, action: null };
+      return { text: 'Week ' + ta.week + ' of ' + ta.weeks + ' done, every session of it.', cta: null, action: null };
     if (ta.kind === 'trained_today')
-      return { text: ta.sessionsLast7 >= 3
-        ? 'Session logged, and that is ' + ta.sessionsLast7 + ' this week. Get some protein in while you are still warm.'
-        : 'Session logged. Feed me and I will put it to good use, protein first while you are still warm.', cta: 'Log it', action: 'log', key: tk };
+      return { text: 'Session logged' + (ta.sessionsLast7 >= 3 ? ', ' + ta.sessionsLast7 + ' this week' : '') + '. Make protein the priority at your next meal.', cta: 'Log it', action: 'log', key: tk };
     if (ta.kind === 'block_finished')
-      return { text: '"' + ta.name + '" is finished, all of it. Come and see what actually moved before you build the next one.', cta: 'See how it went', action: 'train', key: tk };
+      return { text: '"' + ta.name + '" is finished. See what moved before you build the next block.', cta: 'See how it went', action: 'train', key: tk };
     if (ta.kind === 'lapsed')
-      return { text: 'It has been ' + ta.days + ' days since a session. No lecture, life happens. Whenever you are ready, the block is where you left it.', cta: 'Open Train', action: 'train', key: tk };
+      return { text: ta.days + ' days since your last session. Your block is where you left it.', cta: 'Open Train', action: 'train', key: tk };
     if (ta.kind === 'session_due')
-      return { text: ta.session + ' is the next one up, and it has been ' + ta.days + ' days. ' + ta.done + ' of ' + ta.of + ' done this week.', cta: 'Open it', action: 'train', key: tk };
+      return { text: ta.session + ' is next, ' + ta.days + ' days since the last one. ' + ta.done + ' of ' + ta.of + ' done this week.', cta: 'Open it', action: 'train', key: tk };
     if (ta.kind === 'stalled')
-      return { text: ta.lift + ' has not moved in a month. That is usually the movement asking to be swapped, not you needing to try harder.', cta: 'Open Train', action: 'train', key: tk };
+      return { text: ta.lift + ' hasn’t moved in a month. That usually means swap the exercise, not push harder.', cta: 'Open Train', action: 'train', key: tk };
   }
   // Late-day steps push: if there's a wearable goal and you're within striking distance in the evening,
   // send the buddy out to rally you. No CTA (you can't walk in-app), just encouragement.
@@ -9923,7 +9918,8 @@ function buddyCoach(db, today, streak) {
   const todaySteps = +((db.steps || {})[today]) || 0;
   if (stepGoal > 0 && todaySteps > 0 && todaySteps < stepGoal && hour >= 16 && !snoozed('coach_steps', 12)) {
     const left = stepGoal - todaySteps;
-    if (left >= 400) return { text: "You're only " + left.toLocaleString() + " steps off your " + stepGoal.toLocaleString() + " goal. A quick walk and it's yours, go get them!", cta: null, action: null, key: 'coach_steps' };
+    // About 100 steps a minute at a normal walk, rounded up to the next five minutes.
+    if (left >= 400) return { text: left.toLocaleString() + ' steps to your ' + stepGoal.toLocaleString() + ' goal. A ' + Math.ceil(left / 500) * 5 + '-minute walk covers it.', cta: null, action: null, key: 'coach_steps' };
   }
   // (The old "no weigh-in this week" line lived here. weighAsk owns weighing now, cadence and all,
   // from much higher up the ladder, so repeating it down here would just be the same nag twice.)
@@ -9958,37 +9954,37 @@ function buddyCoach(db, today, streak) {
    Rotation is seeded by the date, not random: a fortnight of good days should not be a fortnight of
    the same sentence, and the line must not change under someone between two glances at the phone. */
 const REST_LINES = {
-  // Everything the day asked for is in. The one genuinely earned rest state, and the only one that
-  // gets to sound pleased with itself.
+  // One sentence each. These are the lines someone reads on a day that is already done, so they are
+  // the ones most likely to be skimmed, and a long one teaches that the box is not worth reading.
+  // Everything the day asked for is in. The one genuinely earned rest state.
   landed: [
-    'Everything landed today. Calories, protein and fibre, the lot. That is the eating that actually grows me.',
-    'All three targets in. I am full, you are finished, and there is nothing else today needs.',
-    'That is the day sorted. Nothing chasing, nothing left over. We can both sit down.',
-    'Protein, fibre and calories, all where they should be. Quietly, this is the good stuff.',
+    'Calories, protein and fibre all landed today. Nothing else needed.',
+    'Every target hit. That is the day done.',
+    'All three targets in. Days like this are the whole game.',
+    'Protein, fibre and calories all on target. Quietly excellent.',
   ],
   // Same, with the run behind it. Only used once the streak is long enough to be worth naming.
   landedStreak: [
-    'Landed the lot, {n} days running now. Days like this are what the whole thing is actually made of.',
-    '{n} days on the trot, and today is clean. I am not going to make a fuss. I am delighted though.',
-    'That is {n} in a row. Nothing dramatic, just the day done properly again.',
+    'Every target hit, {n} days running.',
+    '{n} days in a row, and today is clean.',
+    'That is {n} in a row. Nothing to add.',
   ],
   // Trained AND fed. Worth its own line: it is the most work anybody does in a day here.
   landedTrained: [
-    'Trained and fed, and every target in. That is about as good as a day gets round here.',
-    'A session and the full day of food. Honestly, go and put your feet up.',
+    'Trained and every target hit. As good as a day gets.',
+    'A session and a full day of food. Feet up.',
   ],
   // The day still has an open loop, but it was waved away with the ×. Respecting that means not
-  // restating it - so the buddy says it is here, and says nothing about the loop.
+  // restating it - so the buddy says nothing about the loop.
   waved: [
-    'Pottering about, keeping you company. Nothing else from me today.',
-    'I am just here if you want me. No notes on today.',
-    'Having a wander round my patch. Give me a shout whenever.',
+    'Nothing else from me today.',
+    'No notes on today. I’m here if you want me.',
+    'All quiet. Give me a shout whenever.',
   ],
-  // Napping: the buddy is at its best-ever stage after a break and wakes on activity. The nap is its
-  // own state and reports itself; the waking is mentioned as a fact, never as an instruction.
+  // Napping: the buddy is at its best-ever stage after a break and wakes on activity.
   asleep: [
-    'Curled up having a nap. I wake up when there is something to eat, no rush.',
-    'Fast asleep and dreaming of snacks. I will be up when you are.',
+    'Napping. I wake up when you log something.',
+    'Fast asleep. Log anything and I’m up.',
   ],
 };
 // `asleep` is passed in rather than re-derived: Game.buddyView only knows the buddy is napping if it
@@ -10030,14 +10026,14 @@ const forageClock = (ms) => new Date(ms).toLocaleTimeString('en-GB', { hour: 'nu
 function forageMessage(v) {
   if (!v) return null;
   if (v.status === 'back') return { kind: 'say',
-    text: "I'm back, and I found " + v.amber + ' Amber while I was out. Want it?',
-    primary: { label: 'Take the Amber', act: 'forage_claim' } };
+    text: 'Back from foraging with ' + v.amber + ' Amber.',
+    primary: { label: 'Take it', act: 'forage_claim' } };
   if (v.status === 'ready') return { kind: 'say',
-    text: "Everything's landed for today. Want me to go foraging while you get on? I'll bring something back.",
+    text: "Every target hit today. Send me foraging and I'll bring back Amber.",
     primary: { label: 'Send me out', act: 'forage_send' } };
   // Away carries no CTA on purpose: there is nothing to do but come back later, and a button that
   // only says "yes I know" is noise.
-  if (v.status === 'away') return { kind: 'say', text: "I'm out foraging. Back around " + forageClock(v.returnsAt) + '.' };
+  if (v.status === 'away') return { kind: 'say', text: 'Out foraging, back around ' + forageClock(v.returnsAt) + '.' };
   return null;
 }
 /* WHAT IS GOING UP, in the buddy's voice.
@@ -10192,7 +10188,7 @@ function weighAsk(db, today) {
     secondary: { label: 'Once a week', act: 'cadence_single' } };
   // Weekly, but no day picked yet: the follow-up that makes "asks on the right day" possible.
   if (p.weighCadence === 'single' && p.weighDay == null) return { kind: 'ask',
-    text: 'Which morning suits you? I’ll only ask on that day, so pick the one you’re most likely to be home and unhurried.',
+    text: 'Which morning suits you for weighing in? I’ll only ask on that day.',
     choices: DOW.map((d, i) => ({ label: d, act: 'weighday_' + i })) };
   // A declared window where the scale isn't coming with them: stay quiet rather than ask every
   // morning for something they told us in advance they can't do. The first morning back is the one
@@ -10204,7 +10200,7 @@ function weighAsk(db, today) {
   const lastISO = entries.reduce((a, w) => (w.date > a ? w.date : a), '');
   if (scaleOff(wpCtx.recovering) && !entries.some(w => w.date === today && w.scale_weight != null)
       && Game.daysBetween(wpCtx.recovering.end, today) <= 2) {
-    return { kind: 'weigh', text: 'Welcome back. Hop on the scales when you\'re settled, and don\'t panic at the number: after travel a chunk of it is water and it settles in a few days.',
+    return { kind: 'weigh', text: 'Welcome back. Weigh in when you’re settled: travel water usually drops off within a few days.',
       weigh: { reason: 'return' },
       secondary: { label: 'Not today', act: 'snooze', snoozeKey: 'weigh_prompt' } };
   }
@@ -10215,12 +10211,12 @@ function weighAsk(db, today) {
   });
   if (!due) return null;
   const text = due.kind === 'weekly'
-    ? "It's " + DOW_FULL[due.day] + ", your weigh-in day. Pop your weight in and I'll keep your trend honest."
+    ? "It's " + DOW_FULL[due.day] + ", your weigh-in day. What does the scale say?"
     : due.kind === 'daily'
-      ? "Morning! On the scales before food or drink is the truest read. What did it say?"
+      ? "Morning weigh-in. Before food or drink gives the truest read."
       : (p.weighCadence === 'single'
-        ? "We've missed a weigh-in or two, so your trend's gone quiet. Whenever you next step on, I'm ready."
-        : "No weigh-in for a couple of days. Pop one in whenever you're near the scales and I'll keep your plan tuned.");
+        ? "Your weekly weigh-in got missed. Step on whenever you're next near the scales."
+        : "No weigh-in for a couple of days. One today keeps your trend accurate.");
   return { kind: 'weigh', text: text, weigh: { reason: due.kind },
     secondary: { label: 'Not today', act: 'snooze', snoozeKey: 'weigh_prompt' } };
 }
@@ -10248,12 +10244,12 @@ function buddyMessage(db, today, streak, asleep) {
   const incubating = !!(db.buddy && db.buddy.hatched === false);
   // 1. Paused goal: the buddy now owns the resume path (the standalone check-in card is gone).
   if (!incubating && db.paused) return { kind: 'say',
-    text: "Your goal is paused. Weigh in whenever you're ready and I'll pick your plan back up from there.",
+    text: "Your goal is paused. Weigh in when you're ready to pick it back up.",
     primary: { label: 'Weigh in to resume', act: 'resume' } };
   // 2. Pending review: a fresh plan from this cycle's check-in is waiting on a decision.
   const pending = db.pending_adjustment && db.pending_adjustment.date === db.last_checkin && db.pending_adjustment.result;
   if (!incubating && pending) return { kind: 'say',
-    text: "Your new plan from this week's check-in is ready. Want to take a look?",
+    text: "Your new plan from this week's check-in is ready to review.",
     primary: { label: 'Review it', act: 'review' } };
   // (Goal milestones are celebrated as a full-screen moment owned by the Dashboard, not a habitat line.)
   // 2b. Weigh-in: the first thing the buddy asks on a morning it's due (see weighAsk). It sits this
@@ -10265,8 +10261,8 @@ function buddyMessage(db, today, streak, asleep) {
   // detail lives in a sheet). Surfaces above the daily read on its day.
   if (!incubating && recapDue(db, today)) {
     const r = weeklyRecapFor(db, today);
-    const proteinBit = r.proteinTarget > 0 ? ', protein on ' + r.proteinDaysHit + '/' + r.daysLogged : '';
-    return { kind: 'recap', text: "Your week's in: " + r.daysLogged + '/7 days logged' + proteinBit + '. Want the full read?',
+    const proteinBit = r.proteinTarget > 0 ? ', protein hit on ' + r.proteinDaysHit + ' of them' : '';
+    return { kind: 'recap', text: 'Your week: ' + r.daysLogged + ' of 7 days logged' + proteinBit + '.',
       primary: { label: 'See my week', act: 'recap_open' } };
   }
   // 3. Morning read: the buddy's daily orientation, shown once and then gone for the day. Only when
@@ -10276,9 +10272,8 @@ function buddyMessage(db, today, streak, asleep) {
     const recap = readinessRecap(db, today);
     if (recap.items.some(it => it.key === 'sleep' || it.key === 'steps')) {
       const lead = recap.items.find(it => it.key === 'ready') || recap.items[0];
-      return { kind: 'read', text: lead.text,
-        primary: { label: 'See the full read', act: 'read_open' },
-        secondary: { label: 'Got it', act: 'read_ack' } };
+      return { kind: 'read', text: lead.core || lead.text,
+        primary: { label: 'See the full read', act: 'read_open' } };
     }
   }
   // 3b. Insight: what the buddy has noticed across the last fortnight (app/insight.js). Once a day,
@@ -13112,29 +13107,19 @@ function recoveryCoachLine(db, today, slot) {
   const roughNight = sBand === 'poor' || sBand === 'ok';
   const goal = stepGoalFor(db);
   const goalHit = goal > 0 && (+((db.steps || {})[today]) || 0) >= goal;
-  // Lead every line with the actual number out of 100 and a plain word, so the score reads clearly
-  // rather than a game-y band name on its own.
-  if (band === 'apex') return {
-    color: 'var(--good-ink)',
-    text: (restedWell
-      ? "Readiness " + score + " out of 100, high. Last night's sleep is paying off, so let's push hard today."
-      : "Readiness " + score + " out of 100, high. Recovery is on your side, so today's a good one to train hard.")
-      + ' ' + buddySay(db, 'cheer', today, slot),
-  };
-  if (band === 'drowsy') return {
-    color: 'var(--warn)',
-    text: (roughNight
-      ? "Readiness " + score + " out of 100, low. A short night's catching up with you, so let's go gentle today and get an early one tonight. Rest is training too."
-      : "Readiness " + score + " out of 100, low. Your body's asking for a lighter day, so we'll keep it easy and protect your sleep tonight.")
-      + ' ' + buddySay(db, 'gentle', today, slot),
-  };
-  if (band === 'prowling') return {
-    color: 'var(--accent-ink)',
-    text: (goalHit
-      ? "Readiness " + score + " out of 100, steady. Steps are already on target, so train as planned and let's protect tonight's 7 to 9 hours."
-      : "Readiness " + score + " out of 100, steady. Keep us moving, and aim for a full 7 to 9 hours tonight.")
-      + ' ' + buddySay(db, 'steady', today, slot),
-  };
+  // Lead every line with the actual number out of 100 and a plain word, then what to do about it.
+  // `core` is that and nothing else, for Today's box; `text` adds the personality sign-off for the
+  // full read, which somebody opened on purpose and so has room for it.
+  const said = (color, core, tone) => ({ color, core, text: core + ' ' + buddySay(db, tone, today, slot) });
+  if (band === 'apex') return said('var(--good-ink)', restedWell
+    ? 'Readiness ' + score + ' out of 100, high. Good sleep is paying off, so a hard session today is well timed.'
+    : 'Readiness ' + score + ' out of 100, high. A good day to train hard.', 'cheer');
+  if (band === 'drowsy') return said('var(--warn)', roughNight
+    ? 'Readiness ' + score + ' out of 100, low, after a short night. Keep training light today and get to bed early.'
+    : 'Readiness ' + score + ' out of 100, low. Keep today easy and protect your sleep tonight.', 'gentle');
+  if (band === 'prowling') return said('var(--accent-ink)', goalHit
+    ? 'Readiness ' + score + ' out of 100, steady, and steps are already on target. Train as planned.'
+    : 'Readiness ' + score + ' out of 100, steady. Train as planned and aim for 7 to 9 hours tonight.', 'steady');
   // No readiness score yet.
   if (night && isFinite(night.score)) return {
     color: 'var(--muted)',
@@ -13170,7 +13155,9 @@ function readinessRecap(db, today) {
     else items.push({ key: 'steps', tone: 'warn', text: ySteps.toLocaleString() + ' steps yesterday, a touch under your ' + goal.toLocaleString() + ' goal. A short walk today and we’re square. ' + buddySay(db, 'gentle', today, 1) });
   }
   const rc = recoveryCoachLine(db, today, 2);
-  items.push({ key: 'ready', tone: Game.readinessBand(readinessFor(db, today)) === 'drowsy' ? 'warn' : 'good', text: rc.text });
+  // `core` is the line without the personality sign-off: Today's box shows that, and the full read
+  // (opened on purpose) keeps the sign-off, where there is room for it.
+  items.push({ key: 'ready', tone: Game.readinessBand(readinessFor(db, today)) === 'drowsy' ? 'warn' : 'good', text: rc.text, core: rc.core || rc.text });
   // Same again: no "not weighed this week?" nag while they're away and told us so.
   const awayNow = (() => { const a = E.weekPlanContext(db.week_plans, today).active; return !!a && (a.data === 'sparse' || a.data === 'none'); })();
   const weighNeeded = !awayNow && !(db.weight_entries || []).some(w => Game.daysBetween(w.date, today) <= 6);
@@ -15052,6 +15039,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
     // its key for its cooldown.
     const dismiss =
       m.kind === 'recap' ? ackRecap
+      : m.kind === 'read' ? ackRead
       : m.kind === 'insight' ? ackInsight
       : (m.dismiss && m.dismiss.key) ? () => snoozeKey(m.dismiss.key)
       : null;
