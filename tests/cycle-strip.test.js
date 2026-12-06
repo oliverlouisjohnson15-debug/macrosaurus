@@ -282,7 +282,9 @@ test('the journey is drawn on Today in both states', () => {
     const b = Object.assign(band(db), { onOpen() {}, onCheckIn() {} });
     const r = render(A.JourneyRow, { week: b });
     assert.ok(r.has(b.big) && r.has(b.bigLabel), 'state ' + i + ' should draw the journey figure: ' + r.text.slice(0, 200));
-    assert.ok(/aria-label="See your full progress"/.test(r.html), 'and the way into Progress: ' + r.text.slice(0, 200));
+    // design-plans/46: the row is a button straight into Progress outside a menu; inside Today's menu
+    // it expands and ends on "See your progress" (pinned in tests/start-menu.test.js).
+    assert.ok(/<button/.test(r.html), 'and the way into Progress: ' + r.text.slice(0, 200));
   });
 });
 

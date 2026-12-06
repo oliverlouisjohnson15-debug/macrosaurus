@@ -4838,21 +4838,20 @@ function Hero({ className = '', style, children, ...rest }) {
   return <div className={'ms-hero ' + className} style={style} {...rest}>{children}</div>;
 }
 /* A labelled group of rows. `right` is one fact or one action ({ label, onClick }) on the label's line. */
-/* THE START MENU (design-plans/44, option B). A group of rows that lead somewhere is drawn as one
-   window, the way a handheld game's Start menu is: one line per item (icon, name, a figure in pixel
-   type), a ▶ cursor on the chosen line, and a strip at the foot that says what that line does. The
-   first tap moves the cursor; a tap on the line under the cursor opens it. A keyboard press (or a
-   click with no pointer behind it, detail 0) opens straight away, so nothing is two steps from a
-   keyboard or a screen reader. `Section menu` turns it on, and every Row inside follows (MenuCtx),
-   wrappers like JourneyRow included, so a list becomes a menu by changing one prop. */
+/* THE START MENU (design-plans/44 B, reworked in design-plans/46). A group of places to go is one
+   window, the way a handheld game's Start menu is: one line per item (icon, name, its detail under the
+   name, a figure in pixel type on the right). One tap always does something:
+   - A line with a `peek` EXPANDS in place (an accordion, one line open at a time, its ▾ caret turning to ▴). The
+     open line carries the ▶ cursor, and under it sit the peek's few facts, an optional quick action and
+     one full-width "Open X ›" button: so a glance needs one tap and the full page two.
+   - A line without a peek OPENS at once and shows a › chevron, like any list row.
+   The old select-then-confirm (first tap moved the cursor, a second opened, the detail in a strip at
+   the foot) is gone: on a touch screen the first tap looked dead (design-plans/46/00-README.md).
+   `Section menu` turns it on and every Row inside follows (MenuCtx), wrappers like JourneyRow included. */
 const MenuCtx = React.createContext(null);
 function MenuWindow({ title, right, className = '', children }) {
-  const [sel, setSel] = useState(null);
-  const [strip, setStrip] = useState(null);
-  // The first line to render claims the cursor until someone moves it. Reset on every render of the
-  // window, and children render after it, in order.
-  const first = useRef(null);
-  first.current = null;
+  const [open, setOpen] = useState(null);
+  const id = React.useId ? React.useId() : String(Math.random()).slice(2);
   return (<section className={'ms-menu mb-6 ' + className} aria-label={typeof title === 'string' ? title : undefined}>
     {(title || right) && <div className="ms-menu-h">
       <h2 className="ms-sec-label">{title}</h2>
@@ -4860,25 +4859,43 @@ function MenuWindow({ title, right, className = '', children }) {
         ? <button onClick={right.onClick} className="hit text-[13px] shrink-0" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>{right.label}</button>
         : <span className="text-[13px] shrink-0" style={{ color: 'var(--muted)' }}>{right}</span>)}
     </div>}
-    <div className="ms-menu-lines"><MenuCtx.Provider value={{ sel, setSel, first, strip }}>{children}</MenuCtx.Provider></div>
-    <div ref={setStrip} className="ms-menu-strip" aria-live="polite" />
+    <div className="ms-menu-lines"><MenuCtx.Provider value={{ open, setOpen, id }}>{children}</MenuCtx.Provider></div>
   </section>);
 }
-function MenuLine({ m, icon, title, sub, value, fig, unit, onClick, trailing, menuKey, className = '', ariaLabel }) {
+function MenuLine({ m, icon, title, sub, value, fig, unit, onClick, trailing, menuKey, className = '', ariaLabel, peek, openLabel }) {
   const key = menuKey || (typeof title === 'string' ? title : '');
-  if (m.first.current == null) m.first.current = key;
-  const on = m.sel != null ? m.sel === key : m.first.current === key;
-  const press = (e) => { if (on || !e || e.detail === 0) { if (onClick) onClick(e); } else m.setSel(key); };
-  return (<div className={'ms-mline' + (on ? ' is-on' : '') + (className ? ' ' + className : '')}>
-    <button type="button" onClick={press} aria-current={on ? 'true' : undefined} aria-label={ariaLabel} className="ms-mline-b">
-      <span className="ms-mline-cur"><Cursor className={on ? 'ms-cur-bob' : ''} style={{ opacity: on ? 1 : 0 }} /></span>
-      {icon && <span className="shrink-0 w-7 flex justify-center ms-row-icon">{icon}</span>}
-      <span className="ms-mline-t">{title}{sub && !on && <span className="ms-sr">{' · '}{sub}</span>}</span>
-      {fig != null && fig !== '' && <span className="ms-mline-v"><span className="num">{fig}</span>{unit ? <span className="ms-mline-u"> {unit}</span> : null}</span>}
-      {value != null && <span className="ms-row-v">{value}</span>}
-    </button>
-    {trailing}
-    {on && sub && m.strip && ReactDOM.createPortal(sub, m.strip)}
+  const expands = peek != null && peek !== false;
+  const on = expands && m.open === key;
+  const panelId = m.id + '-' + String(key).replace(/\W+/g, '');
+  const press = (e) => { if (expands) m.setOpen(on ? null : key); else if (onClick) onClick(e); };
+  const name = typeof title === 'string' ? title : '';
+  return (<div className={'ms-mline' + (on ? ' is-on' : '') + (expands ? ' is-x' : ' is-go') + (className ? ' ' + className : '')}>
+    <div className="ms-mline-row">
+      <button type="button" onClick={press} aria-expanded={expands ? on : undefined} aria-controls={expands ? panelId : undefined}
+        aria-label={ariaLabel} className="ms-mline-b">
+        <span className="ms-mline-cur"><Cursor className={on ? 'ms-cur-bob' : ''} /></span>
+        {icon && <span className="shrink-0 w-7 flex justify-center ms-row-icon">{icon}</span>}
+        <span className="ms-mline-tw"><span className="ms-mline-t">{title}</span>{sub && <span className="ms-mline-d">{sub}</span>}</span>
+        {fig != null && fig !== '' && <span className="ms-mline-v"><span className="num">{fig}</span>{unit ? <span className="ms-mline-u"> {unit}</span> : null}</span>}
+        {value != null && <span className="ms-row-v">{value}</span>}
+        <span className="ms-mline-go" aria-hidden="true">{expands ? <Icon.chevron width="16" className="ms-caret" /> : onClick ? <Icon.chevron width="16" /> : null}</span>
+      </button>
+      {trailing}
+    </div>
+    {expands && <div id={panelId} className="ms-mline-p" hidden={!on}>
+      {on && <>{peek}
+        {onClick && <button type="button" onClick={onClick} className="ms-mline-open">{openLabel || ('Open ' + name)} <span aria-hidden="true">›</span></button>}</>}
+    </div>}
+  </div>);
+}
+/* What an open menu line shows: two to four facts as label/value pairs, a sentence if it needs one,
+   and at most one quick action (the thing most people open the page to do). The Open button is
+   MenuLine's, not the peek's, so every expanded line ends the same way. */
+function Peek({ facts = [], note, action }) {
+  return (<div className="ms-peek">
+    {facts.filter(Boolean).map(([l, v], i) => <div key={i} className="ms-peek-f"><span>{l}</span><span className="tnum">{v}</span></div>)}
+    {note && <div style={{ color: 'var(--muted)' }}>{note}</div>}
+    {action && <button type="button" onClick={action.onClick} className="ms-peek-a">{action.label}</button>}
   </div>);
 }
 function Section({ title, right, className = '', children, menu }) {
@@ -4895,9 +4912,9 @@ function Section({ title, right, className = '', children, menu }) {
 }
 /* One line of a list: an optional leading glyph, a title with one muted detail line, an optional value,
    and a chevron when it leads somewhere. 52px tall at least, so the whole row is the tap target. */
-function Row({ icon, title, sub, value, onClick, chevron = !!onClick, trailing, className = '', fig, unit, menuKey, ...rest }) {
+function Row({ icon, title, sub, value, onClick, chevron = !!onClick, trailing, className = '', fig, unit, menuKey, peek, openLabel, ...rest }) {
   const m = React.useContext(MenuCtx);
-  if (m) return <MenuLine m={m} icon={icon} title={title} sub={sub} value={value} fig={fig} unit={unit} onClick={onClick} trailing={trailing} menuKey={menuKey} className={className} ariaLabel={rest['aria-label']} />;
+  if (m) return <MenuLine m={m} icon={icon} title={title} sub={sub} value={value} fig={fig} unit={unit} onClick={onClick} trailing={trailing} menuKey={menuKey} className={className} ariaLabel={rest['aria-label']} peek={peek} openLabel={openLabel} />;
   const body = (<>
     {icon && <span className="shrink-0 w-7 flex justify-center ms-row-icon">{icon}</span>}
     <span className="min-w-0 flex-1"><span className="ms-row-t">{title}</span>{sub && <span className="ms-row-d">{sub}</span>}</span>
@@ -14624,9 +14641,30 @@ function recoverySummary(db) {
    the same shape; the row is the way into Progress. */
 function JourneyRow({ week }) {
   if (!week) return null;
-  return <Row icon={<Icon.goal width="24" />} title="Weight" aria-label="See your full progress" onClick={week.onOpen}
-    sub={<span className="tnum">{week.big} {week.bigLabel}</span>}
-    value={week.thin ? <span style={{ color: 'var(--fat-ink)' }}>Thin week</span> : null} />;
+  return <Row icon={<Icon.goal width="24" />} title="Weight" onClick={week.onOpen} openLabel="See your progress"
+    sub={week.since}
+    fig={week.big} unit={week.bigLabel}
+    value={week.thin ? <span style={{ color: 'var(--fat-ink)' }}>Thin week</span> : null}
+    peek={<Peek facts={[
+      week.startStr ? ['Started', week.startStr] : null,
+      week.goalStr ? ['Goal', week.goalStr] : null,
+      week.bar ? (week.starting ? ['Days weighed', week.bar.leftLabel] : ['Milestones', week.bar.doneCells + ' of ' + week.bar.cells]) : null,
+    ]} note={week.nextLine || week.thin || null}
+      action={week.weighToday ? { label: 'Weigh in ›', onClick: week.onWeigh } : null} />} />;
+}
+/* Recovery's open line: last night, readiness and steps as figures, or the invitation when there is
+   nothing yet. Opening it raises the full Recovery sheet. */
+function RecoveryPeek({ db }) {
+  const today = Store.todayISO();
+  const night = lastSleepNight(db);
+  const ready = readinessFor(db, today);
+  const steps = +((db.steps || {})[today]) || 0;
+  const facts = [
+    night ? ['Last night', (Math.floor(night.rec.min / 60) + 'h ' + String(night.rec.min % 60).padStart(2, '0') + 'm') + (isFinite(night.score) ? ' · score ' + night.score : '')] : null,
+    isFinite(ready) ? ['Readiness', Math.round(ready) + ' / 100'] : null,
+    steps ? ['Steps', steps.toLocaleString('en-GB')] : null,
+  ].filter(Boolean);
+  return <Peek facts={facts} note={facts.length ? null : 'Connect a health source to see sleep, steps and readiness here each morning.'} />;
 }
 /* A compact prompt: one row with one action and a way to dismiss it. PromptSlot renders at most one. */
 function PromptRow({ title, sub, action, onAction, tone = 'accent', onDismiss }) {
@@ -15141,9 +15179,15 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
           </>),
           recovery: (<Section menu title="Today">
             <Row icon={<Icon.dumbbell width="24" />} title="Training" onClick={() => setView('train')}
-              sub={!tn ? 'Set up a training block' : tn.done ? tn.name + ' is finished' : tn.weekDone ? 'This week is done' : (tn.live ? 'In progress · ' : '') + tn.session + (tn.day ? ' · ' + tn.day : '')} />
+              sub={!tn ? 'Set up a training block' : tn.done ? tn.name + ' is finished' : tn.weekDone ? 'This week is done' : (tn.live ? 'In progress · ' : '') + tn.session + (tn.day ? ' · ' + tn.day : '')}
+              fig={tn && tn.left ? tn.left : null} unit={tn && tn.left ? 'left' : null}
+              peek={tn && !tn.done && !tn.weekDone ? <Peek facts={[
+                ['Next', tn.session + (tn.day ? ' · ' + tn.day : '')],
+                ['This week', tn.left + ' session' + (tn.left === 1 ? '' : 's') + ' to go'],
+              ]} /> : null} />
             <JourneyRow week={week} />
-            <Row icon={<Icon.moon width="24" />} title="Recovery" sub={recoverySummary(db)} onClick={() => setRecoveryOpen(true)} />
+            <Row icon={<Icon.moon width="24" />} title="Recovery" sub={recoverySummary(db)} onClick={() => setRecoveryOpen(true)} openLabel="Open Recovery"
+              peek={<RecoveryPeek db={db} />} />
           </Section>),
         };
         return todayOrder.map(k => BLOCKS[k] ? <div key={k} data-block={k}>{BLOCKS[k]}</div> : null);
