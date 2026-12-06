@@ -676,7 +676,16 @@ p, .leading-snug, .leading-relaxed { line-height: 1.55 !important; }
 .ms-tail { position: absolute; top: -14px; left: 34px; width: 24px; height: 14px; shape-rendering: crispEdges; }
 .ms-tail .o { fill: var(--border); } .theme-dark .ms-tail .o { fill: #3a3a48; } .ms-tail .i { fill: var(--card); }
 .ms-adv { position: absolute; right: 14px; bottom: 8px; width: 10px; height: 6px; fill: var(--text); shape-rendering: crispEdges; }
-.ms-menu { margin-top: 10px; padding-top: 4px; border-top: 1px solid var(--hairline); }
+/* The dialogue's answers. Its OWN class: it used to share .ms-menu with the start menu, and when
+   that grew a 2px ring and a 26px foot (design-plans/44 B) every buddy answer list inherited a frame
+   inside the frame. Rows run edge to edge of the window and sit flush on its floor, labels line up
+   with the line above them, and the ▶ cursor hangs in the gutter the way a game menu draws it. */
+.ms-dmenu { margin: 12px -16px -14px; border-top: 1px solid var(--hairline); }
+.ms-dmenu-i { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 16px; font-size: 15px; font-weight: 600; text-align: left; color: var(--text); transition: background .12s ease-out; }
+.ms-dmenu-i + .ms-dmenu-i { border-top: 1px solid var(--hairline); }
+.ms-dmenu-i:active, .ms-dmenu-i:focus-visible { background: var(--sunk); }
+.ms-dmenu-cur { position: absolute; left: 4px; top: 0; bottom: 0; width: 10px; display: flex; align-items: center; color: var(--cursor); }
+.ms-dmenu-i:disabled { color: var(--muted); }
 .ms-menu-i { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; font-size: 15px; font-weight: 600; text-align: left; }
 .ms-menu-i + .ms-menu-i { border-top: 1px solid var(--hairline); }
 .ms-menu-pop { background: var(--card); box-shadow: 0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border); }

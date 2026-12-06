@@ -2541,7 +2541,9 @@ async function aiRequest(body, opts) {
     const e = j.error || {};
     // Route free-limit / premium-only / fair-use errors to the paywall (opener registered by App).
     // Still throw so the calling flow stops cleanly.
-    if (e.type === 'free_limit' || e.type === 'premium_required' || e.type === 'budget_exceeded' || e.type === 'fibre') {
+    // A call the person did not start (the buddy's daily read) passes `silent`: a paywall opening by
+    // itself on Today, for something nobody asked for, would be worse than the read not arriving.
+    if (!opts.silent && (e.type === 'free_limit' || e.type === 'premium_required' || e.type === 'budget_exceeded' || e.type === 'fibre')) {
       try { window.MPAYWALL && window.MPAYWALL(e); } catch (_) {}
     }
     const err = new Error(e.message || 'AI error'); err.aiError = e; throw err;
@@ -2881,8 +2883,112 @@ function buddyChatSnapshot(db) {
     weighCadence: p.weighCadence || 'daily',
     weighDay: p.weighCadence === 'single' && p.weighDay != null ? DOW_FULL[p.weighDay] : null,
     weighedToday: (db.weight_entries || []).some(w => w.date === today && w.scale_weight != null),
+    // The last fortnight in averages, so "why is my weight not moving" gets an answer from the data
+    // rather than a guess, and the line the buddy opened the day with, so "tell me more" has context.
+    fortnight: Insight.digest(insightInput(db, today)),
+    insightIToldThemToday: (db.buddy_insight && db.buddy_insight.date === today && db.buddy_insight.text) || null,
   });
 }
+/* ---- What the buddy has noticed (app/insight.js) -------------------------------------------
+   The fortnight, shaped for Insight: the 14 days ENDING YESTERDAY, because today is half-eaten and a
+   pattern read off a lunchtime total is a pattern about lunchtime. Built from the same helpers the
+   macro card uses (entriesOn, effectiveTarget, sumMacros), so a finding can never disagree with the
+   number the person sees on the day it is about. */
+const INSIGHT_DAYS = 14;
+function insightInput(db, today) {
+  const days = [];
+  const trained = trainedDates(db);
+  const steps = db.steps || {};
+  for (let i = INSIGHT_DAYS; i >= 1; i--) {
+    const date = shiftISO(today, -i);
+    const ents = entriesOn(db, date);
+    const et = effectiveTarget(db, date);
+    const m = sumMacros(ents);
+    const ft = et ? E.fiberTarget(et.eff.kcal) : null;
+    const meals = mealsForDay(db, date).map(ml => {
+      const mm = sumMacros(ents.filter(e => e.meal_id === ml.id));
+      return { name: ml.name, kcal: Math.round(mm.kcal), protein: Math.round(mm.protein) };
+    }).filter(x => x.kcal > 0);
+    const sl = (readinessInputsFor(db, date) || {}).sleepScore;
+    days.push({
+      // Insight counts the week from Monday (0) to Sunday (6); weekdayIdx is Sunday-first.
+      date, dow: (weekdayIdx(date) + 6) % 7, logged: ents.length > 0,
+      kcal: Math.round(m.kcal), kcalTarget: et ? Math.round(et.eff.kcal) : 0,
+      protein: Math.round(m.protein), proteinTarget: et ? Math.round(et.eff.protein_g) : 0,
+      fibre: Math.round(m.fiber || 0), fibreTarget: ft ? ft.min : 0,
+      trained: trained.has(date), sleepScore: isFinite(sl) ? Math.round(sl) : null,
+      steps: steps[date] != null ? +steps[date] || 0 : null, meals,
+    });
+  }
+  const from = shiftISO(today, -21);
+  const weights = (db.weight_entries || []).filter(w => w.date >= from && w.date < today && (w.trend_weight != null || w.scale_weight != null))
+    .sort((a, b) => (a.date < b.date ? -1 : 1))
+    .map(w => ({ date: w.date, kg: +(w.trend_weight != null ? w.trend_weight : w.scale_weight) }));
+  return { days, weights, goal: { type: (db.profile || {}).goalType || null, weeklyKg: null } };
+}
+// Which findings the buddy has said lately, so the same one does not open every morning.
+function insightRecent(db) { return ((db.profile || {}).insightSeen) || {}; }
+/* PREMIUM: the fortnight, read by the model. One call a day at most, cached on the db with the date
+   it is for, so reopening Today, switching tabs or a second device never pays twice for the same read.
+   Sonnet, because this is the one place the buddy is asked to THINK rather than to phrase something:
+   a fortnight of numbers and several candidate patterns in, the single thing worth saying out. It
+   costs about a penny a day (roughly 3k tokens in, 250 out), well inside the Premium fair-use cap.
+   The model is handed findings insight.js already computed and is told to explain them rather than
+   do new arithmetic, so every figure it quotes came from here. The "You are Macrosaurus, reading"
+   signature is how ai-proxy classifies it (featureOf -> 'insight'); keep the two in step. */
+async function buddyInsightAI(db, today) {
+  const input = insightInput(db, today);
+  const g = Insight.digest(input);
+  if (g.fullDays < Insight.MIN_LOGGED) return null;
+  const recent = insightRecent(db);
+  const found = Insight.findings(input, { today, recent });
+  const who = (db.buddy && db.buddy.name) || 'Your buddy';
+  const tr = trainingSnapshot(db);
+  const facts = {
+    fortnight: g,
+    candidates: found.slice(0, 5).map(f => ({ key: f.key, tone: f.tone, facts: f.facts, draft: f.text, recentlyShown: !!recent[f.key] })),
+    training: tr || undefined,
+    days: input.days.map(d => ({ date: d.date, day: DOW_FULL[weekdayIdx(d.date)], logged: d.logged, kcal: d.kcal, kcalTarget: d.kcalTarget,
+      protein: d.protein, proteinTarget: d.proteinTarget, trained: d.trained || undefined, sleep: d.sleepScore != null ? d.sleepScore : undefined,
+      meals: d.meals.length ? d.meals : undefined })),
+  };
+  const rules = 'You are Macrosaurus, reading a fortnight of someone\'s food log as ' + who + ', their pixel dinosaur companion and a sharp, warm UK body-composition coach. '
+    + 'Below is a JSON summary: their last 14 days (ending yesterday), averages computed for you, and candidate patterns already found in the data, each with a plain draft sentence. '
+    + 'Pick the ONE insight that would most change their results this week and write it as the dinosaur in 2 short sentences (under 280 characters): first what you noticed, with the specific number, then one concrete thing to do about it this week. '
+    + 'Prefer a candidate that was not recently shown. You may combine two candidates that share a cause, or spot a pattern in the days yourself, but only quote numbers that appear in the JSON and never work out new ones beyond a simple difference. '
+    + 'When nothing is wrong, say what is working and why it matters. Be specific (name the meal, the day, the habit) rather than generic. '
+    + 'No medical, supplement or crash-diet advice, and never suggest eating below their calorie target. UK English, "I" and "you", no emojis, no markdown, no em dashes. '
+    + 'Reply with ONLY a JSON object: {"key": the candidate key you used or a short new one, "text": your two sentences, "action": one of "log", "cook", "progress", "train", "checkin", "none" for where in the app the next step lives}.';
+  const j = await aiRequest({ model: AI_MODEL, max_tokens: 400, messages: [{ role: 'user', content: rules + '\n\nTheir fortnight (JSON):\n' + JSON.stringify(facts) }] }, { timeoutMs: 45000, silent: true });
+  return Insight.parseAI((j.content || []).filter(b => b.type === 'text').map(b => b.text).join(''));
+}
+// The buddy's insight for today, in buddyMessage's terms, or null. Premium reads the cached AI read
+// (written by useBuddyInsight) and says nothing while it is on its way, so the line never swaps under
+// someone mid-sentence; a failed read, and every free account, get the top finding's own sentence.
+function buddyInsight(db, today, isPremium) {
+  if ((db.profile || {}).insightAckDate === today) return null;
+  const cached = db.buddy_insight && db.buddy_insight.date === today ? db.buddy_insight : null;
+  if (cached && cached.text) return { key: cached.key, text: cached.text, action: cached.action || null, ai: !!cached.ai };
+  if (isPremium && !(cached && cached.failed)) return null;
+  const f = Insight.pick(insightInput(db, today), { today, recent: insightRecent(db) });
+  return f ? { key: f.key, text: f.text, action: f.action, ai: false } : null;
+}
+// Fetches the day's Premium read once. One in flight per day per tab, however often Today remounts.
+let insightInflight = null;
+function useBuddyInsight(db, update, today, isPremium) {
+  const have = !!(db.buddy_insight && db.buddy_insight.date === today);
+  const acked = (db.profile || {}).insightAckDate === today;
+  useEffect(() => {
+    if (!isPremium || have || acked || DEMO || insightInflight === today) return;
+    if (Insight.digest(insightInput(db, today)).fullDays < Insight.MIN_LOGGED) return;
+    insightInflight = today;
+    buddyInsightAI(db, today)
+      .then(r => update(d => { d.buddy_insight = r ? Object.assign({ date: today, ai: true }, r) : { date: today, failed: true }; }))
+      // A failed read falls back to the free finding for the day rather than retrying all day long.
+      .catch(() => update(d => { d.buddy_insight = { date: today, failed: true }; }));
+  }, [isPremium, have, acked, today]);
+}
+
 // How many times the model may go round the tool loop for ONE thing the user said. Four is enough
 // for the longest honest chain we have (look up a food, read the day, propose the log, answer) and
 // short enough that a model which has got itself stuck stops rather than spending someone's month.
@@ -6643,7 +6749,7 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
     footer = cont();
   } else if (id === 'working') {
     stage = ask('Give me a second. I’m building your plan.', '♪',
-      <div className="ms-menu space-y-3 pt-3" aria-live="polite">{['Your maintenance calories', 'Protein to hold onto muscle', d.goalType === 'maintain' ? 'Calories that hold you steady' : 'Your weekly pace'].map((l, i) => (
+      <div className="space-y-3 pt-3 mt-3" style={{ borderTop: '1px solid var(--hairline)' }} aria-live="polite">{['Your maintenance calories', 'Protein to hold onto muscle', d.goalType === 'maintain' ? 'Calories that hold you steady' : 'Your weekly pace'].map((l, i) => (
         <div key={l} className="flex items-center gap-3 text-[15px]" style={{ color: ticks > i ? 'var(--text)' : 'var(--muted)', fontWeight: 600, transition: 'color 200ms ease-out' }}>
           <span className="w-6 h-6 flex items-center justify-center shrink-0" style={{ color: 'var(--good-ink)' }}>{ticks > i ? <Tick size={16} /> : <span className="w-2 h-2" style={{ background: 'var(--hairline-strong)' }} />}</span>{l}
         </div>))}</div>);
@@ -10125,6 +10231,18 @@ function weighAsk(db, today) {
 // sleep/step data) -> the day's lesson (new users) -> a check-in "ask" (yes/no) -> the ambient coach
 // line. Each carries up to a primary and a secondary action (label + act string); the Dashboard wires
 // the act strings to handlers so this stays a pure, testable decision. Returns a message or null.
+// Where an insight's next step lives, as the label on its button.
+const INSIGHT_CTA = { log: 'Log something', cook: 'Find a recipe', progress: 'See my progress', train: 'Open Train', checkin: 'Check in' };
+// An insight as a buddy line. The × always dismisses it (see `dismiss` in the Dashboard), so there is
+// no "Got it" beside a real next step: one answer that goes somewhere, and for Premium a second that
+// carries on the conversation. "Got it" appears only when there is nothing else to tap.
+function insightMessage(ins, isPremium) {
+  const go = ins.action && INSIGHT_CTA[ins.action];
+  const goBtn = go ? { label: go, act: 'insight_' + ins.action } : null;
+  return { kind: 'insight', text: ins.text, insightKey: ins.key,
+    primary: isPremium ? { label: 'Tell me more', act: 'insight_talk' } : (goBtn || { label: 'Got it', act: 'insight_ack' }),
+    secondary: isPremium ? goBtn : null };
+}
 function buddyMessage(db, today, streak, asleep) {
   const p = db.profile || {};
   const incubating = !!(db.buddy && db.buddy.hatched === false);
@@ -10162,6 +10280,15 @@ function buddyMessage(db, today, streak, asleep) {
         primary: { label: 'See the full read', act: 'read_open' },
         secondary: { label: 'Got it', act: 'read_ack' } };
     }
+  }
+  // 3b. Insight: what the buddy has noticed across the last fortnight (app/insight.js). Once a day,
+  // above the ambient lines, because a pattern across days is the one thing on this card the person
+  // could not have worked out by looking at today. Premium hears it written up by the model, with
+  // "Tell me more" opening the conversation already knowing what was said.
+  if (!incubating) {
+    const isP = typeof window !== 'undefined' && window.MISPREMIUM === true;
+    const ins = buddyInsight(db, today, isP);
+    if (ins) return insightMessage(ins, isP);
   }
   // 4. Lesson: teaching takes the slot for new users until the day's lesson is acknowledged. This is the
   // only thing the buddy says during incubation (matches the old habitat gating).
@@ -14437,10 +14564,10 @@ function Dialogue({ name, mood, emote = '!', sprite, onSpeaker, speakerLabel, on
 function Menu({ items, className = '' }) {
   const list = (items || []).filter(Boolean);
   if (!list.length) return null;
-  return (<div role="menu" className={'ms-menu ' + className}>
+  return (<div role="menu" className={'ms-dmenu ' + className}>
     {list.map((it, i) => (
-      <button key={it.key || it.label} role="menuitem" onClick={it.onClick} disabled={it.disabled} className="ms-menu-i">
-        <span className="w-2.5 shrink-0 flex" style={{ color: 'var(--cursor)' }}>{i === 0 && !it.done && <Cursor />}</span>
+      <button key={it.key || it.label} role="menuitem" onClick={it.onClick} disabled={it.disabled} className="ms-dmenu-i">
+        {i === 0 && !it.done && <span className="ms-dmenu-cur" aria-hidden="true"><Cursor /></span>}
         <span className="flex-1 min-w-0" style={it.done ? { color: 'var(--muted)', textDecoration: 'line-through' } : null}>{it.label}</span>
         {it.sub && <span className="text-[13px] shrink-0" style={{ color: 'var(--muted)', fontWeight: 400 }}>{it.sub}</span>}
         {it.done && <span className="shrink-0" style={{ color: 'var(--good-ink)' }}><Icon.check width="16" /></span>}
@@ -14534,6 +14661,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
   const et = effectiveTarget(db, today); if (!et) return null;
   const todayTot = sumMacros(entriesOn(db, today));
   useFibreBackfill(db, update, today, isPremium);
+  useBuddyInsight(db, update, today, isPremium);
   const last30 = Array.from({ length: 30 }, (_, i) => shiftISO(today, -(29 - i)));
   const weighSet = new Set(db.weight_entries.map(w => w.date));
   const logSet = new Set(db.log_entries.map(e => e.date));
@@ -14833,12 +14961,21 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
     // `?demo&forage` jumps straight to the foraging rung, which otherwise sits below the coach line
     // and so is unreachable on a fixture that always has something more urgent to say.
     const demoForage = dq && dq.has('forage') ? forageMessage(forageFor(db, today)) : null;
+    // `?demo&insight` jumps to the fortnight insight, which otherwise waits behind the weigh-in ask.
+    // Shown as Premium sees it (with "Tell me more") when the demo is Premium, else as free.
+    const demoInsight = dq && dq.has('insight') ? (() => {
+      const f = Insight.pick(insightInput(db, today), { today });
+      return f ? insightMessage(f, isPremium) : null;
+    })() : null;
     const m = dq && dq.has('rest') ? { kind: 'say', text: buddyRest(db, today, streak, buddy.asleep) }
-      : demoForage || buddyLine(db, today, streak, buddy.asleep);
+      : demoInsight || demoForage || buddyLine(db, today, streak, buddy.asleep);
     if (!m) return null;
     const ackLesson = key => update(d => { d.profile = d.profile || {}; const ls = d.profile.lessonState || { seen: [], lastAck: null }; if ((ls.seen || []).indexOf(key) < 0) ls.seen = (ls.seen || []).concat([key]); ls.lastAck = today; d.profile.lessonState = ls; });
     const ackRead = () => update(d => { d.profile = d.profile || {}; d.profile.readAckDate = today; });
     const ackRecap = () => update(d => { d.profile = d.profile || {}; d.profile.recapAckDate = today; });
+    // Answering the insight in any way (a button, the ×) is hearing it: it will not open the day again,
+    // and its key is remembered so tomorrow leads with something else if there is something else.
+    const ackInsight = () => update(d => { d.profile = d.profile || {}; d.profile.insightAckDate = today; if (m.insightKey) d.profile.insightSeen = Object.assign({}, d.profile.insightSeen || {}, { [m.insightKey]: today }); });
     const snoozeKey = k => { if (k) update(d => { d.profile = d.profile || {}; d.profile.nudgesDismissed = Object.assign({}, d.profile.nudgesDismissed || {}, { [k]: Date.now() }); }); };
     const resolve = btn => {
       if (!btn) return null;
@@ -14893,6 +15030,21 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
         : a === 'instagram' ? () => { snoozeKey(btn.key); try { window.open('https://instagram.com/macrosaurus.app', '_blank'); } catch (_) {} }
         : a === 'feedback' ? () => { snoozeKey(btn.key); try { window.MFEEDBACK && window.MFEEDBACK(); } catch (_) {} }
         : a === 'recap_open' ? () => { ackRecap(); setRecapOpen(true); }
+        : a === 'insight_ack' ? ackInsight
+        // "Tell me more" opens the conversation with the insight already said, as the buddy's opening
+        // turn, and the chat's snapshot carries it too, so a follow-up starts from it.
+        : a === 'insight_talk' ? () => {
+            ackInsight();
+            const turns = loadTalk(db);
+            const last = turns[turns.length - 1];
+            if (!last || last.text !== m.text) saveTalk(db, turns.concat([{ role: 'buddy', text: m.text }]));
+            onTalk && onTalk();
+          }
+        : a === 'insight_log' ? () => { ackInsight(); onQuickAdd(false); }
+        : a === 'insight_cook' ? () => { ackInsight(); setView('recipes'); }
+        : a === 'insight_progress' ? () => { ackInsight(); setView('goals'); }
+        : a === 'insight_train' ? () => { ackInsight(); setView('train'); }
+        : a === 'insight_checkin' ? () => { ackInsight(); onCheckIn(); }
         : null;
       return { label: btn.label, onClick };
     };
@@ -14900,6 +15052,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
     // its key for its cooldown.
     const dismiss =
       m.kind === 'recap' ? ackRecap
+      : m.kind === 'insight' ? ackInsight
       : (m.dismiss && m.dismiss.key) ? () => snoozeKey(m.dismiss.key)
       : null;
     // The inline weigh-in: seeded from the latest reading (or the profile weight for a first-timer)

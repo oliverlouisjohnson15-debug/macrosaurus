@@ -22,7 +22,7 @@ const ReactDOMServer = require('react-dom/server');
 
 const ROOT = path.join(__dirname, '..', '..');
 const ENGINES = ['app/engine.js', 'app/store.js', 'app/game.js', 'app/quantity.js', 'app/recipe.js',
-  'app/cofid.js', 'app/training.js', 'app/talk.js', 'app/menu.js'];
+  'app/cofid.js', 'app/training.js', 'app/talk.js', 'app/menu.js', 'app/insight.js'];
 // The same list build.mjs uses, read from the same file, so this cannot quietly stop being a test of
 // the app that ships.
 const SOURCES = JSON.parse(readFileSync(path.join(ROOT, 'app/src/manifest.json'), 'utf8')

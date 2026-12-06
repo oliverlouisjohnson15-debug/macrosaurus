@@ -94,6 +94,11 @@ function featureOf(prompt: string): string {
   // access-control block below) - it spends from the free monthly allowance like a meal estimate.
   // Signature must stay in step with buddyChatReply()'s system prompt in app/src/app.jsx.
   if (p.includes('You are Macrosaurus, speaking as')) return 'chat';
+  // The buddy's daily read of the last fortnight (buddyInsightAI in app/src/app.jsx). Premium-only:
+  // free accounts get the same findings phrased by app/insight.js on the device, at no cost. The
+  // client never sends it for a free account; this is the real gate. Must sit above the bare
+  // 'You are Macrosaurus' coach signature it would otherwise fall into.
+  if (p.includes('You are Macrosaurus, reading a fortnight')) return 'insight';
   // Free-text "what's coming up" parsing at check-in. Open-ended user text like the chat, so it is
   // gated to Premium rather than spendable from the free monthly allowance. Signature must stay in
   // step with aiParseWeekPlan() in app/src/app.jsx.
@@ -242,6 +247,12 @@ Deno.serve(async (req) => {
         // first run for a free account. So it falls through to the free monthly allowance below and
         // spends from the same pool as every other AI action, one per user turn. Body-fat, quality,
         // week-planning and the training features stay Premium: those are the paid half.
+        if (feature === 'insight') {
+          return json({ error: {
+            type: 'premium_required', feature: 'insight',
+            message: "Your buddy's fortnight read is a Premium feature.",
+          } }, 402);
+        }
         if (feature === 'weekplan') {
           return json({ error: {
             type: 'premium_required', feature: 'weekplan',
