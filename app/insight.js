@@ -266,7 +266,38 @@
     return { text: text, action: action, key: key };
   }
 
-  var Insight = { digest: digest, findings: findings, pick: pick, parseAI: parseAI, ACTIONS: ACTIONS, MIN_LOGGED: MIN_LOGGED, fullDay: fullDay };
+  /* THE FIX FOR TODAY'S PROTEIN GAP, from their own history. "38g protein to go" is a number the
+     macro card already shows; "your usual chicken wrap covers 31g of it" is something to do about it.
+     Only foods they have logged at least twice (so it is a habit, not a one-off), lean enough to be
+     worth suggesting (6g+ protein per 100 kcal, which keeps a chicken wrap and drops a cheese toastie), and small enough to fit the calories left. Prefers
+     the one that covers most of the gap without wildly overshooting it.
+     entries: [{ date, name, kcal, protein }] from roughly the last month, today excluded. */
+  function proteinFix(entries, gapG, kcalLeft) {
+    if (!(gapG >= 10)) return null;
+    var by = {};
+    (entries || []).forEach(function (e) {
+      if (!e || !e.name || !(e.protein > 0) || !(e.kcal > 0)) return;
+      var k = String(e.name).trim().toLowerCase();
+      var b = by[k] || (by[k] = { name: String(e.name).trim(), protein: [], kcal: [], days: {} });
+      b.protein.push(e.protein); b.kcal.push(e.kcal); b.days[e.date] = 1;
+    });
+    var med = function (xs) { var s = xs.slice().sort(function (a, b) { return a - b; }); return s[Math.floor(s.length / 2)]; };
+    var best = null;
+    Object.keys(by).forEach(function (k) {
+      var b = by[k];
+      if (Object.keys(b.days).length < 2) return;
+      var p = Math.round(med(b.protein)), kc = Math.round(med(b.kcal));
+      if (p < Math.min(15, gapG * 0.5) || p / (kc / 100) < 6) return;
+      if (kcalLeft != null && kc > Math.max(kcalLeft, 0) + 50) return;
+      if (p > gapG * 1.6 + 10) return;
+      var cover = Math.min(p, gapG) / gapG;
+      var score = cover - Math.max(0, p - gapG) / gapG * 0.3;
+      if (!best || score > best.score) best = { name: b.name, protein: p, kcal: kc, score: score };
+    });
+    return best ? { name: best.name, protein: best.protein, kcal: best.kcal } : null;
+  }
+
+  var Insight = { digest: digest, findings: findings, pick: pick, parseAI: parseAI, proteinFix: proteinFix, ACTIONS: ACTIONS, MIN_LOGGED: MIN_LOGGED, fullDay: fullDay };
   root.Insight = Insight;
   if (typeof module !== 'undefined' && module.exports) module.exports = Insight;
 })(typeof window !== 'undefined' ? window : globalThis);
