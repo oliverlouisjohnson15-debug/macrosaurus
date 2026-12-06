@@ -1,6 +1,7 @@
-// DESIGN.md Shape, "Start menu": a group of choices is one window with a ▶ cursor and a description
-// strip at its foot. A finger's first tap moves the cursor, a tap on the highlighted line opens it,
-// and a keyboard press (or any click with detail 0) opens at once.
+// DESIGN.md Shape, "Start menu" (design-plans/46): a group of choices is one window. One tap always
+// does something. A line with a peek expands in place (one at a time, aria-expanded) and ends on one
+// "Open X ›" button; a line without one opens at once. Each line's detail sits under its own title,
+// and there is no strip at the foot any more.
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { app, mount, React } = require('./helpers/app.js');
@@ -25,7 +26,6 @@ function checkins(r) {
   return s;
 }
 const lines = (s) => Array.from(s.querySelectorAll('.ms-mline-b'));
-const strip = (s) => s.querySelector('.ms-menu-strip').textContent;
 const finger = (r, el) => { React.act(() => { el.dispatchEvent(new A.MouseEvent('click', { bubbles: true, detail: 1 })); }); };
 
 function setup() {
@@ -46,44 +46,75 @@ test('Start menu: every group on Progress is a window with no more than four lin
   } finally { r.unmount(); }
 });
 
-test('Start menu: the first line starts highlighted and the strip explains it', () => {
-  const { r } = setup();
-  try {
-    const s = checkins(r);
-    const on = lines(s).filter(b => b.getAttribute('aria-current') === 'true');
-    assert.strictEqual(on.length, 1);
-    assert.strictEqual(on[0], lines(s)[0]);
-    assert.ok(strip(s).length > 0, 'strip is empty');
-  } finally { r.unmount(); }
-});
-
-test('Start menu: a finger tap moves the cursor and the strip, and only a second tap opens', () => {
+test('Start menu: a line without a peek opens on the first tap, finger or keyboard', () => {
   const { r, calls } = setup();
   try {
     const s = checkins(r);
     const weigh = lines(s).find(b => /Weigh-ins/.test(b.textContent));
+    assert.strictEqual(weigh.getAttribute('aria-expanded'), null, 'a plain line is not a disclosure');
     finger(r, weigh);
-    assert.strictEqual(calls.weigh, 0, 'the first tap should only select');
-    assert.strictEqual(weigh.getAttribute('aria-current'), 'true');
-    assert.ok(/last 7 days/.test(strip(s)), strip(s));
-    finger(r, weigh);
-    assert.strictEqual(calls.weigh, 1, 'the second tap opens it');
+    assert.strictEqual(calls.weigh, 1, 'one tap opens it');
   } finally { r.unmount(); }
 });
 
-test('Start menu: a keyboard press (click with detail 0) opens at once', () => {
-  const { r, calls } = setup();
-  try {
-    r.click('Weigh-ins');
-    assert.strictEqual(calls.weigh, 1);
-  } finally { r.unmount(); }
-});
-
-test('Start menu: unselected lines keep their detail for screen readers', () => {
+test('Start menu: each line shows its detail under its own title, and there is no foot strip', () => {
   const { r } = setup();
   try {
     const s = checkins(r);
     const weigh = lines(s).find(b => /Weigh-ins/.test(b.textContent));
-    assert.ok(weigh.querySelector('.ms-sr'), 'no screen-reader detail on an unselected line');
+    assert.ok(/last 7 days/.test(weigh.querySelector('.ms-mline-d').textContent), weigh.textContent);
+    assert.strictEqual(r.host.querySelector('.ms-menu-strip'), null);
+  } finally { r.unmount(); }
+});
+
+/* A menu of lines with peeks, built from the real parts. */
+function peekMenu() {
+  const opened = [];
+  const h = React.createElement;
+  const Menu = () => h(A.Section, { menu: true, title: 'Today' },
+    h(A.Row, { title: 'Training', sub: 'Legs A · Monday', onClick: () => opened.push('train'),
+      peek: h(A.Peek, { facts: [['Next', 'Legs A · Monday']], action: { label: 'Start Legs A ›', onClick: () => opened.push('start') } }) }),
+    h(A.Row, { title: 'Recovery', sub: 'Slept 82', onClick: () => opened.push('recovery'), peek: h(A.Peek, { facts: [['Readiness', '71 / 100']] }) }),
+    h(A.Row, { title: 'Settings', sub: 'Units and more', onClick: () => opened.push('settings') }));
+  const r = mount(Menu, {});
+  return { r, opened, line: (t) => lines(r.host).find(b => b.textContent.startsWith(t)) };
+}
+
+test('Start menu: a line with a peek expands in place, one at a time, without opening', () => {
+  const { r, opened, line } = peekMenu();
+  try {
+    const tr = line('Training'), rec = line('Recovery');
+    assert.strictEqual(tr.getAttribute('aria-expanded'), 'false', 'starts closed');
+    assert.ok(!/Next/.test(r.text), 'the peek is not drawn while closed');
+    finger(r, tr);
+    assert.strictEqual(tr.getAttribute('aria-expanded'), 'true');
+    assert.ok(r.has('Legs A · Monday') && r.has('Open Training'), r.text);
+    assert.deepStrictEqual(opened, [], 'expanding opens nothing');
+    finger(r, rec);
+    assert.strictEqual(tr.getAttribute('aria-expanded'), 'false', 'opening another closes the first');
+    assert.strictEqual(rec.getAttribute('aria-expanded'), 'true');
+    finger(r, rec);
+    assert.strictEqual(rec.getAttribute('aria-expanded'), 'false', 'a second tap closes it');
+  } finally { r.unmount(); }
+});
+
+test('Start menu: the open line ends on Open X, and its quick action does its own thing', () => {
+  const { r, opened, line } = peekMenu();
+  try {
+    finger(r, line('Training'));
+    r.click('Start Legs A');
+    r.click('Open Training');
+    finger(r, line('Settings'));
+    assert.deepStrictEqual(opened, ['start', 'train', 'settings']);
+  } finally { r.unmount(); }
+});
+
+test('Start menu: an expanding line points at its panel for screen readers', () => {
+  const { r, line } = peekMenu();
+  try {
+    const tr = line('Training');
+    const panel = r.doc.getElementById(tr.getAttribute('aria-controls'));
+    assert.ok(panel, 'aria-controls names a real panel');
+    assert.ok(panel.hidden, 'and it is hidden while closed');
   } finally { r.unmount(); }
 });

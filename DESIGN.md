@@ -66,13 +66,19 @@ Rules:
   one dialogue box.
 - **Start menu** (`Section menu`, which every `Row` inside it becomes a line of): a group of
   choices is one 2px notched window on `--card`, like pressing Start. It has a 15/700 heading with one
-  optional link on the right ("Schedule"), then one line per choice: the ▶ cursor, a 24px pixel icon, a
-  16/600 title and an optional figure (Silkscreen number with a 12px Plex unit). Lines are at least
-  52px and split by a dotted hairline. The detail does not sit under each title: a `--sunk`
-  **description strip** at the foot of the window says what the highlighted line does. The first
-  line starts highlighted. The first tap moves the cursor, a tap on the highlighted line opens it, and
-  a keyboard press opens at once. The strip is a polite live region, and each line also carries its
-  detail as screen-reader text.
+  optional link on the right ("Schedule"), then one line per choice, at least 56px and split by a
+  dotted hairline: a 24px pixel icon, a 16/600 title with its 13/400 detail **under it**, an optional
+  figure (Silkscreen number with a 12px Plex unit) and a trailing glyph. **One tap always does
+  something** (design-plans/46):
+  - A line with a `peek` **expands in place**. Its trailing caret points down when closed and up when
+    open. One line is open at a time, and a second tap closes it. The open line gets `--sunk`, and the ▶
+    cursor marks it. Under it sit the `Peek`: two to four label/value facts, an optional sentence and
+    at most one quick action. The panel always ends on one full-width `Open X ›` button.
+  - A line without a peek **opens at once** and ends in a › chevron, like a plain row.
+  - Give a line a peek only when the facts answer the question most people open it for; otherwise
+    expanding just adds a tap. Never put an expander inside a peek: two levels at most.
+  - The line is a `button` with `aria-expanded` and `aria-controls` naming its panel. There is no
+    description strip at the foot any more, and no select-then-confirm.
 - **Plain rows** (a `Row` outside a menu) sit on the page between 1px hairlines for lists of things,
   not choices: diary entries, history, lifts. At least 56px, leading 24px icon, 15/600 title, 13/400
   detail, trailing value or chevron.
@@ -91,7 +97,7 @@ Rules:
 | `Dialogue` | The buddy's one voice. A small scene (ground line, dunes, a cactus) with the sprite standing in it, a "!" / "?" / "♪" emote, and below it a wide window. The window has a pixel speech tail pointing at the sprite, the name in Silkscreen with the mood beside it, a 15px line, and either a ▶ menu of answers or a blinking ▼. The same pattern is used on Today, check-ins, session done, onboarding, Talk, milestones and hatching | the buddy card, the buddy strip, "ASKS" tags, kicker-plus-title pairs |
 | `MiniDialogue` | The same box at 48px with a side tail, for the one place a sheet needs the buddy (Premium) | — |
 | `Menu` | Rows of answers, each 44px or more. The selected answer shows the ▶ cursor (a 4×7 pixel SVG) | button pairs, choice cards |
-| `Section menu` / `Row` | The start menu, see Shape. Every group of choices (Today, Progress, Train, Cook, You) | `SettingsRow` lists, the Train "More" rows, `CardHead` strips |
+| `Section menu` / `Row` / `Peek` | The start menu, see Shape. `Peek` is what an open line shows. Every group of choices (Today, Progress, Train, Cook, You) | `SettingsRow` lists, the Train "More" rows, `CardHead` strips |
 | `Row` (plain) | A list item, see Shape | diary entry cards |
 | `Sheet` | Rises from the bottom: a 3px ink top edge, a grab handle, a 20px title, a close button, and a sticky footer for the one primary action | `Sheet` (kept, restyled) |
 | `Seg` | A window with segments; the active one is filled ink (paper) or neon (dark) | `Pill`, `Seg`, the LEFT/EATEN switch, log-sheet tabs |
