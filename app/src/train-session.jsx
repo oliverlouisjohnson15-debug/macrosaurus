@@ -238,7 +238,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       });
       const planned = (session && session.exercises) || [];
       const used = {};
-      return order.map(key => {
+      const resumed = order.map(key => {
         const g = byKey[key];
         // Match the logged group back to its line in the plan: by item id when the log has one, and
         // otherwise by the first unused line for that movement, so two T-bar rows take one each
@@ -283,8 +283,19 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
           sourceName: (e && e.sourceName) || null,
           gymMapped: !!e && !same && block ? Training.stationFor(block, e, gym, t.custom).id === g.exerciseId : false,
           station: !!e && !same && block && Training.stationFor(block, e, gym, t.custom).id === g.exerciseId ? Training.stationFor(block, e, gym, t.custom).by : null,
+          _planAt: e ? (e.order != null ? +e.order : planned.indexOf(e)) : null,
         };
       });
+      /* In the plan's order. The log's set order is the order rows were first WRITTEN, which is not
+         the session's: a swap writes the new movement's rows at the end, and a sync can bring back
+         rows in another order again, so a session picked up after either came back shuffled - the
+         rear-delt row and the curl ahead of the fly. A line added on the day has no place in the plan
+         and stays just behind the line it followed. */
+      let at = -1;
+      resumed.forEach((r, i) => { if (r._planAt != null && r._planAt >= 0) at = r._planAt; else r._planAt = at + (i + 1) / 1000; });
+      resumed.sort((a, b) => a._planAt - b._planAt);
+      resumed.forEach(r => { delete r._planAt; });
+      return resumed;
     }
     if (!session) return [];
     // The gym's own machines go in before anything is worked out from the rows, so the sets are

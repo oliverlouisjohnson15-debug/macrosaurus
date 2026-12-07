@@ -243,3 +243,40 @@ test('a press line left half-moved to dumbbells is tidied: blank leftovers go, l
   assert.deepEqual(st.training.logs[0].sets.map(x => x.id), ['a', 'b', 'c', 'g']);
   assert.equal(st.training.blocks[0].name, 'Alberto Nuñez Upper/Lower · Arms and Delts Dominant');
 });
+
+test('a line swapped mid-session loses the old movement\'s blank rows, not the sets still to do', () => {
+  const Store = require('../app/store.js');
+  const at = (ms) => 'st' + ms.toString(36) + 'abcd';
+  const t0 = 1796622138701, t1 = t0 + 60000;
+  const row = 'b_cable_row_wide_0_5_w1', fly = 'b_lying_reverse_dumbbell_fly_0_4_w1', press = 'b_db_ohp_0_1_w1';
+  const st = Store.migrate({ training: { blocks: [], logs: [{ id: 'l', sets: [
+    // Swapped to your own machine after the plan's rows were laid out: the plan's blanks are leftovers.
+    { id: at(t1), exerciseId: 'cu_mine', itemId: row, weightKg: 40, reps: 10, done: true },
+    { id: at(t1 + 1), exerciseId: 'cu_mine', itemId: row, weightKg: 0, reps: null, done: false },
+    { id: at(t0), exerciseId: 'cable_row_wide', itemId: row, weightKg: 0, reps: null, done: false },
+    { id: at(t1 + 2), exerciseId: 'reverse_pec_deck', itemId: fly, weightKg: 61, reps: 11, done: true },
+    { id: at(t0 + 1), exerciseId: 'lying_reverse_dumbbell_fly', itemId: fly, weightKg: 0, reps: null, done: false },
+    // One set on the barbell, then the rest on dumbbells: those blanks are the sets still to do.
+    { id: at(t0 + 2), exerciseId: 'seated_bb_ohp', itemId: press, weightKg: 60, reps: 8, done: true },
+    { id: at(t1 + 3), exerciseId: 'db_ohp', itemId: press, weightKg: 0, reps: null, done: false },
+  ] }] } });
+  assert.deepEqual(st.training.logs[0].sets.map(x => x.exerciseId),
+    ['cu_mine', 'cu_mine', 'reverse_pec_deck', 'seated_bb_ohp', 'db_ohp']);
+});
+
+test('a session picked up again runs in the plan\'s order, whatever order its sets were written in', () => {
+  const block = T.programmeBlock('an4_arms', { startISO: A.Store.todayISO() });
+  const db = accountWith(block);
+  const session = T.weekSessions(block, 1)[0];
+  const ex = session.exercises.slice().sort((a, b) => a.order - b.order);
+  // Written as front raise, press, lateral, triceps, ROW, CURL, then the FLY - the way a swap leaves it.
+  const writeOrder = [0, 1, 2, 3, 5, 6, 4];
+  db.training.logs.push({ id: 'l1', sessionId: session.id, blockId: block.id, dateISO: A.Store.todayISO(),
+    sets: writeOrder.map((i, n) => ({ id: 's' + n, exerciseId: ex[i].exerciseId, itemId: ex[i].id, type: 'work', weightKg: 10, reps: 10, done: true })) });
+  const ui = open(db, block, session);
+  try {
+    const at = (name) => ui.text.indexOf(name);
+    const names = ex.map(e => e.sourceName);
+    for (let i = 1; i < names.length; i++) assert.ok(at(names[i - 1]) < at(names[i]), names[i - 1] + ' before ' + names[i] + ': ' + ui.text.slice(0, 700));
+  } finally { ui.unmount(); }
+});

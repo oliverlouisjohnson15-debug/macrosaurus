@@ -201,6 +201,29 @@
      * once the dumbbell press has sets in: a blank barbell row is dropped, and blank rows past the
      * line's set count are dropped. A ticked set, or a row with a number in it, is never touched.
      * Runs on every load (and every merge goes through here), so a synced copy cannot bring them back. */
+    /* A line swapped to another movement mid-session leaves the old movement's blank rows behind,
+     * and a sync (which unions sets by id, so it can never drop a ticked one) brings them back even
+     * after the session let them go. On any line where sets are ticked, a blank row - not ticked, no
+     * weight, no reps - of a movement nothing on that line was ticked on is a leftover, and goes.
+     * Runs on every load and every merge, so the old copy cannot resurrect it. */
+    ((s.training && s.training.logs) || []).forEach(function (l) {
+      if (!l || !Array.isArray(l.sets) || !l.sets.length) return;
+      // When a set row was made: its id is 's' + trainUid(), and trainUid() opens with the clock.
+      var made = function (id) { return typeof id === 'string' && id.indexOf('st') === 0 ? (parseInt(id.slice(2, 10), 36) || 0) : 0; };
+      var doneOn = {};
+      l.sets.forEach(function (x) { if (x && x.itemId && x.done) (doneOn[x.itemId] = doneOn[x.itemId] || []).push(x); });
+      if (!Object.keys(doneOn).length) return;
+      l.sets = l.sets.filter(function (x) {
+        if (!x || !x.itemId || !doneOn[x.itemId] || x.done || +x.reps > 0 || +x.weightKg > 0) return true;
+        var ticked = doneOn[x.itemId];
+        if (ticked.some(function (y) { return y.exerciseId === x.exerciseId; })) return true;
+        // Only a row OLDER than the ticked sets of what replaced it. A swap made after a set was in
+        // ("one on the barbell, the rest on dumbbells") writes its blank rows after that set, and
+        // those are the sets still to do.
+        var t = made(x.id);
+        return !(t && ticked.some(function (y) { return made(y.id) > t; }));
+      });
+    });
     var an4Blocks = {};
     ((s.training && s.training.blocks) || []).forEach(function (b) {
       if (b && b.sourceRef && b.sourceRef.kind === 'programme' && String(b.sourceRef.name || '').indexOf('an4') === 0) an4Blocks[b.id] = b;
