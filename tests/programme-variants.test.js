@@ -134,13 +134,13 @@ test('picking a version swaps the whole week, marks what it changes, and starts 
     ui.click('4 versions');
     assert.ok(ui.has('What do you want to bring up?'), ui.text.slice(0, 400));
     assert.ok(ui.has('51 sets a week'), 'opens on the first version with nothing to go on');
-    ui.click('Quads');
+    ui.click('Quad Dominant');
     assert.ok(ui.has('48 sets a week') && ui.has('Quad day opens the week'), ui.text.slice(0, 600));
     assert.ok(ui.has('Quad Dominant Split Squat') && ui.has('added'), 'the added line, in his words, marked');
     assert.ok(ui.has('Hip Dominant Leg Press') && !ui.has('Wide-stance leg press'), 'every line as Alberto wrote it');
     assert.ok(ui.has('+1 set'), 'and the extra sets');
-    ui.click('Start quads');
-    assert.ok(ui.has('Alberto Nuñez Upper/Lower · Quads'), 'the start sheet confirms which version: ' + ui.text.slice(-500));
+    ui.click('Start Quad Dominant');
+    assert.ok(ui.has('Alberto Nuñez Upper/Lower · Quad Dominant'), 'the start sheet confirms which version: ' + ui.text.slice(-500));
     ui.clickEl(ui.findEl('Next: your days'));
     assert.deepEqual(picked, ['an4_quad', A.Store.todayISO()]);
   } finally { ui.unmount(); }
@@ -171,7 +171,7 @@ test('a finished version offers the next one, and the tap starts it', () => {
   });
   try {
     assert.ok(ui.has('Programme finished'), ui.text.slice(0, 300));
-    ui.click('Next: chest & back focus');
+    ui.click('Next: Chest and Back Dominant');
     assert.deepEqual(started, ['an4_chest', A.Store.todayISO()]);
   } finally { ui.unmount(); }
 });

@@ -853,6 +853,8 @@ function SessionPreview({ db, update, showToast, session, block, onBack, onStart
   const sameDay = !!(log && log.dateISO === Store.todayISO()); // today's, finished or not: the button edits it
   const prog = block ? Training.blockProgress(block, Store.todayISO()) : null;
   const editable = !!(block && update);
+  const asWrittenRef = block && block.sourceRef && block.sourceRef.kind === 'programme' ? Training.programmeOf(block.sourceRef.name) : null;
+  const asWritten = !!(asWrittenRef && asWrittenRef.namesAsWritten);
 
   // Every edit goes through here: find this session inside the stored block and mutate it in place.
   // Training owns what the edit MEANS (ordering, clamping, whether a superset survives); this only
@@ -982,9 +984,17 @@ function SessionPreview({ db, update, showToast, session, block, onBack, onStart
   // is closer to how anybody actually treats the last five things on a leg day.
   function accessoryRow(it) {
     const useId = block ? Training.stationFor(block, it, gymNow, t.custom).id : Training.atGym(it.exerciseId, gymNow, t.custom);
+    const title = Training.lineTitle(block, it, t.custom, useId);
+    const station = useId !== it.exerciseId ? Training.byId(useId, t.custom) : null;
     return (
       <span className="flex items-center justify-between gap-3 min-w-0 flex-1">
-        <span className="min-w-0 truncate text-[13px] font-semibold">{Training.lineTitle(block, it, t.custom, useId)}</span>
+        <span className="min-w-0">
+          <span className="block truncate text-[13px] font-semibold">{title}</span>
+          {/* The machine this line is done on here, when it is not the plan's own movement. */}
+          {station && station.name !== title && (
+            <span className="block text-[12px] mt-0.5 truncate" style={{ color: 'var(--text2)' }}>{gymNow ? 'At ' + gymNow.name : 'Yours'} · {station.name}</span>
+          )}
+        </span>
         <span className="pf text-[11px] tnum shrink-0 px-2 py-1" style={{ border: '2px solid var(--border)', background: 'var(--surface2)' }}>
           {Training.setsLabel(it.target)} x {Training.repLabel(it.target)}
         </span>
@@ -1058,7 +1068,10 @@ function SessionPreview({ db, update, showToast, session, block, onBack, onStart
           <Card className="p-0 mb-3 overflow-hidden">
             {shown.map((it, i) => {
               const ex = Training.byId(it.exerciseId, t.custom);
-              const acc = Training.roleOf(ex) === 'accessory';
+              // A plan written by somebody else is listed the way they wrote it: every line one row,
+              // name and sets, in order, the heavy lifts no different from the rest. Our own plans
+              // keep the full card for a main lift.
+              const acc = asWritten || Training.roleOf(ex) === 'accessory';
               const name = ex ? ex.name : 'this movement';
               const body = acc
                 ? <><span className="pf text-[11px] shrink-0 w-6" style={{ color: 'var(--accent-ink)' }}>{live[i]}</span>{accessoryRow(it)}</>

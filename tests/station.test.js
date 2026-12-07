@@ -192,3 +192,54 @@ test('a block already running his seated press as a barbell moves to dumbbells, 
   assert.equal(s.training.blocks[0].sessions[0].exercises[0].exerciseId, 'db_ohp');
   assert.equal(s.training.blocks[1].sessions[0].exercises[0].exerciseId, 'seated_bb_ohp');
 });
+
+test('a block started under his old short version name takes his own name, a name you typed does not', () => {
+  const Store = require('../app/store.js');
+  const s = Store.migrate({ training: { blocks: [
+    { id: 'a', name: 'Alberto Nuñez Upper/Lower · Arms & delts', sourceRef: { kind: 'programme', name: 'an4_arms' }, sessions: [] },
+    { id: 'b', name: 'My delts block', sourceRef: { kind: 'programme', name: 'an4_arms' }, sessions: [] },
+  ] } });
+  assert.equal(s.training.blocks[0].name, 'Alberto Nuñez Upper/Lower · Arms and Delts Dominant');
+  assert.equal(s.training.blocks[1].name, 'My delts block');
+  assert.equal(T.programmeBlock('an4_glute').name, 'Alberto Nuñez Upper/Lower · Glute-Ham Dominant');
+});
+
+test('"no particular one" in a session picked up again is kept, and stops asking', () => {
+  const block = T.programmeBlock('an4_arms', { startISO: A.Store.todayISO() });
+  const db = accountWith(block);
+  db.training.gyms = [{ id: 'g1', name: 'Bodybuilding gym', type: 'commercial', equipment: [], machines: {}, lines: null }];
+  db.training.prefs.currentGymId = 'g1';
+  const session = T.weekSessions(block, 1)[0];
+  const line = session.exercises.find(e => e.sourceName === 'Standing Lateral Raise (Cable)');
+  // A set already in, the way a session reopened after the app reloads finds it.
+  db.training.logs.push({ id: 'l1', sessionId: session.id, blockId: block.id, dateISO: A.Store.todayISO(),
+    sets: [{ id: 's1', exerciseId: line.exerciseId, itemId: line.id, type: 'work', weightKg: 5, reps: 12, done: true }] });
+  let ui = open(db, block, session);
+  try {
+    assert.ok(ui.has('Standing Lateral Raise (Cable)'), 'his name for the line, resumed: ' + ui.text.slice(0, 500));
+    assert.ok(ui.has('Which machine here?'), ui.text.slice(0, 600));
+    ui.click('No particular one');
+  } finally { ui.unmount(); }
+  assert.ok(db.training.gyms[0].lines['an4|Standing Lateral Raise (Cable)'].asWritten);
+  ui = open(db, block, session);
+  try {
+    assert.ok(!ui.has('Which machine here?'), 'answered, so it stops asking: ' + ui.text.slice(0, 600));
+  } finally { ui.unmount(); }
+});
+
+test('a press line left half-moved to dumbbells is tidied: blank leftovers go, logged sets stay', () => {
+  const Store = require('../app/store.js');
+  const it = 'blk_x_seated_bb_ohp_0_1_w1';
+  const set = (id, ex, kg, reps, done) => ({ id, exerciseId: ex, itemId: it, type: 'work', weightKg: kg, reps, done });
+  const st = Store.migrate({ training: {
+    blocks: [{ id: 'blk_x', name: 'Alberto Nuñez Upper/Lower · Arms & delts', sourceRef: { kind: 'programme', name: 'an4_arms' },
+      template: [{ exercises: [{ id: it, exerciseId: 'db_ohp', sourceName: 'Seated Anterior Delt Press', target: { sets: 3 } }] }] }],
+    logs: [{ id: 'l', blockId: 'blk_x', sets: [
+      set('a', 'db_ohp', 25, 9, true), set('b', 'db_ohp', 25, 10, true), set('c', 'db_ohp', 27.5, 6, true),
+      set('d', 'db_ohp', 0, null, false), set('e', 'db_ohp', 0, null, false), set('f', 'seated_bb_ohp', 0, null, false),
+      { id: 'g', exerciseId: 'cable_curl', itemId: 'blk_x_cable_curl_0_6_w1', weightKg: 0, reps: null, done: false },
+    ] }],
+  } });
+  assert.deepEqual(st.training.logs[0].sets.map(x => x.id), ['a', 'b', 'c', 'g']);
+  assert.equal(st.training.blocks[0].name, 'Alberto Nuñez Upper/Lower · Arms and Delts Dominant');
+});
