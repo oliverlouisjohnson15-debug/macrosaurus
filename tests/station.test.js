@@ -173,10 +173,22 @@ test('the gym lists its machines by programme, and "Ask me again" forgets one', 
   assert.deepEqual(Object.keys(db.training.gyms[0].lines), ['an4|Seated Leg Curl']);
 });
 
-test('his barbell bridge and seated press are their own movements, not the nearest match', () => {
+test('his barbell bridge is its own movement, and his seated press is the dumbbell one the preview reads as', () => {
   const lines = (k) => T.programmeOf(k).template.flatMap(d => d.exercises);
   const bridge = lines('an4_glute').find(e => e.sourceName === 'Glute Bridge (Barbell)');
   const press = lines('an4_arms').find(e => e.sourceName === 'Seated Anterior Delt Press');
   assert.equal(T.byId(bridge.exerciseId).equipment, 'barbell');
-  assert.equal(press.exerciseId, 'seated_bb_ohp');
+  assert.equal(press.exerciseId, 'db_ohp');
+  assert.ok(press.alts.includes('seated_bb_ohp'));
+});
+
+test('a block already running his seated press as a barbell moves to dumbbells, a hand swap does not', () => {
+  const Store = require('../app/store.js');
+  const line = (over) => Object.assign({ id: 'x', sourceName: 'Seated Anterior Delt Press', exerciseId: 'seated_bb_ohp', alts: ['bb_ohp', 'db_ohp', 'machine_ohp'], target: { sets: 3 } }, over);
+  const s = Store.migrate({ training: { blocks: [
+    { id: 'b1', sourceRef: { kind: 'programme', name: 'an4_arms' }, sessions: [{ id: 's1', exercises: [line({})] }] },
+    { id: 'b2', sourceRef: { kind: 'programme', name: 'an4_arms' }, sessions: [{ id: 's2', exercises: [line({ baseExerciseId: 'db_ohp' })] }] },
+  ] } });
+  assert.equal(s.training.blocks[0].sessions[0].exercises[0].exerciseId, 'db_ohp');
+  assert.equal(s.training.blocks[1].sessions[0].exercises[0].exerciseId, 'seated_bb_ohp');
 });
