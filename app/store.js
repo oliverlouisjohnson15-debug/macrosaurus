@@ -195,6 +195,38 @@
         });
       });
     });
+    /* A session already open when the press moved to dumbbells was left holding the old line's
+     * empty rows next to the sets done on the new one: three ticked dumbbell sets and three blank
+     * rows, one of them still the barbell press, so the line read as half done. On that line only,
+     * once the dumbbell press has sets in: a blank barbell row is dropped, and blank rows past the
+     * line's set count are dropped. A ticked set, or a row with a number in it, is never touched.
+     * Runs on every load (and every merge goes through here), so a synced copy cannot bring them back. */
+    var an4Blocks = {};
+    ((s.training && s.training.blocks) || []).forEach(function (b) {
+      if (b && b.sourceRef && b.sourceRef.kind === 'programme' && String(b.sourceRef.name || '').indexOf('an4') === 0) an4Blocks[b.id] = b;
+    });
+    ((s.training && s.training.logs) || []).forEach(function (l) {
+      if (!l || !an4Blocks[l.blockId] || !Array.isArray(l.sets)) return;
+      var items = {};
+      l.sets.forEach(function (x) { if (x && /_seated_bb_ohp_\d+_\d+_w\d+$/.test(x.itemId || '')) (items[x.itemId] = items[x.itemId] || []).push(x); });
+      Object.keys(items).forEach(function (itemId) {
+        var rows = items[itemId];
+        var blank = function (x) { return !x.done && !(+x.reps > 0) && !(+x.weightKg > 0); };
+        if (!rows.some(function (x) { return x.done && x.exerciseId === 'db_ohp'; })) return;
+        var drop = {};
+        rows.forEach(function (x) { if (blank(x) && x.exerciseId === 'seated_bb_ohp') drop[x.id] = 1; });
+        var target = 3;
+        (an4Blocks[l.blockId].template || an4Blocks[l.blockId].sessions || []).forEach(function (sess) {
+          (sess.exercises || []).forEach(function (e) { if (e && e.id === itemId && e.target && e.target.sets) target = e.target.sets; });
+        });
+        var kept = rows.filter(function (x) { return !drop[x.id] && (x.type || 'work') === 'work'; }).length;
+        for (var i = rows.length - 1; i >= 0 && kept > target; i--) {
+          var x = rows[i];
+          if (!drop[x.id] && blank(x) && (x.type || 'work') === 'work') { drop[x.id] = 1; kept--; }
+        }
+        if (Object.keys(drop).length) l.sets = l.sets.filter(function (x) { return !(x && x.id && drop[x.id]); });
+      });
+    });
     /* His four versions are named as Boostcamp names them ("Arms and Delts Dominant"), and a block is
      * named for the family and the version (Training.programmeBlock). Blocks started under the old
      * short names ("· Arms & delts") take the new one, once; a name you typed yourself is left. */
