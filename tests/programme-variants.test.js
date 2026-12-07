@@ -36,7 +36,10 @@ test('every version is Alberto\'s week as written: movement, order, sets, reps, 
         const t = mine[i].target, at = v.name + ' / ' + d.name + ' / ' + e.name;
         assert.equal(t.sets, e.sets, at + ': sets');
         if (e.repsType === 'reps_range') assert.deepEqual([t.repLow, t.repHigh], [e.repLow, e.repHigh], at + ': reps');
-        else assert.match(mine[i].planNote, /reps to failure; the 8-15 range is ours/, at + ': a range we chose says so');
+        else {
+          assert.ok(t.maxReps && t.repLow === 1 && t.repHigh == null, at + ': reps to max, as he wrote it');
+          assert.equal(T.repLabel(t), '1+', at + ': read as 1+');
+        }
         // RPE 10 = nothing left; a range is first set at the low end, last at the top.
         const [lo, hi] = Array.isArray(e.rpe) ? e.rpe : [e.rpe, e.rpe];
         assert.deepEqual([t.rir, t.rirLast], [10 - lo, 10 - hi], at + ': effort');

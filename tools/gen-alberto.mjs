@@ -9,8 +9,8 @@
  * WHAT IS HIS AND WHAT IS OURS (the house rule, see the comment above `bb5` in app/training.js).
  * His: every movement, its order, the working sets, the rep range, the effort (RPE, read as reps in
  * reserve), the notes and his named alternatives. Ours: rest, warm-up counts, weekdays (from his
- * Mon/Tue/Thu/Fri), our further substitutions, and a rep range for the one line he writes as
- * "reps to failure" with none (the sissy squat), which says so in its note.
+ * Mon/Tue/Thu/Fri) and our further substitutions. His "reps to max" line (the sissy squat) ships as
+ * he wrote it, 1+ with no top (`maxReps`).
  *
  *   node tools/gen-alberto.mjs > /tmp/an4.js     then paste over the an4 entries in PROGRAMMES
  */
@@ -89,10 +89,11 @@ export function line(e, first) {
   const failure = e.repsType === 'reps_max';
   const out = {
     exerciseId: m.id,
-    target: Object.assign({ sets: e.sets, repLow: failure ? 8 : e.repLow, repHigh: failure ? 15 : e.repHigh }, effort(e.rpe), { restSec: REST[m.size] }),
+    // "Reps to max" is kept as he wrote it: 1+, as many as there are, no top to the window.
+    target: Object.assign({ sets: e.sets, repLow: failure ? 1 : e.repLow, repHigh: failure ? null : e.repHigh }, failure ? { maxReps: true } : {}, effort(e.rpe), { restSec: REST[m.size] }),
     alts: alts,
     warmups: m.size === 'iso' ? 1 : first ? 3 : 2,
-    planNote: (e.notes ? sentence(e.notes) : '') + (failure ? (e.notes ? ' ' : '') + 'Written as reps to failure; the 8-15 range is ours, as a guide.' : ''),
+    planNote: e.notes ? sentence(e.notes) : '',
     sourceName: e.name,
   };
   if (!out.planNote) delete out.planNote;

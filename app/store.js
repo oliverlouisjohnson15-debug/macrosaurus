@@ -250,6 +250,22 @@
         if (Object.keys(drop).length) l.sets = l.sets.filter(function (x) { return !(x && x.id && drop[x.id]); });
       });
     });
+    /* His sissy squat is written "reps to max" (1+, as many as there are). It shipped as 8-15 with a
+     * note saying the range was ours; it now ships as he wrote it (`maxReps`). Blocks already running
+     * take it once: only a line still exactly as shipped, so a range you set yourself is left. */
+    var OURS = ' Written as reps to failure; the 8-15 range is ours, as a guide.';
+    ((s.training && s.training.blocks) || []).forEach(function (b) {
+      var ref = b && b.sourceRef;
+      if (!ref || ref.kind !== 'programme' || String(ref.name || '').indexOf('an4') !== 0) return;
+      [].concat(b.sessions || [], b.template || []).forEach(function (sess) {
+        (sess && sess.exercises || []).forEach(function (e) {
+          if (!e || e.sourceName !== 'Sissy Squat' || !e.target || e.target.maxReps) return;
+          if (e.target.repLow !== 8 || e.target.repHigh !== 15) return;
+          e.target = Object.assign({}, e.target, { repLow: 1, repHigh: null, maxReps: true });
+          if (typeof e.planNote === 'string') e.planNote = e.planNote.replace(OURS, '').replace(OURS.trim(), '');
+        });
+      });
+    });
     /* His four versions are named as Boostcamp names them ("Arms and Delts Dominant"), and a block is
      * named for the family and the version (Training.programmeBlock). Blocks started under the old
      * short names ("· Arms & delts") take the new one, once; a name you typed yourself is left. */

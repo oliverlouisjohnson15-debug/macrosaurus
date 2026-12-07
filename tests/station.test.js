@@ -280,3 +280,29 @@ test('a session picked up again runs in the plan\'s order, whatever order its se
     for (let i = 1; i < names.length; i++) assert.ok(at(names[i - 1]) < at(names[i]), names[i - 1] + ' before ' + names[i] + ': ' + ui.text.slice(0, 700));
   } finally { ui.unmount(); }
 });
+
+test('his sissy squat is 1+, as many as there are: shown, prefilled and progressed that way', () => {
+  const t = T.programmeOf('an4_quad').template.flatMap(d => d.exercises).find(e => e.sourceName === 'Sissy Squat').target;
+  assert.equal(T.repLabel(t), '1+');
+  assert.equal(T.repAim(t), null, 'no top to aim a placeholder at');
+  // No top, so the weight never jumps: the job is one more rep than last time.
+  const p = T.progressExercise(t, [{ done: true, weightKg: 0, reps: 14 }, { done: true, weightKg: 0, reps: 12 }], T.byId('sissy_squat'), {});
+  assert.equal(p.action, 'reps');
+  const m = T.progressExercise(t, [{ done: true, weightKg: 10, reps: 14 }], T.byId('sissy_squat'), { style: 'minmax' });
+  assert.equal(m.action, 'reps');
+  assert.equal(m.weightKg, 10);
+  // Given a top by hand, it is a range like any other.
+  const s = { exercises: [{ id: 'x', exerciseId: 'sissy_squat', target: Object.assign({}, t) }] };
+  assert.ok(!T.setExerciseTarget(s, 'x', { repHigh: 12 }).maxReps);
+  // A block already running takes it, a range you set yourself is left.
+  const Store = require('../app/store.js');
+  const line = (lo, hi, note) => ({ sourceName: 'Sissy Squat', exerciseId: 'sissy_squat', target: { sets: 2, repLow: lo, repHigh: hi, rir: 1, rirLast: 0 }, planNote: note });
+  const st = Store.migrate({ training: { blocks: [{ id: 'b', name: 'x', sourceRef: { kind: 'programme', name: 'an4_arms' }, sessions: [{ id: 's', exercises: [
+    line(8, 15, 'On hack squat or as done in video. 1 second hold in stretched position. Written as reps to failure; the 8-15 range is ours, as a guide.'),
+    line(10, 12, 'mine'),
+  ] }] }] } });
+  const [a, b] = st.training.blocks[0].sessions[0].exercises;
+  assert.deepEqual([a.target.repLow, a.target.repHigh, a.target.maxReps], [1, null, true]);
+  assert.equal(a.planNote, 'On hack squat or as done in video. 1 second hold in stretched position.');
+  assert.deepEqual([b.target.repLow, b.target.repHigh, !!b.target.maxReps], [10, 12, false]);
+});

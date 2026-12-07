@@ -642,7 +642,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       // Read from the row alone and a personal best logged by a bare tick went uncelebrated.
       weightKg: (+row.weightKg || 0) || (row.lastTime && +row.lastTime.weightKg > 0 && !wasDone ? +row.lastTime.weightKg : 0),
       reps: (row.reps == null || row.reps === '')
-        ? (tgt ? tgt.repHigh : (row.lastTime ? row.lastTime.reps : null))
+        ? (tgt && Training.repAim(tgt) != null ? Training.repAim(tgt) : (row.lastTime ? row.lastTime.reps : null))
         : +row.reps,
     };
     // You are part of the load on a bodyweight movement, and your weight on the day is written onto
@@ -1731,7 +1731,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
                           value={s.reps == null ? '' : s.reps}
                           onFocus={e => { try { e.target.select(); } catch (_) {} }}
                           onChange={e => setField(ii, si, 'reps', e.target.value === '' ? null : +e.target.value)}
-                          placeholder={tgt ? String(tgt.repHigh) : (s.targetReps ? String(s.targetReps).split('-').pop() : '')} />
+                          placeholder={tgt && Training.repAim(tgt) != null ? String(Training.repAim(tgt)) : (tgt && tgt.maxReps ? (s.lastTime && s.lastTime.reps ? String(s.lastTime.reps) : 'max') : (s.targetReps ? String(s.targetReps).split('-').pop() : ''))} />
                         {/* Nothing to ask for on a style where every set ends when the weight stops
                             moving: "how many did you leave" has one answer, and a column asking it
                             anyway is a column that makes people think they were allowed to leave
@@ -1806,7 +1806,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
                         const spec = specOf(it.exerciseId);
                         const step = Training.loadUnit(ex, spec) || 2.5;
                         const baseW = +s.weightKg || (s.lastTime ? +s.lastTime.weightKg || 0 : 0);
-                        const baseR = s.reps != null && s.reps !== '' ? +s.reps : (tgt ? tgt.repHigh : (s.lastTime ? s.lastTime.reps : 0)) || 0;
+                        const baseR = s.reps != null && s.reps !== '' ? +s.reps : (tgt && Training.repAim(tgt) != null ? Training.repAim(tgt) : (s.lastTime ? s.lastTime.reps : 0)) || 0;
                         const btn = 'flex-1 h-10 text-[13px] tnum';
                         const bs = { background: 'var(--card)', color: 'var(--text2)', border: '2px solid var(--border)', fontWeight: 600 };
                         const stepLabel = String(Training.toMachine(step, spec));
