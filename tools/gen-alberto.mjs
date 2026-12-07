@@ -25,7 +25,7 @@ const src = JSON.parse(readFileSync(SRC, 'utf8'));
 export const MAP = {
   'Seated Front Raise (Dumbbell)': { id: 'db_front_raise', size: 'iso', alts: ['machine_front_raise'] },
   'Seated Front Raise (Cable)': { id: 'cable_front_raise' },
-  'Seated Anterior Delt Press': { id: 'seated_bb_ohp', size: 'big', alts: ['bb_ohp', 'db_ohp', 'machine_ohp'] },
+  'Seated Anterior Delt Press': { id: 'db_ohp', size: 'big', alts: ['seated_bb_ohp', 'machine_ohp', 'seated_machine_press'] },
   'Standing Lateral Raise (Cable)': { id: 'cable_lateral', size: 'iso', alts: ['db_lateral', 'machine_lateral'] },
   'Standing Overhead Tricep Extension (Cable)': { id: 'overhead_ext_cable', size: 'iso', alts: ['overhead_ext_db', 'machine_overhead_extension'] },
   'Prone Rear Delt Fly (Dumbbell)': { id: 'lying_reverse_dumbbell_fly', size: 'iso', alts: ['cable_rear_fly', 'machine_rear_delt'] },

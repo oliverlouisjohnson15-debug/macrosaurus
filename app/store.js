@@ -176,6 +176,25 @@
         seenNames[g.name.toLowerCase()] = 1;
       });
     }
+    /* Alberto Nuñez's "Seated Anterior Delt Press" shipped as a seated BARBELL press. His sheet names
+     * no kit for it, the preview shows only his name, and the seated press people run it as is the
+     * dumbbell one, so a block started from it turned a line you read as dumbbells into a barbell the
+     * moment you began. The programme now writes the dumbbell press (barbell kept as a substitution);
+     * this moves blocks already running onto it, once. Only lines still on the plan's own movement:
+     * one you swapped by hand (`baseExerciseId` without `gymMapped`) is your answer and is left alone,
+     * and logs keep the movement they were done on. */
+    ((s.training && s.training.blocks) || []).forEach(function (b) {
+      var ref = b && b.sourceRef;
+      if (!ref || ref.kind !== 'programme' || String(ref.name || '').indexOf('an4') !== 0) return;
+      (b.sessions || []).forEach(function (sess) {
+        (sess.exercises || []).forEach(function (e) {
+          if (!e || e.sourceName !== 'Seated Anterior Delt Press' || e.exerciseId !== 'seated_bb_ohp') return;
+          if (e.baseExerciseId && !e.gymMapped) return;
+          e.exerciseId = 'db_ohp';
+          e.alts = ['seated_bb_ohp', 'machine_ohp', 'seated_machine_press'];
+        });
+      });
+    });
     // A back-filled change lands mid-window exactly as a live one does, and owes that window the same
     // rebalance (see Engine.cyclingSpread). The back-fill above cannot write one: it recovers the
     // shape of the plan, not what the change owed, so the entry it leaves is the only one the app can
