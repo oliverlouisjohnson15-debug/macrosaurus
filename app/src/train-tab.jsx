@@ -394,7 +394,7 @@ function suggestionWhy(sug, fam) {
   if (!sug) return null;
   const v = fam.variants.filter(x => x.key === sug.key)[0];
   if (!v) return null;
-  const label = v.variant.label.toLowerCase();
+  const label = v.variant.label;
   if (sug.reason === 'priority') return 'Picked ' + label + ' because ' + (Training.MUSCLE_LABEL[sug.muscle] || 'that muscle').toLowerCase() + ' was your priority in ' + sug.blockName + '.';
   if (sug.reason === 'volume') return 'Picked ' + label + ': ' + sug.blockName + ' gave ' + (v.variant.muscles.length > 1 ? 'those muscles' : (Training.MUSCLE_LABEL[v.variant.muscles[0]] || '').toLowerCase()) + ' the least of what they need.';
   return null;
@@ -475,7 +475,7 @@ function ProgrammePreview({ entry, initial, why, onStart, onClose, kit, custom }
       {/* Pinned to the foot of the sheet: the week is long, and the one thing to do with it should
           never be a scroll away. */}
       <div className="sticky bottom-0 -mx-4 px-4 pt-3 pb-1 flex flex-col gap-1.5" style={{ background: 'var(--card)', boxShadow: '0 -2px 0 0 var(--border)' }}>
-        <Btn className="w-full" onClick={() => onStart(p.key)}>{fam ? 'Start ' + p.variant.label.toLowerCase() : 'Start this programme'}</Btn>
+        <Btn className="w-full" onClick={() => onStart(p.key)}>{fam ? 'Start ' + p.variant.label : 'Start this programme'}</Btn>
         <div className="text-[13px] text-center leading-snug" style={{ color: 'var(--muted)' }}>
           {Training.programmeHasSlots(p.key) ? 'Three quick questions: when, your kit, and which days.' : 'Two quick questions: when, and which days.'}
         </div>
@@ -1195,7 +1195,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
               movements, so last block's weights are still there to beat. */}
           {nextUp && onStartProgramme && (
             <button onClick={() => onStartProgramme(nextUp.key, today)} className="w-full text-left mt-3 p-3 pixel-box" style={{ background: 'var(--card)', boxShadow: 'none' }}>
-              <div className="text-[14px] font-bold">Next: {nextUp.variant.label.toLowerCase()} focus</div>
+              <div className="text-[14px] font-bold">Next: {nextUp.variant.label}</div>
               <div className="text-[12px] mt-0.5 leading-snug" style={{ color: 'var(--muted)' }}>
                 {(Training.familyOf(nextUp.key) || {}).name}, the next version along. Same movements, so your weights carry over.
               </div>

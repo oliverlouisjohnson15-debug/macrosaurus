@@ -276,6 +276,13 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
           warmups: e && e.warmups != null ? e.warmups : null,
           baseExerciseId: same ? (e.baseExerciseId || null) : (e ? e.exerciseId : null),
           basePlanNote: same ? (e.basePlanNote || null) : (e && e.planNote) || null,
+          // The author's name for the line, and whether what was logged is this gym's machine for
+          // it. A resumed session dropped both, so his line read as our movement's name, and an
+          // answer to "which machine here?" had no line to be kept against: it was said, never
+          // stored, and asked again on every set.
+          sourceName: (e && e.sourceName) || null,
+          gymMapped: !!e && !same && block ? Training.stationFor(block, e, gym, t.custom).id === g.exerciseId : false,
+          station: !!e && !same && block && Training.stationFor(block, e, gym, t.custom).id === g.exerciseId ? Training.stationFor(block, e, gym, t.custom).by : null,
         };
       });
     }

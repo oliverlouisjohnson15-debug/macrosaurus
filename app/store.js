@@ -195,6 +195,16 @@
         });
       });
     });
+    /* His four versions are named as Boostcamp names them ("Arms and Delts Dominant"), and a block is
+     * named for the family and the version (Training.programmeBlock). Blocks started under the old
+     * short names ("· Arms & delts") take the new one, once; a name you typed yourself is left. */
+    var AN4_NAMES = { an4_arms: ['Arms & delts', 'Arms and Delts Dominant'], an4_chest: ['Chest & back', 'Chest and Back Dominant'],
+      an4_quad: ['Quads', 'Quad Dominant'], an4_glute: ['Glutes & hams', 'Glute-Ham Dominant'] };
+    ((s.training && s.training.blocks) || []).forEach(function (b) {
+      var ref = b && b.sourceRef;
+      var nm = ref && ref.kind === 'programme' && AN4_NAMES[ref.name];
+      if (nm && b.name === 'Alberto Nuñez Upper/Lower · ' + nm[0]) b.name = 'Alberto Nuñez Upper/Lower · ' + nm[1];
+    });
     // A back-filled change lands mid-window exactly as a live one does, and owes that window the same
     // rebalance (see Engine.cyclingSpread). The back-fill above cannot write one: it recovers the
     // shape of the plan, not what the change owed, so the entry it leaves is the only one the app can

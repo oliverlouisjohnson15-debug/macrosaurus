@@ -192,3 +192,37 @@ test('a block already running his seated press as a barbell moves to dumbbells, 
   assert.equal(s.training.blocks[0].sessions[0].exercises[0].exerciseId, 'db_ohp');
   assert.equal(s.training.blocks[1].sessions[0].exercises[0].exerciseId, 'seated_bb_ohp');
 });
+
+test('a block started under his old short version name takes his own name, a name you typed does not', () => {
+  const Store = require('../app/store.js');
+  const s = Store.migrate({ training: { blocks: [
+    { id: 'a', name: 'Alberto Nuñez Upper/Lower · Arms & delts', sourceRef: { kind: 'programme', name: 'an4_arms' }, sessions: [] },
+    { id: 'b', name: 'My delts block', sourceRef: { kind: 'programme', name: 'an4_arms' }, sessions: [] },
+  ] } });
+  assert.equal(s.training.blocks[0].name, 'Alberto Nuñez Upper/Lower · Arms and Delts Dominant');
+  assert.equal(s.training.blocks[1].name, 'My delts block');
+  assert.equal(T.programmeBlock('an4_glute').name, 'Alberto Nuñez Upper/Lower · Glute-Ham Dominant');
+});
+
+test('"no particular one" in a session picked up again is kept, and stops asking', () => {
+  const block = T.programmeBlock('an4_arms', { startISO: A.Store.todayISO() });
+  const db = accountWith(block);
+  db.training.gyms = [{ id: 'g1', name: 'Bodybuilding gym', type: 'commercial', equipment: [], machines: {}, lines: null }];
+  db.training.prefs.currentGymId = 'g1';
+  const session = T.weekSessions(block, 1)[0];
+  const line = session.exercises.find(e => e.sourceName === 'Standing Lateral Raise (Cable)');
+  // A set already in, the way a session reopened after the app reloads finds it.
+  db.training.logs.push({ id: 'l1', sessionId: session.id, blockId: block.id, dateISO: A.Store.todayISO(),
+    sets: [{ id: 's1', exerciseId: line.exerciseId, itemId: line.id, type: 'work', weightKg: 5, reps: 12, done: true }] });
+  let ui = open(db, block, session);
+  try {
+    assert.ok(ui.has('Standing Lateral Raise (Cable)'), 'his name for the line, resumed: ' + ui.text.slice(0, 500));
+    assert.ok(ui.has('Which machine here?'), ui.text.slice(0, 600));
+    ui.click('No particular one');
+  } finally { ui.unmount(); }
+  assert.ok(db.training.gyms[0].lines['an4|Standing Lateral Raise (Cable)'].asWritten);
+  ui = open(db, block, session);
+  try {
+    assert.ok(!ui.has('Which machine here?'), 'answered, so it stops asking: ' + ui.text.slice(0, 600));
+  } finally { ui.unmount(); }
+});
