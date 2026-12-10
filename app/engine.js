@@ -186,12 +186,21 @@
     var band = PROTEIN_BAND_G_PER_KG_LBM[goal];
     var raw = PROTEIN_BASE_G_PER_KG_LBM[goal] + lean + deficit;
     var gPerKg = clamp(raw, band[0], band[1]);
+    // Straight after a cut, the cut's figure is HELD rather than dropped to the maintenance band.
+    // Hunger runs highest in the weeks after a diet ends (post-diet hyperphagia: Dulloo 1997, the
+    // Minnesota refeeding data), protein is the most satiating macronutrient, and the extra lean mass
+    // the deficit was protecting is still being rebuilt. The caller sets postCutGPerKgLBM only inside
+    // the hold window (see withActivity), so this stays a pure function of the profile it is given.
+    var held = goal !== 'cut' && +p.postCutGPerKgLBM > 0 ? Math.min(+p.postCutGPerKgLBM, PROTEIN_BAND_G_PER_KG_LBM.cut[1]) : 0;
+    var postCut = held > gPerKg;
+    if (postCut) gPerKg = held;
     var refKg = proteinReferenceKg(p);
     return {
       gPerKgLBM: round(gPerKg, 2),
       grams: Math.round(gPerKg * refKg),
       referenceKg: round(refKg, 2),
-      band: { min: band[0], max: band[1], clamped: Math.abs(raw - gPerKg) > 1e-9 },
+      band: { min: band[0], max: band[1], clamped: !postCut && Math.abs(raw - gPerKg) > 1e-9 },
+      postCut: postCut,
       deficitPct: round(proteinDeficitPct(p), 3),
       parts: { base: PROTEIN_BASE_G_PER_KG_LBM[goal], leanness: round(lean, 2), deficit: round(deficit, 2) },
     };

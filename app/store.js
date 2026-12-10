@@ -119,6 +119,13 @@
     // twice - anyone who wants the week to balance itself turns it back on in Weekly shape, and the
     // stamp is what makes that choice stick. Nothing already eaten moves: the ledger only ever shaped
     // days still ahead.
+    // Maintain has no pace. Switching a cut to Maintain in the goal editor used to keep the cut's pace
+    // in the profile and leave the old `goals` record saying "cut". No sum read either (every one is
+    // gated on the goal), but they seeded the pace slider for the next cut and told anything reading
+    // the record the wrong goal. Idempotent: once both agree it changes nothing.
+    if (s.profile && s.profile.goalType === 'maintain' && s.profile.rateKgPerWeek) s.profile.rateKgPerWeek = 0;
+    if (s.profile && s.profile.goalType && s.goals && (s.goals.goal_type !== s.profile.goalType || s.goals.rate_per_week_kg !== s.profile.rateKgPerWeek))
+      s.goals = { goal_type: s.profile.goalType, rate_per_week_kg: s.profile.rateKgPerWeek };
     if (s.profile && !s.profile.carryoverDefaultCleared) {
       s.profile.carryoverDefaultCleared = true;
       if (s.profile.carryover) s.profile.carryover.enabled = false;

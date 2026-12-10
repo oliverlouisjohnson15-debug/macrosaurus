@@ -39,7 +39,26 @@ const WHY_PHRASE = WHY_OPTIONS.reduce((m, w) => { m[w.v] = w.p; return m; }, {})
 // entries for the person's goal under the founder's story, and hides itself for gain and maintain
 // while this list has nothing for them.
 const ONBOARDING_QUOTES = [];
-function withActivity(p) { const a = ACTIVITY.find(x => x.v === p.activityLevel) || ACTIVITY[2]; return Object.assign({}, p, { avgSteps: a.steps, gymSessionsPerWeek: a.gym }); }
+function withActivity(p) {
+  const a = ACTIVITY.find(x => x.v === p.activityLevel) || ACTIVITY[2];
+  const o = Object.assign({}, p, { avgSteps: a.steps, gymSessionsPerWeek: a.gym });
+  // The post-cut protein hold, only while it runs (see markPostCut and Engine.proteinRecommendation).
+  const pc = p.postCut;
+  if (pc && pc.gPerKgLBM > 0 && pc.until && Store.todayISO() <= pc.until) o.postCutGPerKgLBM = pc.gPerKgLBM;
+  else delete o.postCutGPerKgLBM;
+  return o;
+}
+// Ending a cut (to maintenance or a gain): remember the protein figure the cut was running so the
+// adaptive model holds it for POST_CUT_PROTEIN_DAYS instead of dropping ~0.45 g/kg of lean mass on
+// the day hunger is about to peak. Called before the profile takes the new goal. Harmless for a
+// typed gram target or a chosen g/kg, which never moved with the goal in the first place.
+const POST_CUT_PROTEIN_DAYS = 28;
+function markPostCut(d, prevProfile, newGoal, today) {
+  if (!prevProfile || prevProfile.goalType !== 'cut' || newGoal === 'cut') return;
+  const rec = E.proteinRecommendation(withActivity(Object.assign({}, prevProfile, { postCut: null })));
+  if (!rec) return;
+  d.profile = Object.assign({}, d.profile, { postCut: { from: today, until: shiftISO(today, POST_CUT_PROTEIN_DAYS - 1), gPerKgLBM: rec.gPerKgLBM } });
+}
 // Lean (fat-free) mass in kg when body fat is known, else bodyweight.
 function leanKg(p) { const f = E.fatFreeMassKg(p.weightKg, p.bodyFatPct); return (f != null && f > 0) ? f : p.weightKg; }
 // ---- the icon set (no emoji, no vectors) ----
@@ -4376,7 +4395,12 @@ function applyPhaseTransitions(d, today) {
   ph.outcome = phaseOutcome(d, ph, ph.end, 'finished');
   ph.applied = Object.assign({}, ph.applied, { end: today });
   ph.updated_at = new Date().toISOString();
+  const prevProfile = d.profile;
   phaseApplyGoal(d, 'maintain', 0, null, today);
+  markPostCut(d, prevProfile, 'maintain', today);
+  // ...and rebuild today's target with the held protein in it (phaseApplyGoal built it without).
+  { const prior = learnedTdee(d, today); const nt = E.computeInitialTargets(withActivity(d.profile), prior ? { priorTdee: prior } : undefined);
+    nt.id = d.targets[d.targets.length - 1].id; nt.effective_date = today; nt.source = 'goal-change'; d.targets[d.targets.length - 1] = nt; }
   const md = +ph.maintainDays || 0;
   const breakEnd = shiftISO(ph.end, md);
   if (md > 0 && breakEnd >= today) { d.diet_break = { start: today, end: breakEnd, returnGoal: 'maintain' }; d.diet_break_snooze = null; }
@@ -4444,6 +4468,24 @@ function phaseReviewDue(db, today) {
   const ph = db && db.phase;
   return !!(ph && ph.applied && ph.applied.end && ph.reviewOn && today >= ph.reviewOn && !dietBreakActive(db, today));
 }
+// A cut ended early from the goal editor (to Maintain or a gain) goes straight into the history, so
+// the review above never fires for it, yet the end of a cut is exactly when "what did this do?" is
+// worth a look. Read off the history rather than a flag, so a cut ended before this existed is
+// offered too. Back-to-back phases (one started the day the last ended, as moving a deadline does)
+// are one cut and reviewed as one. Offered for a fortnight, until Done.
+const ENDED_REVIEW_DAYS = 14;
+function endedCutReview(db, today) {
+  if (!db || db.phase || !db.profile || db.profile.goalType === 'cut') return null;
+  const log = db.phase_log || [];
+  const i = log.length - 1, last = log[i];
+  if (!last || last.goalType !== 'cut' || last.reviewedAt || !last.outcome || last.outcome.reason !== 'ended') return null;
+  const ended = last.outcome.endedOn;
+  if (!ended || ended > today || daysBetween(ended, today) > ENDED_REVIEW_DAYS) return null;
+  let j = i;
+  while (j > 0 && log[j - 1] && log[j - 1].goalType === 'cut' && log[j - 1].applied && log[j - 1].applied.end === log[j].start) j--;
+  const first = log[j];
+  return Object.assign({}, last, { start: first.start, startKg: first.startKg, end: ended, logIndex: i });
+}
 // What a finished phase actually did, from the log rather than the plan: weight, food, steps,
 // sessions and the main lifts. Feeds the review card and the "copy summary" text.
 function phaseSummary(db, ph) {
@@ -4496,17 +4538,21 @@ function PhaseCheckNote({ step, unit }) {
   </div>);
 }
 // The end-of-phase review, on Today, once maintenance has run.
-function PhaseReviewCard({ db, update, showToast }) {
-  const ph = db.phase, unit = db.profile.weight_unit;
+function PhaseReviewCard({ db, update, showToast, ended }) {
+  const ph = ended || db.phase, unit = db.profile.weight_unit;
   const sm = phaseSummary(db, ph);
-  const done = () => update(d => closePhase(d, Store.todayISO(), 'reviewed'));
+  const done = () => update(d => {
+    if (!ended) { closePhase(d, Store.todayISO(), 'reviewed'); return; }
+    const e = (d.phase_log || [])[ended.logIndex];
+    if (e && e.id === ended.id) d.phase_log[ended.logIndex] = Object.assign({}, e, { reviewedAt: Store.todayISO() });
+  });
   const copy = () => {
     const text = phaseSummaryText(ph, sm, unit);
     try { navigator.clipboard.writeText(text).then(() => showToast && showToast('Summary copied')); } catch (_) { showToast && showToast('Could not copy on this device'); }
   };
   const delta = sm.endKg != null && sm.startKg != null ? sm.endKg - sm.startKg : null;
   return (<Card className="p-5 mb-4">
-    <div className="text-lg font-bold mb-1">Your phase is done</div>
+    <div className="text-lg font-bold mb-1">{ended ? 'Your cut is done' : 'Your phase is done'}</div>
     <div className="text-[13px] mb-3 leading-snug" style={{ color: 'var(--text2)' }}>
       {sm.hit ? 'You hit ' + fmtWeight(ph.goalKg, unit) + '.' : 'You finished at ' + fmtWeight(sm.endKg, unit) + ', against a goal of ' + fmtWeight(ph.goalKg, unit) + '.'}
       {delta != null ? ' That’s ' + fmtWeightDelta(delta, unit) + ' over ' + Math.round(sm.days / 7) + ' weeks.' : ''}
@@ -4516,7 +4562,7 @@ function PhaseReviewCard({ db, update, showToast }) {
       {sm.steps != null && <div><span className="tnum" style={{ color: 'var(--text)' }}>{sm.steps.toLocaleString()}</span> steps a day · <span className="tnum" style={{ color: 'var(--text)' }}>{sm.sessionsPerWeek}</span> sessions a week</div>}
       {sm.lifts.length > 0 && <div>Main lifts: {sm.lifts.slice(0, 3).map(l => l.exerciseId.replace(/_/g, ' ') + ' ' + (l.changePct > 0 ? '+' : '') + l.changePct + '%').join(' · ')}</div>}
     </div>
-    <div className="text-[12px] mb-3 leading-snug" style={{ color: 'var(--muted)' }}>You’re on maintenance now. Set your next goal in Settings when you’re ready.</div>
+    <div className="text-[12px] mb-3 leading-snug" style={{ color: 'var(--muted)' }}>{db.profile.goalType === 'gain' ? 'You’re on a lean gain now.' : 'You’re on maintenance now.'} Set your next goal in Settings when you’re ready.</div>
     <div className="grid grid-cols-2 gap-2">
       <Btn kind="ghost" onClick={copy}>Copy summary</Btn>
       <Btn kind="accent" onClick={done}>Done</Btn>
@@ -15176,6 +15222,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
               { when: !msgControls && !!(() => { const c = E.weekPlanContext(db.week_plans, today); return c.active || c.recovering || c.upcoming; })(),
                 render: () => <WeekPlanBanner db={db} update={update} showToast={showToast} onOpen={() => setView('more')} /> },
               { when: !msgControls && phaseReviewDue(db, today), render: () => <PhaseReviewCard db={db} update={update} showToast={showToast} /> },
+              { when: !msgControls && !!endedCutReview(db, today), render: () => <PhaseReviewCard db={db} update={update} showToast={showToast} ended={endedCutReview(db, today)} /> },
               { when: !msgControls && !db.paused && (dietBreakActive(db, today) || dietBreakStatus(db, today).eligible),
                 render: () => <DietBreakCard db={db} update={update} /> },
               // The Premium week's last two days, then its 48-hour offer (and the win-back's). These
@@ -18493,6 +18540,24 @@ function Goals({ db, update, showToast, onCheckIn, onWeigh, onOpenSetting, onBac
    A goal change writes a dated target row and re-anchors the trend, so it takes an explicit commit
    with a current-weight confirmation. Same rule as everywhere else: if it changes your numbers, it asks.
    ===================================================================== */
+// "Sat 4,137 · Sun 2,298 · other days 2,574": a target run through the weekly shape (high and low
+// days only, no carryover), for pricing a goal before it is saved. Null when every day is the same.
+function weekShapeLine(p, base, today) {
+  if (!p || !p.cycling || !p.cycling.enabled || !base || !(base.kcal > 0)) return null;
+  const by = {};
+  for (let i = 0; i < 7; i++) {
+    const date = shiftISO(today, i);
+    const r = E.composeDayTarget({ base: Object.assign({}, base), date, floorKcal: E.kcalFloor(p), cycling: p.cycling });
+    if (r) by[weekdayIdx(date)] = Math.round(r.eff.kcal);
+  }
+  // The ordinary days, by median: a flexible low day can leave a few kcal of rounding on the others,
+  // which is not a different kind of day and must not be listed as one.
+  const vals = Object.values(by).sort((a, b) => a - b);
+  const usual = vals[Math.floor(vals.length / 2)];
+  const odd = [1, 2, 3, 4, 5, 6, 0].filter(d => by[d] != null && Math.abs(by[d] - usual) > 25);
+  if (!odd.length) return null;
+  return odd.map(d => DOW_FULL[d].slice(0, 3) + ' ' + by[d].toLocaleString('en-GB')).join(' · ') + ' · other days ' + usual.toLocaleString('en-GB');
+}
 function GoalEditor({ db, update, showToast, onDone }) {
   const p = db.profile, unit = p.weight_unit;
   const today = Store.todayISO();
@@ -18501,7 +18566,12 @@ function GoalEditor({ db, update, showToast, onDone }) {
   const [g, setG] = useState({ goalType: p.goalType, rateKgPerWeek: p.rateKgPerWeek, dietStyle: p.dietStyle, proteinGPerKgLBM: p.proteinGPerKgLBM || E.defaultProteinPerKgLBM(p.goalType), proteinManualG: p.proteinManualG ? String(p.proteinManualG) : '' });
   const setg = (k, v) => setG(x => Object.assign({}, x, { [k]: v }));
   const [gProteinTouched, setGProteinTouched] = useState(!!p.proteinGPerKgLBM);
-  const pickGoal = (gt) => { setg('goalType', gt); if (!gProteinTouched && !g.proteinManualG) setg('proteinGPerKgLBM', E.defaultProteinPerKgLBM(gt)); };
+  const pickGoal = (gt) => {
+    setg('goalType', gt);
+    if (!gProteinTouched && !g.proteinManualG) setg('proteinGPerKgLBM', E.defaultProteinPerKgLBM(gt));
+    // Coming back from Maintain (pace 0), start the slider at the steady default, not at nothing.
+    if (gt !== 'maintain' && !(g.rateKgPerWeek > 0)) setg('rateKgPerWeek', gt === 'gain' ? 0.25 : 0.5);
+  };
   /* Protein, three ways, most adaptive first.
    *
    *   Adaptive    - E.proteinRecommendation, re-read every time the plan is built, so body fat and
@@ -18603,7 +18673,10 @@ function GoalEditor({ db, update, showToast, onDone }) {
   // number on screen is the number that lands. Built on the LEARNED expenditure where we have one.
   const preview = useMemo(() => {
     try {
-      const np = Object.assign({}, p, { goalType: g.goalType, rateKgPerWeek: g.rateKgPerWeek, dietStyle: g.dietStyle, proteinGPerKgLBM: g.proteinGPerKgLBM, proteinMode: proteinMode, proteinManualG: exactProtein ? +g.proteinManualG : null });
+      const np = Object.assign({}, p, { goalType: g.goalType, rateKgPerWeek: g.goalType === 'maintain' ? 0 : g.rateKgPerWeek, dietStyle: g.dietStyle, proteinGPerKgLBM: g.proteinGPerKgLBM, proteinMode: proteinMode, proteinManualG: exactProtein ? +g.proteinManualG : null });
+      // The same post-cut protein hold the save will set, so the preview shows the protein that lands.
+      if (g.goalType === 'cut') np.postCut = null;
+      else { const hold = { profile: np }; markPostCut(hold, p, g.goalType, today); np.postCut = hold.profile.postCut || np.postCut; }
       const prior = learnedTdee(db, today);
       return E.computeInitialTargets(withActivity(np), prior ? { priorTdee: prior } : undefined);
     } catch (_) { return null; }
@@ -18639,7 +18712,14 @@ function GoalEditor({ db, update, showToast, onDone }) {
     }
     setWErr('');
     update(d => {
-      d.profile = Object.assign({}, d.profile, { goalType: g.goalType, rateKgPerWeek: g.rateKgPerWeek, dietStyle: g.dietStyle, proteinGPerKgLBM: g.proteinGPerKgLBM, proteinManualG: exactProtein ? effProteinG : null, proteinMode: proteinMode === 'grams' ? 'perkg' : proteinMode, weightKg: +weightKg.toFixed(2), goalWeightKg: goalWKg ? +goalWKg.toFixed(2) : null });
+      const prevProfile = d.profile;
+      // Maintain has no pace. Keeping the cut's 0.84 kg a week on a maintenance profile changed no
+      // number (every sum is gated on the goal), but it was a lie in the data, and it seeded the pace
+      // slider the next time a cut started. Same for the old `goals` record, which only onboarding and
+      // phases used to write.
+      const rate = g.goalType === 'maintain' ? 0 : g.rateKgPerWeek;
+      d.goals = { goal_type: g.goalType, rate_per_week_kg: rate };
+      d.profile = Object.assign({}, d.profile, { goalType: g.goalType, rateKgPerWeek: rate, dietStyle: g.dietStyle, proteinGPerKgLBM: g.proteinGPerKgLBM, proteinManualG: exactProtein ? effProteinG : null, proteinMode: proteinMode === 'grams' ? 'perkg' : proteinMode, weightKg: +weightKg.toFixed(2), goalWeightKg: goalWKg ? +goalWKg.toFixed(2) : null });
       const t = Store.todayISO(); const ex = d.weight_entries.find(x => x.date === t);
       if (ex) ex.scale_weight = +weightKg.toFixed(2); else d.weight_entries.push({ id: Store.uid(), date: t, scale_weight: +weightKg.toFixed(2) });
       recomputeTrend(d);
@@ -18655,6 +18735,7 @@ function GoalEditor({ db, update, showToast, onDone }) {
         return;
       }
       if (d.phase && !(d.phase.applied && d.phase.applied.end)) closePhase(d, t, 'ended');
+      if (g.goalType === 'cut') d.profile.postCut = null; else markPostCut(d, prevProfile, g.goalType, t);
       const prior = learnedTdee(d, t);
       const nt = E.computeInitialTargets(withActivity(d.profile), prior ? { priorTdee: prior } : undefined);
       nt.id = Store.uid(); nt.effective_date = t; nt.source = 'goal-change'; d.targets.push(nt);
@@ -18720,6 +18801,9 @@ function GoalEditor({ db, update, showToast, onDone }) {
           {kcalDelta != null && kcalDelta !== 0 && <span className="text-[11px] tnum ml-auto" style={{ color: kcalDelta > 0 ? 'var(--good-ink)' : 'var(--fat-ink)' }}>{kcalDelta > 0 ? '+' : ''}{kcalDelta} vs now</span>}
         </div>
         <div className="text-[11px] tnum text-[var(--muted)]">{Math.round(preview.protein_g)}g protein · {Math.round(preview.carbs_g)}g carbs · {Math.round(preview.fat_g)}g fat</div>
+        {/* Your weekly shape is a share of the target, so a new goal moves every day of it, and a big
+            day most of all. Priced here, before saving, rather than discovered on Saturday morning. */}
+        {(() => { const wk = weekShapeLine(p, preview, today); return wk ? <div className="text-[11px] tnum mt-1" style={{ color: 'var(--muted)' }}>Your week: {wk}</div> : null; })()}
         <div className="text-[12px] mt-2.5 leading-snug" style={{ color: 'var(--text2)' }}>
           {g.goalType === 'maintain'
             ? (p.goalType === 'cut'
