@@ -63,10 +63,64 @@ test('a big step in eating is flagged and counted at reduced weight, and the res
   assert.ok(r.estimate.transition, 'transition flagged');
   assert.ok(r.estimate.transition.fromKcal > r.estimate.transition.toKcal);
   assert.ok(r.transition, 'carried on the decision');
-  assert.ok(/stored carbs and the water/.test(r.reason) && /about a third/.test(r.reason), r.reason);
-  // The learned burn moves at most ~a third of what an ordinary week would let it.
-  assert.ok(r.expenditure.k <= 0.35 * 0.85 + 1e-9, 'gain ' + r.expenditure.k);
+  assert.ok(/stored carbs and the water/.test(r.reason), r.reason);
+  // Eating less drains glycogen, so the read leans HIGH. This one reads above the burn already
+  // learned, which is the water's side, so it moves nothing and says so.
+  assert.ok(r.estimate.tdee > 2700 && r.estimate.transition.waterSide, 'water side ' + r.estimate.tdee);
+  assert.ok(/stays as it was learned/.test(r.reason), r.reason);
+  assert.ok(r.expenditure.k <= 1e-9, 'gain ' + r.expenditure.k);
 });
+
+test('a big step in eating, read on the far side of the water, still counts at reduced weight', () => {
+  // Eating dropped (water drains, the read leans high), yet the read lands BELOW what was learned:
+  // that is despite the water, so it is real, and goes in at about a third of its usual weight.
+  const w = world({ intake: (i) => (i < 35 ? 2300 : 1800) });
+  const r = decide(w, { intakeByDate: w.kcal, expenditure: { kcal: 3300, n: 6, q: 1 } });
+  assert.ok(r.estimate.transition && !r.estimate.transition.waterSide, 'far side');
+  assert.ok(/about a third/.test(r.reason), r.reason);
+  assert.ok(r.expenditure.k > 0 && r.expenditure.k <= 0.35 * 0.85 + 1e-9, 'gain ' + r.expenditure.k);
+});
+
+// Coming off a cut to maintenance: eating rises ~700 kcal, the scale rises with refilled glycogen
+// and its water over the first few mornings. The burn never changed. Neither the first check-in
+// after the switch nor the one after it may read that water as fat and cut a correct maintenance.
+function offCut(waterKg) {
+  const kcal = {}, weights = [];
+  let kg = 85; const burn = 2750, start = '2026-11-01', sw = 40;
+  for (let i = 0; i < 70; i++) {
+    const d = isoAdd(start, i);
+    kcal[d] = i < sw ? 2050 : 2750;
+    const water = i < sw ? 0 : waterKg * Math.min(1, (i - sw) / 3);
+    weights.push({ date: d, kg: +(kg + water).toFixed(3) });
+    kg += (kcal[d] - burn) / 7700;
+  }
+  return { kcal, weights, switchISO: isoAdd(start, sw) };
+}
+function maintainCheckin(w, today, cs, expenditure) {
+  const kcalByDate = {}, targetByDate = {};
+  for (let d = cs; d < today; d = isoAdd(d, 1)) { kcalByDate[d] = w.kcal[d]; targetByDate[d] = 2750; }
+  const intakeByDate = {}; Object.keys(w.kcal).forEach(d => { if (d < today) intakeByDate[d] = w.kcal[d]; });
+  return E.checkInDecision({ profile: Object.assign({}, profile, { goalType: 'maintain', weightKg: 82 }), currentTargets: { kcal: 2750, protein_g: 170 },
+    weights: w.weights.filter(x => x.date <= today), kcalByDate, targetByDate, intakeByDate, cycleStart: cs, today, cycleDays: 7,
+    weighDays: 7, minDays: 5, periodDays: 7, logWindow: 7, expenditure, checkins: [], prevRateKgPerWeek: 0 });
+}
+for (const waterKg of [1.0, 1.5]) {
+  test('off a cut to maintenance with +' + waterKg + ' kg of glycogen water: two check-ins hold, none blames the log', () => {
+    const w = offCut(waterKg);
+    let exp = { kcal: 2750, n: 10, q: 1 };
+    const c1 = isoAdd(w.switchISO, 7), c2 = isoAdd(w.switchISO, 14);
+    const r1 = maintainCheckin(w, c1, w.switchISO, exp);
+    assert.ok(!r1.changed, 'first check-in holds: ' + r1.reason);
+    assert.ok(!r1.underReportFlagged, 'water is not under-logging');
+    assert.ok(/not fat|isn't fat/.test(r1.reason), r1.reason);
+    if (r1.expenditure) exp = Object.assign({}, exp, r1.expenditure);
+    assert.ok(Math.abs(exp.kcal - 2750) <= 15, 'burn kept ' + exp.kcal);
+    const r2 = maintainCheckin(w, c2, c1, exp);
+    assert.ok(r2.estimate.transition && r2.estimate.transition.echo, 'second week flagged as the tail of the step');
+    assert.ok(!r2.changed, 'second check-in holds: ' + r2.reason);
+    assert.ok(/isn't fat/.test(r2.reason), r2.reason);
+  });
+}
 
 test('too little trusted food under the span (off-plan days left out): falls back, never guesses', () => {
   const w = world({ intake: (i) => (i < 35 ? 2300 : 1900) });

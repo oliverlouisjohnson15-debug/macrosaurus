@@ -1324,6 +1324,15 @@
     if (!wOnly && opts.adherenceDays < minDays) {
       return { changed: false, reason: 'You logged ' + opts.adherenceDays + ' days out of ' + periodDays + ', which isn\'t quite enough for me to read properly, so I\'m holding your targets rather than guessing. Give me a fuller cycle and I\'ll dial them in.', estimate: opts.estimate };
     }
+    // A week right after eating went UP reads the refilled glycogen and its water as a gain, which can
+    // drag the read below BMR. That is the scale, not the log, so it must not be blamed on logging (and
+    // must not count towards the two-strikes switch to weigh-ins only). Hold, and say what it is.
+    var trUp = opts.estimate && opts.estimate.transition && opts.estimate.transition.toKcal > opts.estimate.transition.fromKcal;
+    if (!wOnly && trUp && opts.estimate.tdee < bmr * 1.05) {
+      return { changed: false, direction: 'unchanged', deltaKcal: 0, transitionHeld: true,
+        reason: 'The scale has gone up since you started eating more. That is the carbohydrate your muscles store refilling, with about three grams of water held with every gram of it, plus a little more food in your gut, not fat: gaining real fat takes thousands of kcal over maintenance, and you have not eaten that. So I\'m holding your targets rather than reading it as fat, and I\'ll read your burn from a settled week.',
+        estimate: opts.estimate };
+    }
     if (!wOnly && opts.estimate.tdee < bmr * 1.05) {
       return { changed: false, underReportFlagged: true, reason: 'Going by your log you\'d be burning less than your body needs just to keep the lights on, which almost always means a few things went under-logged rather than anything being wrong with you. It happens to everyone. I\'ll go by your weigh-ins this cycle and hold your targets.', estimate: opts.estimate };
     }
@@ -2241,6 +2250,17 @@
     var curK = avgIn(base.curStart || cs, today), prevK = avgIn(from, shiftISOdays(cs, -1));
     if (curK != null && prevK != null && Math.abs(curK - prevK) >= TRANSITION_KCAL)
       out.transition = { fromKcal: round(prevK), toKcal: round(curK) };
+    // ...or between the previous window and the one before it. The glycogen and the water on it take
+    // a few mornings to move, so a step in eating at the very start of last week is still settling
+    // inside last week's mean, and this week's comparison against it carries the tail of the same
+    // water. Read at full weight, that tail is the one week the guard above misses: coming off a cut
+    // to maintenance, a +1 kg refill read as fat trimmed 120-170 kcal off a correct maintenance and
+    // lowered the learned burn with it (2758 -> 2586 in simulation of a real switch).
+    else if (prevK != null) {
+      var echoK = avgIn(shiftISOdays(from, -(opts.cycleDays || 7)), shiftISOdays(from, -1));
+      if (echoK != null && Math.abs(prevK - echoK) >= TRANSITION_KCAL)
+        out.transition = { fromKcal: round(echoK), toKcal: round(prevK), echo: true };
+    }
     return out;
   }
 
@@ -2309,9 +2329,19 @@
     }
     // A week straight after a big change in eating is mostly glycogen and water on the scale, so its
     // read goes into the burn at TRANSITION_CONF of its usual weight, and moves the target less.
+    // The water's direction is known, so is the way it bends the read: eating more refills glycogen and
+    // makes the burn read LOW, eating less drains it and makes it read HIGH. A read landing on that side
+    // of the burn already learned is the water talking and moves nothing; one landing on the far side
+    // is despite the water, so it still counts (at the reduced weight).
     function confFor(e) {
       if (!e || !e.transition) return opts.confScale;
-      return (opts.confScale != null && isFinite(+opts.confScale) ? clamp(+opts.confScale, 0, 1) : 1) * TRANSITION_CONF;
+      var base = (opts.confScale != null && isFinite(+opts.confScale) ? clamp(+opts.confScale, 0, 1) : 1);
+      var known = opts.expenditure && +opts.expenditure.kcal > 0 ? +opts.expenditure.kcal : null;
+      if (known != null && isFinite(+e.tdee)) {
+        var up = e.transition.toKcal > e.transition.fromKcal;
+        if (up ? +e.tdee < known : +e.tdee > known) { e.transition.waterSide = true; return 0; }
+      }
+      return base * TRANSITION_CONF;
     }
     var curAvg = cm.cur, prevAvg = cm.prev, curCycle = cm.curCycle, spanDaysForRate = cm.spanDays;
     if (opts.weighCadence === 'single') {
@@ -2406,9 +2436,17 @@
     var tr = result.estimate && result.estimate.transition;
     if (tr && result.reason && !result.laneSwitched) {
       result.transition = tr;
-      result.reason += ' Your eating ' + (tr.toKcal < tr.fromKcal ? 'dropped' : 'rose') + ' from about ' + tr.fromKcal + ' to ' + tr.toKcal
-        + ' kcal a day between these two weeks, and a change that size ' + (tr.toKcal < tr.fromKcal ? 'drains' : 'refills') + ' stored carbs and the water held with them, so part of this week\'s '
-        + (tr.toKcal < tr.fromKcal ? 'drop' : 'rise') + ' isn\'t fat. I\'ve counted it at about a third of its usual weight; next week\'s read will be cleaner.';
+      var down = tr.toKcal < tr.fromKcal;
+      // A read on the water's side of the learned burn was left out of it entirely (see confFor).
+      var weighed = tr.waterSide ? 'Your burn stays as it was learned, because this week\'s read leans exactly the way that water pushes it.'
+        : 'I\'ve counted it at about a third of its usual weight.';
+      result.reason += tr.echo
+        ? ' Your eating ' + (down ? 'dropped' : 'rose') + ' from about ' + tr.fromKcal + ' to ' + tr.toKcal
+          + ' kcal a day at the start of last week, and the stored carbs and the water held with them were still ' + (down ? 'draining' : 'refilling')
+          + ' over its first few mornings, so part of the ' + (down ? 'drop' : 'rise') + ' since then isn\'t fat. ' + weighed + ' From next week the read is clean.'
+        : ' Your eating ' + (down ? 'dropped' : 'rose') + ' from about ' + tr.fromKcal + ' to ' + tr.toKcal
+          + ' kcal a day between these two weeks, and a change that size ' + (down ? 'drains' : 'refills') + ' stored carbs and the water held with them, so part of this week\'s '
+          + (down ? 'drop' : 'rise') + ' isn\'t fat. ' + weighed + ' Next week gets the same care while the last of it settles.';
     }
     result.status = 'proposed';
     result.completeDays = completeDays;

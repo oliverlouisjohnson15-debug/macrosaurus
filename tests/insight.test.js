@@ -153,3 +153,21 @@ test('the dialogue menu has its own class, so the start menu frame cannot leak i
   // .ms-menu is the start menu's framed window now; a second rule for it would be the old collision.
   assert.strictEqual((CSS.match(/^\.ms-menu \{/gm) || []).length, 1);
 });
+
+// Coming off a cut: the buddy says the scale will rise and why, before it scares anyone back into a
+// diet, and stops once the fortnight the check-ins treat as water is over.
+test('a step up in calories off a cut: the buddy explains the water rise first, for a fortnight', () => {
+  const input = Object.assign(fortnight(), { goal: { type: 'maintain', weeklyKg: null }, today: '2026-12-07',
+    goalChange: { date: '2026-12-06', fromKcal: 1971, toKcal: 2758, fromGoal: 'cut' } });
+  const f = Insight.findings(input);
+  assert.strictEqual(f[0].key, 'refill');
+  assert.ok(/came off your cut/.test(f[0].text) && /787 kcal/.test(f[0].text) && /not fat/.test(f[0].text), f[0].text);
+  assert.ok(!keys(Object.assign({}, input, { today: '2026-12-21' })).includes('refill'), 'over after a fortnight');
+  assert.ok(!keys(Object.assign({}, input, { goalChange: Object.assign({}, input.goalChange, { toKcal: 2100 }) })).includes('refill'), 'a small step is not a refill');
+  assert.ok(!keys(Object.assign({}, input, { goalChange: Object.assign({}, input.goalChange, { toKcal: 1700 }) })).includes('refill'), 'a step down is not a refill');
+});
+
+test('the refill input reads the latest goal change and the goal it came from', () => {
+  assert.ok(/function recentGoalChange\(db, today\)/.test(APP));
+  assert.ok(/goalChange: recentGoalChange\(db, today\)/.test(APP));
+});
