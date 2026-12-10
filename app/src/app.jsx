@@ -2924,7 +2924,24 @@ function insightInput(db, today) {
   const weights = (db.weight_entries || []).filter(w => w.date >= from && w.date < today && (w.trend_weight != null || w.scale_weight != null))
     .sort((a, b) => (a.date < b.date ? -1 : 1))
     .map(w => ({ date: w.date, kg: +(w.trend_weight != null ? w.trend_weight : w.scale_weight) }));
-  return { days, weights, goal: { type: (db.profile || {}).goalType || null, weeklyKg: null } };
+  return { days, weights, goal: { type: (db.profile || {}).goalType || null, weeklyKg: null }, today, goalChange: recentGoalChange(db, today) };
+}
+// The latest goal change in the last fortnight, with the base target either side of it, so the buddy
+// can explain what a step up in calories does to the scale (Insight's refill finding). The goal it
+// came FROM is the last check-in or phase record before it: the profile only holds the new one.
+function recentGoalChange(db, today) {
+  const ts = db.targets || [], from = shiftISO(today, -14);
+  for (let i = ts.length - 1; i >= 0; i--) {
+    const t = ts[i];
+    if (!t || !t.effective_date || t.effective_date > today) continue;
+    if (t.effective_date < from) return null;
+    if (t.source !== 'goal-change') continue;
+    const before = E.targetOn(ts.slice(0, i).filter(x => x && x.effective_date && x.effective_date < t.effective_date), shiftISO(t.effective_date, -1));
+    if (!before) return null;
+    const ph = (db.phase_log || []).filter(x => x && x.applied && x.applied.end === t.effective_date).pop();
+    return { date: t.effective_date, fromKcal: +before.kcal || 0, toKcal: +t.kcal || 0, fromGoal: ph ? ph.goalType : null };
+  }
+  return null;
 }
 // The last month of what they ate, one row per entry, for Insight.proteinFix. Today is left out so a
 // food just logged is not suggested back at them as the answer to the gap it already shrank.
@@ -18705,7 +18722,9 @@ function GoalEditor({ db, update, showToast, onDone }) {
         <div className="text-[11px] tnum text-[var(--muted)]">{Math.round(preview.protein_g)}g protein · {Math.round(preview.carbs_g)}g carbs · {Math.round(preview.fat_g)}g fat</div>
         <div className="text-[12px] mt-2.5 leading-snug" style={{ color: 'var(--text2)' }}>
           {g.goalType === 'maintain'
-            ? 'Holding steady at maintenance. No deficit, no surplus.'
+            ? (p.goalType === 'cut'
+              ? 'Holding steady at maintenance. Expect the scale up 0.5 to 1.5 kg over the first few days as your stored carbs refill with their water. That is not fat, and your check-ins allow for it.'
+              : 'Holding steady at maintenance. No deficit, no surplus.')
             : byDate
               ? (feasRunnable ? <>Runs to {phaseDate(byISO)}, then {maintainDays ? (maintainDays / 7) + ' week' + (maintainDays === 7 ? '' : 's') + ' at maintenance and a review.' : 'a review.'}</> : 'Pick a weight and date that work to see your plan.')
             : eta

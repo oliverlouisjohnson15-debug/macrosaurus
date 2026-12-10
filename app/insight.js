@@ -21,6 +21,9 @@
  *              meals: [{ name, kcal, protein }] }
  *   weights: oldest first, [{ date, kg }] (trend weight where there is one)
  *   goal:    { type: 'cut'|'gain'|'maintain', weeklyKg: signed planned rate or null }
+ *   goalChange: the latest goal change in the last fortnight, or null:
+ *            { date, fromKcal, toKcal, fromGoal }   (base targets either side of it)
+ *   today:   ISO date the findings are for
  *
  * Concatenated ahead of app.jsx by build.mjs, and require()d directly by the tests.
  */
@@ -223,7 +226,28 @@
       text: plural(g.fullDays, 'full day') + ' logged in the last ' + g.window + ' and protein landed on ' + g.proteinHit + ' of them. That consistency is the thing most people never get to.' };
   }
 
-  var RULES = [weekendDrift, proteinGap, pace, trainingFuel, sleepAppetite, blindSpot, fibreLow, consistency];
+  // Calories just went UP by a real step (off a cut to maintenance, or into a gain). The scale rises
+  // over the first few mornings as muscle glycogen refills, each gram holding about 3 g of water
+  // (Fernandez-Elias 2015; Kreitzman 1992), plus a little more food in the gut. That rise is the one
+  // most likely to scare someone back into dieting, so it is said BEFORE it happens and kept up for a
+  // fortnight, the time the check-ins treat it as water too (Engine.matchedIntake). Fat cannot do
+  // this: a kilo of it needs roughly 7,700 kcal more than you burn, and maintenance is zero over.
+  var REFILL_DAYS = 14, REFILL_MIN_KCAL = 200;
+  function refill(input) {
+    var gc = input && input.goalChange;
+    if (!gc || !gc.date || !input.today) return null;
+    var up = r0((+gc.toKcal || 0) - (+gc.fromKcal || 0));
+    if (up < REFILL_MIN_KCAL) return null;
+    var since = (Date.parse(input.today) - Date.parse(gc.date)) / 864e5;
+    if (since < 0 || since > REFILL_DAYS) return null;
+    var off = gc.fromGoal === 'cut' ? 'came off your cut' : 'stepped your calories up';
+    return { key: 'refill', tone: 'good', score: 0.9, action: null,
+      facts: { upKcal: up, sinceDays: r0(since), fromGoal: gc.fromGoal || null },
+      text: 'You ' + off + ', about ' + k(up) + ' kcal a day more, so expect the scale up 0.5 to 1.5 kg over the first few days. '
+        + 'That is the carbs your muscles store refilling, with about 3 g of water held with each gram, not fat: a kilo of fat takes about 7,700 kcal over maintenance, and your check-ins will not cut your food for it.' };
+  }
+
+  var RULES = [refill, weekendDrift, proteinGap, pace, trainingFuel, sleepAppetite, blindSpot, fibreLow, consistency];
 
   /* Every finding that applies, most important first. `recent` maps a key to the ISO date it was last
      shown; a finding seen inside `cooldownDays` drops down the order so the same sentence does not
