@@ -296,3 +296,32 @@ test('with a phase running, every setting stays editable on the goal screen', ()
   assert.strictEqual(db.phase, null);
   assert.strictEqual(db.phase_log.length, 1);
 });
+
+// Maintenance mid-phase: a diet break (or a held window) runs at maintenance, so Progress must say
+// so instead of "On plan" against a pace nobody is eating to, with the cut's goal and ladder drawn.
+test('a diet break mid-phase reads as maintenance on Progress', () => {
+  const db = inPhase(account());
+  at(TODAY, () => {
+    assert.ok(A.phaseStatus(db, TODAY), 'the phase line shows before the break');
+    assert.notStrictEqual(A.progressVerdict(db).goal, 'maintain');
+    db.diet_break = { start: shift(TODAY, -2), end: shift(TODAY, 4), returnGoal: 'cut' };
+    assert.strictEqual(A.phaseStatus(db, TODAY), null, 'no phase line while at maintenance');
+    const v = A.progressVerdict(db);
+    assert.strictEqual(v.goal, 'maintain');
+    assert.strictEqual(v.hold.why, 'break');
+    assert.strictEqual(v.headline, 'Settling at maintenance', 'the 3-week trend is still the cut, so no drift verdict yet');
+    assert.strictEqual(v.total, null, 'no goal ladder');
+    assert.strictEqual(v.weeksToGoal, null);
+  });
+});
+
+test('switching the goal to Maintain reads as maintenance, then holds or drifts after a fortnight', () => {
+  const db = account();
+  at(shift(TODAY, -20), () => A.phaseApplyGoal(db, 'maintain', 0, null, A.Store.todayISO()));
+  at(TODAY, () => {
+    const v = A.progressVerdict(db);
+    assert.strictEqual(v.goal, 'maintain');
+    assert.strictEqual(v.hold.why, 'goal');
+    assert.ok(v.headline === 'Holding steady' || /^Drifting/.test(v.headline), v.headline);
+  });
+});

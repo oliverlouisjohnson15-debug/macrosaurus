@@ -4386,7 +4386,7 @@ function applyPhaseTransitions(d, today) {
 // how far off it the trend is, signed so positive always means behind.
 function phaseStatus(db, today) {
   const ph = db.phase;
-  if (!ph || !phaseLive(db, today)) return null;
+  if (!ph || !phaseLive(db, today) || maintainingNow(db, today)) return null;
   const totalDays = Math.max(1, daysBetween(ph.start, ph.end));
   const week = Math.min(Math.ceil(totalDays / 7), Math.floor(daysBetween(ph.start, today) / 7) + 1);
   const weeks = Math.ceil(totalDays / 7);
@@ -5959,7 +5959,7 @@ function TrendCard({ db, tab = 'weight', range = 90, bare, header, end, bucket, 
         // What each week put in is the Premium half of this card, alongside energy balance.
         const weekly = (v && window.MISPREMIUM === true) ? weeklyContributions(db, v, 12) : [];
         return <LineChart points={dots} trend={series} color={color} decimals={1} unitLabel={tab === 'bodyfat' ? '%' : yl}
-          goal={tab === 'weight' && db.profile.goalWeightKg > 0 ? toDisp(db.profile.goalWeightKg) : null}
+          goal={tab === 'weight' && db.profile.goalWeightKg > 0 && !maintainingNow(db, Store.todayISO()) ? toDisp(db.profile.goalWeightKg) : null}
           bucket={bucket} marks={marks} weekly={weekly.filter(w => w.start >= cut && w.end <= endISO)} />;
       })()}
       {stats && valid.length >= 2 && (() => {
@@ -8383,11 +8383,27 @@ function firstReadProgress(db) {
     weighedToday: ents.some(e => e.date === today),
   };
 }
+// Whether today is eaten at maintenance, and why: a Maintain goal, a diet break (the phase's own
+// maintenance block included), or a declared window running as a hold. Progress reads its verdict
+// off this rather than off the goal underneath, or a break mid-cut kept saying "On plan" against a
+// pace nobody was eating to, with the cut's goal line and ladder still drawn.
+function maintainingNow(db, today) {
+  const p = db.profile || {};
+  if (dietBreakActive(db, today)) return { why: 'break', since: db.diet_break.start, until: db.diet_break.end, back: db.diet_break.returnGoal || p.goalType };
+  if (p.goalType === 'maintain') {
+    const set = (db.targets || []).filter(t => t && t.source === 'goal-change' && t.effective_date && t.effective_date <= today).map(t => t.effective_date).sort().pop();
+    return { why: 'goal', since: set || null };
+  }
+  const pl = E.weekPlanContext(db.week_plans, today).active;
+  if (pl && E.planRate(pl, p) === 0) return { why: 'hold', since: pl.start, until: pl.end, label: pl.label };
+  return null;
+}
 function progressVerdict(db) {
   const p = db.profile || {};
   const rate = trendRateKgPerWeek(db, 21);
   if (rate == null) return null;
-  const goal = p.goalType;
+  const hold = maintainingNow(db, Store.todayISO());
+  const goal = hold ? 'maintain' : p.goalType;
   const target = goal === 'cut' ? -Math.abs(p.rateKgPerWeek || 0) : goal === 'gain' ? Math.abs(p.rateKgPerWeek || 0) : 0;
   const val = e => (e.trend_weight != null ? e.trend_weight : e.scale_weight);
   const ents = (db.weight_entries || []).filter(e => val(e) != null).sort((a, b) => a.date.localeCompare(b.date));
@@ -8396,8 +8412,12 @@ function progressVerdict(db) {
   // will move your calories. Below that we are reading noise, and the honest answer is "on plan".
   const NEAR = 0.15;
   let tone = 'good', headline;
+  // The rate reads back three weeks, so for the first fortnight at maintenance it is still mostly
+  // measuring the cut or gain before it (and the refill water on top). Not a drift yet.
+  const settling = hold && hold.since && daysBetween(hold.since, Store.todayISO()) < 14;
   if (goal === 'maintain') {
-    if (Math.abs(rate) <= NEAR) headline = 'Holding steady';
+    if (settling) headline = 'Settling at maintenance';
+    else if (Math.abs(rate) <= NEAR) headline = 'Holding steady';
     else { tone = 'warn'; headline = rate > 0 ? 'Drifting up' : 'Drifting down'; }
   } else {
     const wanted = Math.abs(target), got = (goal === 'cut' ? -rate : rate); // progress in the goal's direction
@@ -8407,7 +8427,7 @@ function progressVerdict(db) {
   }
   // Weeks to the goal weight, only when the trend is actually pointed at it.
   let weeksToGoal = null;
-  if (p.goalWeightKg > 0 && Math.abs(rate) > 0.05) {
+  if (!hold && p.goalWeightKg > 0 && Math.abs(rate) > 0.05) {
     const need = p.goalWeightKg - nowKg;
     if ((need < 0) === (rate < 0)) weeksToGoal = Math.max(1, Math.round(need / rate));
   }
@@ -8422,13 +8442,13 @@ function progressVerdict(db) {
     .map(t => t.effective_date).concat(planFloorISO(db) ? [planFloorISO(db)] : []).sort().pop() || null;
   const anchor = goalStart ? (ents.find(e => e.date >= goalStart) || ents[ents.length - 1]) : ents[0];
   const startKg = anchor ? val(anchor) : null;
-  if (p.goalWeightKg > 0 && startKg != null) {
+  if (!hold && p.goalWeightKg > 0 && startKg != null) {
     total = Math.abs(p.goalWeightKg - startKg);
     // Progress only counts in the goal's own direction; drifting the wrong way is zero, not negative.
     const moved = (p.goalWeightKg < startKg) ? (startKg - nowKg) : (nowKg - startKg);
     done = Math.max(0, Math.min(total, moved));
   }
-  return { rate, target, goal, nowKg, headline, tone, weeksToGoal, goalWeightKg: p.goalWeightKg, done, total, startKg,
+  return { rate, target, goal, hold, nowKg, headline, tone, weeksToGoal, goalWeightKg: p.goalWeightKg, done, total, startKg,
     // Where this goal was started FROM, as a date. The chart needs it to anchor the plan line: a
     // plan drawn from the first point on screen would move every time you changed the range.
     startISO: anchor ? anchor.date : null, nowISO: ents.length ? ents[ents.length - 1].date : null };
@@ -8822,8 +8842,12 @@ function ProgressHero({ db }) {
               {tw.t ? <> · <span style={{ color: tw.c }}>{tw.t}</span></> : null}
             </div>;
           }
+          const hd = v && v.hold;
+          const back = hd && hd.back === 'gain' ? 'your lean gain' : hd && hd.back === 'cut' ? 'your cut' : 'your plan';
           return v ? <div className="text-[13px] mt-2 leading-snug" style={{ color: 'var(--muted)' }}>
-            {v.goal === 'maintain' ? 'Aiming to hold steady' : 'Plan is ' + rateNum(v.target)}
+            {hd && hd.why === 'break' ? 'Diet break at maintenance until ' + phaseDate(hd.until) + (hd.back === 'maintain' ? '' : ', then back to ' + back)
+              : hd && hd.why === 'hold' ? (hd.label || 'Your window') + ' at maintenance until ' + phaseDate(hd.until)
+              : v.goal === 'maintain' ? 'Aiming to hold steady' : 'Plan is ' + rateNum(v.target)}
             {v.weeksToGoal != null ? ' · ' + fmtWeight(v.goalWeightKg, unit) + ' in about ' + v.weeksToGoal + ' week' + (v.weeksToGoal === 1 ? '' : 's') : ''}
           </div> : null;
         })()}
