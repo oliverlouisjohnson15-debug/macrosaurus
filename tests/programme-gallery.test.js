@@ -24,8 +24,8 @@ test('every shipped programme has a card, and a card opens the whole week', () =
       assert.ok(ui.has(c.name) && ui.has(c.type), c.name + ' says its name and what it is: ' + ui.text.slice(0, 300));
       assert.ok(ui.has('by ' + c.author), c.name + ' says whose it is');
     }
-    ui.click('PPL Plus');
-    assert.ok(ui.has('Legs B') && ui.has('Quad focus'), 'the preview lists the days and what each is for: ' + ui.text.slice(0, 300));
+    ui.click('Upper Lower PPL');
+    assert.ok(ui.has('Lower') && ui.has('Quad focus'), 'the preview lists the days and what each is for: ' + ui.text.slice(0, 300));
     assert.ok(ui.has('Pendulum squat or Back squat'), 'and says an either/or line is one');
     assert.ok(ui.has('4 × 8-12') || ui.has('4 × 8–12'), 'with the written set counts: ' + ui.text.slice(-600));
     ui.click('Start this programme');
@@ -116,10 +116,10 @@ test('PPL Hybrid: Quinton\'s split with Olly\'s leg days, on the week it was wri
   const ids = (name) => p.template.find(d => d.name === name).exercises.map(e => e.exerciseId);
   assert.ok(ids('Upper').includes('prime_row'), 'the Prime Extreme row on Upper');
   assert.equal(ids('Pull')[0], 'tbar_row', 'and the T-bar row leads Pull');
-  // Quinton's Push day, line for line, with Olly's flat press after the incline.
+  // Quinton's Push day's movements, line for line, with the flat press as a kit slot after the incline.
   const quinton = T.programmeOf('qp5').template.find(d => d.name === 'Push').exercises.map(e => e.exerciseId);
   const push = p.template.find(d => d.name === 'Push').exercises;
   assert.equal(push[1].slot, 'flat_press', 'a flat press second, after the incline');
-  assert.deepEqual(push.filter((e, i) => i !== 1).map(e => e.exerciseId), quinton);
+  assert.deepEqual(push.map(e => e.exerciseId), quinton);
   assert.ok(ids('Lower 1').includes('hack_squat') && ids('Legs 2').includes('pendulum_squat'));
 });
