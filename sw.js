@@ -13,7 +13,7 @@
      network; offline reads/writes are handled by the app's own IndexedDB store.
    VERSION is written by build.mjs. Do not edit it by hand: a stale VERSION would pin users to a
    cached shell, which is exactly what the content hash exists to make impossible. */
-const VERSION = '849e897fd332';
+const VERSION = 'f13131658441';
 const CORE = 'macrosaurus-core-v' + VERSION;
 // The runtime cache holds sprites, fonts, icons, foods-uk.json and the Supabase CDN bundle: assets
 // at stable URLs whose contents do not change from one deploy to the next. It deliberately does NOT

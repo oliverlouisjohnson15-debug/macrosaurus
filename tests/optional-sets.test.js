@@ -6,6 +6,7 @@ const { app, mount, accountWith } = require('./helpers/app.js');
 
 const A = app();
 const T = A.Training;
+require('./fixtures/hybrid-programme.js').useHybrid(T);
 
 test('a line with an optional set lays out its sets and then the optional one', () => {
   const pre = T.prefillSets({ exerciseId: 'db_curl', target: { sets: 2, setsOptional: 1, repLow: 8, repHigh: 12, rir: 0, rirLast: 0 } }, [], []);

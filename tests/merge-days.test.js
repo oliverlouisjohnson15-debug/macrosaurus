@@ -8,6 +8,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const T = require('../app/training.js');
+const { useHybrid } = require('./fixtures/hybrid-programme.js');
+useHybrid(T);
 
 const START = '2026-11-16';                 // a Monday
 const WED = '2026-11-25';                   // week two
@@ -203,7 +205,7 @@ test('a block with no merges reschedules exactly as before', () => {
 const { app, mount, accountWith } = require('./helpers/app.js');
 
 function trainHome(block, startOffsetDays) {
-  const A = app();
+  const A = app(); useHybrid(A.Training);
   const db = accountWith(block);
   if (startOffsetDays) {
     const d = new Date(A.Store.todayISO() + 'T00:00:00Z');
@@ -219,7 +221,7 @@ function trainHome(block, startOffsetDays) {
 }
 
 test('Merge days: the footer opens a preview, and applying it changes this week only', () => {
-  const A = app();
+  const A = app(); useHybrid(A.Training);
   const block = A.Training.programmeBlock('pplh5', {});
   const { db, toasts, ui } = trainHome(block);
   try {
@@ -239,7 +241,7 @@ test('Merge days: the footer opens a preview, and applying it changes this week 
 });
 
 test('an overbooked week is offered the merge without being asked', () => {
-  const A = app();
+  const A = app(); useHybrid(A.Training);
   const block = A.Training.programmeBlock('pplh5', {});
   // Saturday of the block's first week with nothing logged: five sessions, two days.
   const { ui } = trainHome(block, 5);
@@ -251,7 +253,7 @@ test('an overbooked week is offered the merge without being asked', () => {
 });
 
 test('a merged session says it is a one-off, and can be split back', () => {
-  const A = app();
+  const A = app(); useHybrid(A.Training);
   const block = A.Training.programmeBlock('pplh5', {});
   const w1 = A.Training.weekSessions(block, 1);
   block.startISO = A.Store.todayISO();

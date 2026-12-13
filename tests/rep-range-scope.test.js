@@ -6,6 +6,7 @@ const { app, mount, accountWith } = require('./helpers/app.js');
 
 const A = app();
 const T = A.Training;
+require('./fixtures/hybrid-programme.js').useHybrid(T);
 
 test('patchTarget keeps the range the right way up and in bounds', () => {
   assert.deepEqual(T.patchTarget({ repLow: 8, repHigh: 12 }, { repLow: 14 }), { repLow: 14, repHigh: 14 });

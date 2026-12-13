@@ -7,6 +7,7 @@ const { app, mount, accountWith } = require('./helpers/app.js');
 
 const A = app();
 const T = A.Training;
+require('./fixtures/hybrid-programme.js').useHybrid(T);
 
 test('PPL Hybrid starts with its seven general lines unanswered', () => {
   const b = T.programmeBlock('pplh5');
