@@ -6156,8 +6156,8 @@ function EmailTypoHint({ id, typed, suggestion, onUse, onKeep }) {
         Did you mean <span className="break-all">{suggestion.slice(0, at + 1)}<b>{suggestion.slice(at + 1)}</b></span>?
       </div>
       <div className="flex gap-4 mt-1">
-        <button type="button" onClick={onUse} className="text-[13px]" style={{ color: 'var(--link)', fontWeight: 700, minHeight: 36 }}>Yes, fix it</button>
-        <button type="button" onClick={onKeep} className="text-[13px]" style={{ color: 'var(--muted)', fontWeight: 600, minHeight: 36 }}>No, {typed.slice(typed.lastIndexOf('@'))} is right</button>
+        <button type="button" onClick={onUse} className="text-[13px]" style={{ color: 'var(--link)', fontWeight: 700, minHeight: 44 }}>Yes, fix it</button>
+        <button type="button" onClick={onKeep} className="text-[13px]" style={{ color: 'var(--muted)', fontWeight: 600, minHeight: 44 }}>No, {typed.slice(typed.lastIndexOf('@'))} is right</button>
       </div>
     </div>
   );
@@ -6177,7 +6177,7 @@ function SentToPanel({ email, onWrong, onResend, busy, msg }) {
   );
 }
 // Log in (password, or an emailed sign-in link), and the older password sign-up. `onStart` sends
-// "Create an account" to first-run Onboarding, which starts a guest account and needs no form.
+// "Create an account" to first-run Onboarding, which ends in an emailed sign-up link.
 function Auth({ onStart, initialMode } = {}) {
   const [mode, setMode] = useState(initialMode || 'login');
   const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [pw2, setPw2] = useState('');
@@ -6303,55 +6303,54 @@ function Auth({ onStart, initialMode } = {}) {
   );
 }
 
-/* SAVING WITH AN EMAILED LINK (design-plans/48). No password anywhere on the way in: a first run
-   starts as a guest, and saving is one email field whose link does the rest.
-   mode 'link':   a guest adds an email to the account it already has (updateUser), so everything
-                  logged so far stays exactly where it is.
-   mode 'login':  an existing account gets a sign-in link (never creates one).
-   mode 'signup': the fallback when a guest account cannot be started; the onboarding draft rides
-                  along as metadata, so the plan is found wherever the link is opened. */
+/* SIGNING IN WITH AN EMAILED LINK (design-plans/48). No password on the way in.
+   mode 'signup': the last screen of first-run onboarding. The draft rides along as metadata, so the
+                  plan is found wherever the link is opened. An email that already has an account
+                  just gets a sign-in link, and its plan stays as it was.
+   mode 'login':  an existing account gets a sign-in link (never creates one). */
 function sendEmailLink(mode, email, draft, client) {
   const c = client || supa, redirect = window.location.origin;
-  if (mode === 'link') return c.auth.updateUser({ email: email }, { emailRedirectTo: redirect });
   return c.auth.signInWithOtp({ email: email, options: Object.assign({ shouldCreateUser: mode === 'signup', emailRedirectTo: redirect }, draft ? { data: { onboarding_draft: draft } } : null) });
 }
 // What a refusal from sendEmailLink means, in words: 'sent' (a link is already on its way, so say
-// where), 'exists' (that email has an account of its own), 'unknown' (log in, and no account has
-// that email), or null (show the server's own message).
+// where), 'unknown' (log in, and no account has that email), or null (show the server's own message).
 function emailLinkError(mode, e) {
   const m = (e && e.message) || ''; const code = (e && e.code) || '';
   if (code === 'over_email_send_rate_limit' || /security purposes|rate limit/i.test(m)) return 'sent';
-  if (mode === 'link' && (code === 'email_exists' || /already (been )?registered|already exists|already in use/i.test(m))) return 'exists';
   if (mode === 'login' && (code === 'otp_disabled' || /signups not allowed|user not found/i.test(m))) return 'unknown';
   return null;
 }
-function EmailLinkForm({ mode, draft, initialEmail, label, onExists, onSent }) {
-  const [email, setEmail] = useState(initialEmail || '');
+function EmailLinkForm({ mode, draft, initialEmail, initialSent, label, onSent, onChange }) {
+  const [email, setEmail] = useState(initialSent || initialEmail || '');
   const [emailDone, setEmailDone] = useState(false);
   const [kept, setKept] = useState('');            // an address the person said is right as typed
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState('');
-  const [sentTo, setSentTo] = useState('');
-  const [exists, setExists] = useState(false);
+  const [msg, setMsg] = useState('');              // what's wrong with the field, said under it
+  const [note, setNote] = useState('');            // what happened to a resend
+  // Where the link went. Kept by the caller across a reload (the mail app often costs the page its
+  // memory), so coming back says "sent", not an empty form that looks like nothing happened.
+  const [sentTo, setSentTo] = useState(initialSent || '');
   const typo = emailDone && email.trim().toLowerCase() !== kept ? emailTypo(email) : null;
-  async function send() {
+  const sent = (e) => { setSentTo(e); if (onSent) onSent(e); };
+  async function send(resend) {
     if (busy) return;
     if (!supa) { setMsg('This needs an internet connection. Open the deployed site.'); return; }
     const e = email.trim();
+    if (!e) { setMsg('Enter your email to get the link.'); return; }
     if (!emailLooksValid(e)) { setMsg('That email doesn\'t look complete. It should be like name@gmail.com.'); return; }
     // A likely typo stops it once, with the fix one tap away. "No, it's right" lets it through.
-    if (e.toLowerCase() !== kept && emailTypo(e)) { setEmailDone(true); setMsg(''); return; }
-    setBusy(true); setMsg(''); setExists(false);
+    if (!resend && e.toLowerCase() !== kept && emailTypo(e)) { setEmailDone(true); setMsg(''); return; }
+    setBusy(true); setMsg(''); setNote('');
     try {
       const r = await sendEmailLink(mode, e, draft);
       if (r && r.error) throw r.error;
-      setSentTo(e); if (onSent) onSent(e);
-      try { window.MTRACK && MTRACK('email_link_sent', { mode: mode }); } catch (_) {}
+      sent(e); if (resend) setNote('Sent again. Use the newest one.');
+      try { window.MTRACK && MTRACK('email_link_sent', { mode: mode, resend: !!resend }); if (mode === 'signup' && !resend) MTRACK('signup'); } catch (_) {}
     } catch (err) {
       const k = emailLinkError(mode, err);
-      if (k === 'sent') { setSentTo(e); if (onSent) onSent(e); }
-      else if (k === 'exists') { setExists(true); setMsg('That email already has a Macrosaurus account.'); }
+      if (k === 'sent') { sent(e); if (resend) setNote('One went less than a minute ago. Give it a moment, then try again.'); }
       else if (k === 'unknown') setMsg('There\'s no account with that email. Check it, or start a new plan.');
+      else if (resend) setNote((err && err.message) || 'It didn\'t send. Try again.');
       else setMsg((err && err.message) || 'The link didn\'t send. Try again.');
     }
     setBusy(false);
@@ -6360,57 +6359,23 @@ function EmailLinkForm({ mode, draft, initialEmail, label, onExists, onSent }) {
     <div className="text-center" role="status">
       <div className="text-[13px]" style={{ color: 'var(--muted)' }}>We've sent a link to</div>
       <div className="text-[17px] font-bold mt-1 mb-3 break-all">{sentTo}</div>
-      <div className="text-[13px] leading-relaxed mb-4" style={{ color: 'var(--text2)' }}>{mode === 'link'
-        ? 'Tap it to save your plan to this email. Carry on using the app meanwhile: nothing is lost.'
-        : mode === 'login' ? 'Tap it on this phone and you\'re in. It can take a minute.' : 'Tap it and your plan opens. It can take a minute.'} On Hotmail or Outlook, check Junk too.</div>
-      <Btn kind="ghost" className="w-full" onClick={() => { setSentTo(''); setMsg(''); setEmailDone(false); }}>Wrong email? Change it</Btn>
-      <button type="button" onClick={() => { setSentTo(''); send(); }} disabled={busy} className="w-full text-[13px] mt-2 text-center" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>{busy ? 'Sending…' : 'Didn’t get it? Send it again'}</button>
+      <div className="text-[13px] leading-relaxed mb-4" style={{ color: 'var(--text2)' }}>{mode === 'login'
+        ? 'Tap it on this phone and you\'re in.' : 'Tap it and your plan opens, ready for your first meal. Your answers are kept here meanwhile.'} It can take a minute. On Hotmail or Outlook, check Junk too.</div>
+      <Btn kind="ghost" className="w-full" onClick={() => { setSentTo(''); setMsg(''); setNote(''); setEmailDone(false); if (onChange) onChange(); }}>Wrong email? Change it</Btn>
+      <button type="button" onClick={() => send(true)} disabled={busy} className="w-full text-[13px] mt-2 text-center" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>{busy ? 'Sending…' : 'Didn’t get it? Send it again'}</button>
+      {note && <div className="text-[13px] mt-1 leading-snug" style={{ color: 'var(--text2)' }}>{note}</div>}
     </div>);
+  const described = [typo && 'link-email-typo', msg && 'link-email-msg'].filter(Boolean).join(' ') || undefined;
   return (<div>
     <Field label="Email"><input type="email" inputMode="email" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={inputCls} value={email}
-      onChange={e => { setEmail(e.target.value); setEmailDone(false); setExists(false); }} onBlur={() => setEmailDone(true)} onKeyDown={e => e.key === 'Enter' && send()} placeholder="you@email.com"
-      aria-describedby={typo ? 'link-email-typo' : undefined} /></Field>
+      onChange={e => { setEmail(e.target.value); setEmailDone(false); if (msg) setMsg(''); }} onBlur={() => setEmailDone(true)} onKeyDown={e => e.key === 'Enter' && send()} placeholder="you@email.com"
+      aria-invalid={msg ? true : undefined} aria-describedby={described} /></Field>
+    {/* The problem sits under the field it's about, not under the button. */}
+    {msg && <div id="link-email-msg" className="text-[13px] -mt-2 mb-3 leading-snug" role="alert" style={{ color: 'var(--danger-ink)' }}>{msg}</div>}
     {typo && <EmailTypoHint id="link-email-typo" typed={email.trim()} suggestion={typo}
       onUse={() => { setEmail(typo); setMsg(''); }} onKeep={() => setKept(email.trim().toLowerCase())} />}
-    <Btn kind="accent" className="w-full mt-1" onClick={send}>{busy ? 'Sending…' : (label || 'Email me a link')}</Btn>
-    {msg && <div className="text-[13px] mt-3 text-center leading-snug" role="alert" style={{ color: exists ? 'var(--text2)' : 'var(--danger-ink)' }}>{msg}</div>}
-    {exists && onExists && <>
-      <Btn kind="ghost" className="w-full mt-3" onClick={() => onExists(email.trim())}>Log in to that account instead</Btn>
-      <div className="text-[12px] mt-2 text-center leading-snug" style={{ color: 'var(--muted)' }}>The plan you made here won't come with you.</div>
-    </>}
+    <Btn kind="accent" className="w-full mt-1" onClick={() => send()}>{busy ? 'Sending…' : (label || 'Email me a link')}</Btn>
   </div>);
-}
-// The one place a guest saves (design-plans/48): opened from the row on Today, from You, and from
-// Premium, which needs a saved account to bill. `pending` is an email a link already went to.
-function SaveSheet({ reason, pending, onClose, onLogin }) {
-  const [sent, setSent] = useState(false);   // the form says where its own link went; no need to say it twice
-  return (
-    <Sheet title="Save your plan" onClose={onClose} z={95}>
-      <div>
-        <div className="text-[15px] leading-snug mb-4" style={{ color: 'var(--text2)' }}>{reason === 'premium'
-          ? 'Premium needs a saved account, so your subscription has somewhere to live. Add your email, tap the link, then come back to it.'
-          : 'Right now your plan lives on this phone only. Add your email and it\'s safe if you lose the phone or clear the browser, and you can log in anywhere.'}</div>
-        {pending && !sent && <div className="text-[13px] mb-4 px-3 py-2.5 leading-snug" style={{ background: 'var(--sunk)', boxShadow: 'inset 3px 0 0 var(--link)' }}>
-          A link is on its way to <b className="break-all">{pending}</b>. Tap it to finish, or send one to a different email below.</div>}
-        <EmailLinkForm mode="link" onExists={onLogin} onSent={() => setSent(true)} />
-        <div className="text-[12px] mt-4 text-center leading-snug" style={{ color: 'var(--muted)' }}>No password. We only use your email to sign you in.</div>
-      </div>
-    </Sheet>);
-}
-// When a guest account can't be started (anonymous sign-ins switched off, or no network to the auth
-// server), the plan is still one email away: the draft rides on the link and opens wherever it's tapped.
-function GuestFallback({ draft, onRetry, onBack, onLogin }) {
-  return (
-    <div className="fixed inset-0 z-[90] overflow-y-auto" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
-      <div className="max-w-sm mx-auto px-4 py-8 fade-in">
-        <button type="button" onClick={onBack} aria-label="Back to my plan" className="w-11 h-11 -ml-2 flex items-center justify-center" style={{ color: 'var(--link)' }}><Icon.arrow_left width="24" /></button>
-        <h1 className="text-[24px] font-bold leading-tight mt-2">One more step</h1>
-        <div className="text-[15px] mt-1 mb-5 leading-snug" style={{ color: 'var(--muted)' }}>We couldn't start your plan on this phone just now. Add your email and we'll send a link that opens it, egg and all. No password.</div>
-        <EmailLinkForm mode="signup" draft={draft} label="Email me my plan" />
-        <ObLink className="mt-3" onClick={onRetry}>Try again without an email</ObLink>
-        {onLogin && <ObLink onClick={onLogin}>I already have an account</ObLink>}
-      </div>
-    </div>);
 }
 // Why the app exists, in the founder's own words and photos. Moved out of first-run onboarding
 // (design-plans/48), where it stood between a person and their plan, to You.
@@ -6674,11 +6639,11 @@ function Wizard({ initial, onDone, onCancel, buddy }) {
 /* =====================================================================
    FIRST-RUN ONBOARDING (design-plans/48-onboarding-overhaul)
    ===================================================================== */
-// Seven questions, the plan (goal weight and pace set on it, in place, priced), the egg, then Today.
-// It runs before any account exists, so every answer lives in a local draft that survives a reload.
-// On the last tap App starts a guest account that carries the draft as user metadata, and applies it
-// through saveProfile once the session and an empty profile are both there. Saving the account to
-// an email is one row on Today, later: never a wall in front of the plan. Nothing is sold here.
+// Seven questions, the plan (goal weight and pace set on it, in place, priced), the egg, then the
+// account: one email field, no password. It runs before any account exists, so every answer lives in
+// a local draft that survives a reload, and rides on the sign-up link as user metadata, so the plan
+// opens wherever the link is tapped. App applies the finished draft through saveProfile once the
+// session and an empty profile are both there. Nothing is sold here.
 const ONBOARD_KEY = 'ms_onboarding_draft_v1';
 const HAD_ACCOUNT_KEY = 'ms_had_account';          // this device has been signed in before: open on log in
 function loadOnboardingDraft() { try { const d = JSON.parse(localStorage.getItem(ONBOARD_KEY) || 'null'); return d && typeof d === 'object' ? d : null; } catch (_) { return null; } }
@@ -6689,7 +6654,7 @@ const ONBOARD_DRAFT0 = {
   v: 1, step: 'goal', goalType: null, why: null, newbie: true, sex: null, age: 30,
   height_unit: 'cm', heightCm: '', ft: '', inch: '', weight_unit: 'st_lb', weightKg: '', st: '', lb: '',
   activityLevel: null, gw: '', gst: '', glb: '', rate: 0.5, notYet: false, committed: null,
-  wantsReminders: false, species: 'doux', planPick: 'annual', planChoice: null, offerShownAt: null, done: false,
+  wantsReminders: false, species: 'doux', planPick: 'annual', planChoice: null, offerShownAt: null, sentTo: null, done: false,
 };
 // The setup form the draft describes, in the Wizard's own shape, so deriveProfile reads both alike.
 function onboardingForm(d) {
@@ -6703,21 +6668,23 @@ function onboardingProfile(d) {
   return deriveProfile(onboardingForm(d), { st: d.st, lb: d.lb, ft: d.ft, inch: d.inch, gw: d.gw, gst: d.gst, glb: d.glb });
 }
 // The screens a first run walks, in order: the same for every goal, since goal weight and pace are
-// set on the plan screen, where their effect shows as they change.
+// set on the plan screen, where their effect shows as they change. Signed out, the account is last.
 const ONBOARD_STEPS = ['goal', 'why', 'sex', 'age', 'height', 'weight', 'activity', 'working', 'plan', 'egg'];
-function onboardingSteps() { return ONBOARD_STEPS.slice(); }
+function onboardingSteps(signedIn) { return signedIn ? ONBOARD_STEPS.slice() : ONBOARD_STEPS.concat('account'); }
 function onboardingPhases() { return OB_PHASES; }
 // A draft saved by the longer plan-43 flow may sit on a screen that no longer exists. Every one of
 // those came after the questions, so a draft with its answers in resumes on the plan; any other
-// starts at the goal, keeping what it had answered.
-function onboardingResumeStep(d) {
-  if (ONBOARD_STEPS.indexOf(d.step) >= 0) return d.step;
+// starts at the goal, keeping what it had answered. Signed in, there is no account screen to be on.
+function onboardingResumeStep(d, signedIn) {
+  const seq = onboardingSteps(signedIn);
+  if (seq.indexOf(d.step) >= 0) return d.step;
+  if (d.step === 'account') return 'egg';
   return d.goalType && d.sex && d.activityLevel ? 'plan' : 'goal';
 }
 const OB_PHASES = [
   { l: 'Your goal', ids: ['goal', 'why'] },
   { l: 'About you', ids: ['sex', 'age', 'height', 'weight', 'activity'] },
-  { l: 'Your plan', ids: ['working', 'plan', 'egg'] },
+  { l: 'Your plan', ids: ['working', 'plan', 'egg', 'account'] },
 ];
 // Three phase tracks, each filling within its phase, with the phase's name on the right. One segment
 // per screen reads as a form; three named stretches read as a short walk.
@@ -6739,21 +6706,22 @@ const obRing = (c, w) => `0 -${w}px 0 0 ${c}, 0 ${w}px 0 0 ${c}, -${w}px 0 0 0 $
 function Onboarding({ signedIn, onFinish, onLogin }) {
   const [d, setD] = useState(() => {
     const saved = loadOnboardingDraft();
-    const n = Object.assign({}, ONBOARD_DRAFT0, saved && saved.v === 1 ? saved : null, { done: false });
-    n.step = onboardingResumeStep(n);
+    const n = Object.assign({}, ONBOARD_DRAFT0, saved && saved.v === 1 ? saved : null);
+    n.step = onboardingResumeStep(n, signedIn);
+    n.done = n.step === 'account';
     return n;
   });
-  const seq = ONBOARD_STEPS;
+  const seq = onboardingSteps(signedIn);
   const id = seq.indexOf(d.step) >= 0 ? d.step : seq[0];
   const idx = seq.indexOf(id);
   const set = (patch) => setD(p => { const n = Object.assign({}, p, patch); saveOnboardingDraft(n); return n; });
-  // Move on from this screen, writing whatever it answered. The last screen marks the draft done,
-  // and App applies a done draft as soon as there is an account to put it in.
+  // Move on from this screen, writing whatever it answered. Reaching the account screen, or the last
+  // screen when signed in, marks the draft done: App applies a done draft once an account exists.
   const next = (patch) => {
     const n = Object.assign({}, d, patch || {});
     const at = seq.indexOf(id);
     if (at >= seq.length - 1) { n.done = true; setD(n); saveOnboardingDraft(n); if (onFinish) onFinish(n); return; }
-    n.step = seq[at + 1]; n.done = false;
+    n.step = seq[at + 1]; n.done = n.step === 'account';
     setD(n); saveOnboardingDraft(n);
   };
   const back = () => {
@@ -6810,10 +6778,15 @@ function Onboarding({ signedIn, onFinish, onLogin }) {
     return () => ts.forEach(clearTimeout);
   }, [id]);
   const [maths, setMaths] = useState(false);
+  const [legal, setLegal] = useState(null);
+  // Each screen change moves focus to the new screen's heading, so a screen reader says where you
+  // are instead of staying on a button that no longer exists (WCAG 2.4.3). Not on first load.
+  const headRef = useRef(null), shown = useRef(false);
+  useEffect(() => { if (shown.current && headRef.current) { try { headRef.current.focus({ preventScroll: true }); } catch (_) {} } shown.current = true; }, [id]);
 
   const unitIn = (k, unit, label) => <div className="flex items-center gap-2 flex-1"><NumInput value={d[k]} onChange={e => set({ [k]: e.target.value })} aria-label={label} /><span className="text-[15px] shrink-0" style={{ color: 'var(--muted)' }}>{unit}</span></div>;
   const title = (t, line) => (<>
-    <h1 className="text-[24px] font-bold leading-tight mt-3">{t}</h1>
+    <h1 ref={headRef} tabIndex={-1} className="text-[24px] font-bold leading-tight mt-3" style={{ outline: 'none' }}>{t}</h1>
     {line && <div className="text-[15px] mt-1 leading-snug" style={{ color: 'var(--muted)' }}>{line}</div>}
   </>);
   const err = tried && problem ? <div className="text-[13px] mt-3" role="alert" style={{ color: 'var(--danger-ink)' }}>{problem}</div> : null;
@@ -6829,9 +6802,9 @@ function Onboarding({ signedIn, onFinish, onLogin }) {
 
   /* Two layouts. Question screens are a STAGE: the egg stands in the valley under an open sky that
      takes whatever room is left (and gives it up when the keyboard opens), asks in its dialogue box,
-     and the answer sits right under it, in thumb reach. The plan is a plain page from the top. */
-  let body = null, stage = null, under = null, sky = null, footer = null;
-  const ask = (text, emote, children) => (
+     and the answer sits right under it, in thumb reach. The plan and the account are plain pages. */
+  let body = null, stage = null, under = null, sky = null, footer = null, asked = null;
+  const ask = (text, emote, children) => (asked = text,
     <Dialogue scene="valley" name="Your egg" emote={emote || '?'} text={text}
       sprite={<SpriteSheet palette="female" species={d.species || 'doux'} group="egg" anim="move" px={4} fps={4} />}>{children}</Dialogue>);
   const hint = (t) => <div className="text-[13px] mt-1.5 leading-snug" style={{ color: 'var(--muted)' }}>{t}</div>;
@@ -6935,6 +6908,18 @@ function Onboarding({ signedIn, onFinish, onLogin }) {
     stage = ask("Choose your egg. Nobody knows what's inside yet, not even me.", '?');
     under = <div className="mt-5"><EggGrid species={d.species} onPick={sp => set({ species: sp })} /></div>;
     footer = cont('This one');
+  } else if (id === 'account') {
+    // The account, last: one email, no password. The draft rides on the link, so the plan opens
+    // wherever it's tapped; an email that already has an account just logs in.
+    body = (<>{title('Save your plan', 'So it’s here tomorrow, on any device. One email, no password.')}
+      <div className="mt-5" />
+      <EmailLinkForm mode="signup" draft={Object.assign({}, d, { done: true, sentTo: null })} label="Email me a link"
+        initialSent={d.sentTo || ''} onSent={(e) => set({ sentTo: e })} onChange={() => set({ sentTo: null })} />
+      {onLogin && !d.sentTo && <ObLink className="mt-2" onClick={onLogin}>I already have an account</ObLink>}
+      <div className="text-[12px] text-center mt-4 leading-relaxed" style={{ color: 'var(--muted)' }}>
+        By carrying on you agree to our <button type="button" onClick={() => setLegal('terms')} className="underline" style={{ color: 'var(--link)' }}>Terms</button> and <button type="button" onClick={() => setLegal('privacy')} className="underline" style={{ color: 'var(--link)' }}>Privacy Policy</button>, and understand Macrosaurus is <button type="button" onClick={() => setLegal('health')} className="underline" style={{ color: 'var(--link)' }}>not medical advice</button>.
+      </div>
+    </>);
   }
 
   const canBack = idx > 0 && id !== 'working';
@@ -6951,6 +6936,8 @@ function Onboarding({ signedIn, onFinish, onLogin }) {
       <div className="flex-1 overflow-y-auto overflow-x-hidden min-h-0">
         {stage ? (
           <div key={id} className="max-w-md mx-auto px-5 min-h-full flex flex-col fade-in" style={{ paddingBottom: footer ? 12 : 20 }}>
+            {/* The question again as the screen's heading, for a screen reader: the dialogue box types it out. */}
+            {asked && <h1 ref={headRef} tabIndex={-1} className="sr-only">{asked}</h1>}
             {/* The open sky above the valley: it takes the room the screen has to spare. */}
             <div className="ob-sky flex-1 flex flex-col" style={{ minHeight: 16, margin: '0 -20px', background: 'var(--terra-sky)' }}>{sky}</div>
             {stage}
@@ -6961,6 +6948,7 @@ function Onboarding({ signedIn, onFinish, onLogin }) {
         )}
       </div>
       {footer && <div className="shrink-0 max-w-md w-full mx-auto px-4 pt-3" style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}>{footer}</div>}
+      {legal && <LegalDoc doc={legal} onClose={() => setLegal(null)} />}
     </div>
   );
 }
@@ -14747,7 +14735,7 @@ function PromptRow({ title, sub, action, onAction, tone = 'accent', onDismiss })
   </div>);
 }
 
-function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickAdd, showToast, onOpenRecipe, onOpenFridge, onOpenPlay, onTalk, isPremium, aiCalls, premWeek, guest, pendingEmail, onSave }) {
+function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickAdd, showToast, onOpenRecipe, onOpenFridge, onOpenPlay, onTalk, isPremium, aiCalls, premWeek }) {
   const [mode, setMode] = useState('remaining'); // Left/Eaten lens on the hero macro card
   const [showCarry, setShowCarry] = useState(false);
   const [readyOpen, setReadyOpen] = useState(false); // the buddy's full morning-read sheet, opened from the habitat
@@ -15167,9 +15155,6 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
       {hatching && <HatchCelebration buddy={db.buddy} suggestedName={randomBuddyName(db.game_salt)} onDone={(nm) => { setHatching(false); update(d => { d.buddy = d.buddy || { stage: 0 }; d.buddy.name = nm; d.buddy.hatched = true; d.buddy.stageSeen = Math.max(d.buddy.stageSeen || 0, d.buddy.stage || 0); d.onboarding = d.onboarding || {}; d.onboarding.hatched = true; }); if (showToast) showToast(nm + ' hatched! Keep logging to help it grow.'); }} />}
       {milestone && !hatching && <MilestoneCelebration db={db} milestone={milestone} etaText={milestoneEta} showToast={showToast} onClose={() => markMiles(milestone.coveredKeys)} onMaintain={milestone.kind === 'reached' ? () => { markMiles(milestone.coveredKeys); setView('goals'); } : null} />}
       {grewTo != null && !hatching && !milestone && <StageUpCelebration db={db} stage={grewTo} onClose={markGrown} />}
-      {/* A guest's one way to keep the plan (design-plans/48): one row, never a wall, and gone once saved. */}
-      {guest && onSave && <Section><Row icon={<Icon.lock width="24" />} title="Save your plan"
-        sub={pendingEmail ? 'Check ' + pendingEmail + ' for the link' : 'Only on this phone till you do'} onClick={onSave} chevron /></Section>}
       <OnboardingChecklist db={db} update={update} onLog={() => onQuickAdd(false)} onOpenDex={onOpenPlay} />
       {!isPremium && (!DEMO || new URLSearchParams(window.location.search).has('sale')) && <SaleCard />}
       {(() => {
@@ -20784,7 +20769,7 @@ function PremiumHero({ onUpgrade, freeLeft }) {
     </Hero>
   );
 }
-function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, onFreshStart, email, isAdmin, onOpenAdmin, sub, isPremium, aiCalls, onUpgrade, onManage, rewards, showToast, initialScreen, onConsumeInitial, onOpenProgress, backTo, onReturn , week, guest, pendingEmail, onSave, onLoginOther, onFounder}) {
+function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, onFreshStart, email, isAdmin, onOpenAdmin, sub, isPremium, aiCalls, onUpgrade, onManage, rewards, showToast, initialScreen, onConsumeInitial, onOpenProgress, backTo, onReturn , week, onFounder}) {
   const [screen, setScreen] = useState(initialScreen || null); // the open settings subscreen, or null for the overview
   // Consumed once, so arriving here later by the normal route lands on the overview.
   useEffect(() => { if (initialScreen && onConsumeInitial) onConsumeInitial(); }, []);
@@ -20836,9 +20821,7 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
   // the legal pages and the danger zone. It used to be a second tab of the same page.
   SCREENS.account = () => <SubScreen title="Account" onBack={() => setScreen(null)} backLabel="You">
     <Section>
-      {guest
-        ? <Row icon={<Icon.lock width="24" />} title="Save your plan" sub={pendingEmail ? 'Check ' + pendingEmail + ' for the link' : 'Only on this phone till you do'} onClick={onSave} chevron />
-        : <Row icon={<Icon.user width="24" />} title={<span className="break-all">{email || 'your account'}</span>} sub="Signed in" />}
+      <Row icon={<Icon.user width="24" />} title={<span className="break-all">{email || 'your account'}</span>} sub="Signed in" />
     </Section>
     <SettingsGroup title={isPremium ? 'Premium' : 'Free plan'}>
       {weekOnly
@@ -20857,14 +20840,12 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
     <SettingsGroup title="Your account">
       {isAdmin && <MenuRow icon={<Icon.lock width="24" />} label="Admin panel" desc="Manage users, AI limits and support" onClick={onOpenAdmin} />}
       <InstallMenuRow />
-      {!guest && <ChangePassword email={email} />}
+      <ChangePassword email={email} />
       <MenuRow icon={<Icon.play width="24" />} label="Replay the intro tour" desc="How Macrosaurus adapts your plan, logging and check-ins" onClick={() => setGuide(true)} />
     </SettingsGroup>
     <SettingsGroup title="Your data">
       <MenuRow icon={<Icon.share width="24" />} label="Export my data" desc="A JSON file of everything" onClick={exportData} />
-      {guest
-        ? <MenuRow icon={<Icon.arrow_left width="24" />} label="Log in to another account" desc="This plan isn't saved yet" onClick={onLoginOther} />
-        : <MenuRow icon={<Icon.arrow_left width="24" />} label="Sign out" onClick={onSignOut} />}
+      <MenuRow icon={<Icon.arrow_left width="24" />} label="Sign out" onClick={onSignOut} />
     </SettingsGroup>
     <SettingsGroup title="Help & legal">
       <MenuRow icon={<Icon.chat width="24" />} label="Send feedback or get help" desc="Report a bug or request a feature" onClick={() => setFeedback(true)} />
@@ -20911,8 +20892,7 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
       <PageBar context="Your profile & settings" />
       {!isPremium && <PremiumHero onUpgrade={() => onUpgrade('you_hero')} freeLeft={freeLeft} />}
       <Section menu title="Account">
-        <Row icon={<Icon.user width="24" />} menuKey="account" title={<span className="break-all">{email || (guest ? 'Guest' : 'Your account')}</span>} sub={planLine} onClick={() => setScreen('account')} aria-label="Account" />
-        {guest && <Row icon={<Icon.lock width="24" />} title="Save your plan" sub={pendingEmail ? 'Check ' + pendingEmail + ' for the link' : 'Only on this phone till you do'} onClick={onSave} chevron />}
+        <Row icon={<Icon.user width="24" />} menuKey="account" title={<span className="break-all">{email || 'Your account'}</span>} sub={planLine} onClick={() => setScreen('account')} aria-label="Account" />
       </Section>
       <SettingsOverview db={db} update={update} onOpen={setScreen} onFreshStart={onFreshStart} onOpenProgress={onOpenProgress} />
       {overlays}
@@ -22539,7 +22519,7 @@ function WelcomeCarousel({ onDone, reviewing, theme, buddy, why }) {
         : "That's your plan sorted. Log as you go and I'll coach you through the rest, one nudge at a time" + (why && !reviewing ? ', so you can ' + why + '.' : '. No need to learn it all at once.')}</p>
     </div>
     <div className="px-6 pb-10 max-w-sm mx-auto w-full">
-      <button onClick={onDone} className="w-full pixel-btn py-3 text-[11px] pf" style={{ background: brand, color: onBrand }}>{reviewing ? 'DONE' : "LET'S GO"}</button>
+      <button onClick={onDone} className="w-full pixel-btn py-3 text-[12px] pf" style={{ background: brand, color: onBrand, minHeight: 48 }}>{reviewing ? 'DONE' : "LET'S GO"}</button>
     </div>
   </div>);
 }
@@ -24266,10 +24246,6 @@ function App() {
   // stays consistent.
   if (SPRITE_LAB) return <SpriteLab />;
   const [session, setSession] = useState(undefined);
-  // A guest is an anonymous account (design-plans/48). `pendingEmail` is one a save link went to and
-  // hasn't been tapped yet.
-  const guest = !!(session && session.user && session.user.is_anonymous);
-  const pendingEmail = (guest && session.user.new_email) || null;
   const [db, setDb] = useState(null);
   // `?demo&live` seeds a session already running and points t.open back at it, but t.open only
   // routes WITHIN the Train tab, so without this the app still opens on Today and the running
@@ -24317,12 +24293,7 @@ function App() {
   const [subKnown, setSubKnown] = useState(false);
   const [trial, setTrial] = useState(null);       // premium_trials row: the free Premium week, or null
   const [authMode, setAuthMode] = useState(null);  // signed out: null = first-run Onboarding (or log in, on a device that has had an account)
-  // Guest accounts (design-plans/48): a first run ends in an anonymous Supabase account, saved to an
-  // email later from one row. `guestStart` is 'busy' while one is being made, 'failed' if it couldn't be.
-  const [guestStart, setGuestStart] = useState(null);
-  const [saveOpen, setSaveOpen] = useState(null);  // 'today' | 'you' | 'premium' while the Save sheet is open
-  const [leaveGuest, setLeaveGuest] = useState(false); // the "your plan isn't saved" sheet before a guest logs in elsewhere
-  const [founderOpen, setFounderOpen] = useState(false);
+  const [founderOpen, setFounderOpen] = useState(false); // "Why Olly built Macrosaurus", opened from You
   const [onboardOfferAt, setOnboardOfferAt] = useState(null); // onboarding_offers.opened_at: the 48 hours offered at the end of onboarding
   const [tastes, setTastes] = useState([]);       // features whose one free taste is used up
   const [aiCalls, setAiCalls] = useState(0);      // AI actions used this month (for the free-tier meter)
@@ -24596,9 +24567,6 @@ function App() {
   // Start a subscription Checkout, or open the Stripe billing portal. Both return a hosted URL we
   // redirect to; the secret key never touches the client.
   async function startCheckout(plan) {
-    // Billing needs an email to put the subscription against, so a guest saves first. Premium waits
-    // in the paywall, where they left it.
-    if (guest) { setPaywall(null); setSaveOpen('premium'); try { window.MTRACK && MTRACK('guest_save_view', { source: 'premium' }); } catch (_) {} return; }
     const price = saleOn() ? 'sale' : (week.offerEnds ? (week.winback ? 'winback' : 'offer') : 'list');
     const ctx = { plan: plan, source: paywallSrc.current || 'unknown', reason: paywall && paywall.reason, price: plan === 'annual' ? price : 'list', in_week: week.inWeek };
     window.MTRACK && MTRACK('checkout_start', ctx);
@@ -24924,7 +24892,7 @@ function App() {
     });
     saveProfile(prof, true);
     clearOnboardingDraft();
-    try { window.MTRACK && MTRACK('onboarding_complete', { planChoice: dr.planChoice || 'free', committed: dr.committed || null, goal: dr.goalType, why: dr.why || null, guest: !!guest, goalWeight: !!dr.gw || !!dr.gst || !!dr.glb, rate: dr.rate }); } catch (_) {}
+    try { window.MTRACK && MTRACK('onboarding_complete', { planChoice: dr.planChoice || 'free', committed: dr.committed || null, goal: dr.goalType, why: dr.why || null, goalWeight: !!dr.gw || !!dr.gst || !!dr.glb, rate: dr.rate }); } catch (_) {}
     if (DEMO) { if (dr.planChoice && dr.planChoice !== 'free') showToast('Demo: checkout is skipped.'); return; }
     if (supa && session && session.user && session.user.user_metadata && session.user.user_metadata.onboarding_draft) {
       supa.auth.updateUser({ data: { onboarding_draft: null } }).then(() => {}, () => {});
@@ -25098,23 +25066,6 @@ function App() {
     showToast('Saved ' + recipe.title + ' as a meal you can quick-log');
   }
   async function signOut() { if (supa) await supa.auth.signOut(); setDb(null); setView('dashboard'); }
-  // A finished first run, signed out: start a guest account that carries the draft, so the plan is
-  // there on the next screen with nothing to fill in. If that fails, the draft goes by email instead.
-  async function startGuest(dr) {
-    if (!supa) { setGuestStart('failed'); return; }
-    setGuestStart('busy');
-    try {
-      const r = await supa.auth.signInAnonymously({ options: { data: { onboarding_draft: dr } } });
-      if (r.error || !r.data || !r.data.session) throw r.error || new Error('No session');
-      setSession(r.data.session); setGuestStart(null);
-      try { window.MTRACK && MTRACK('guest_start'); } catch (_) {}
-    } catch (e) {
-      setGuestStart('failed');
-      try { window.MTRACK && MTRACK('guest_start_failed', { message: String((e && (e.code || e.message)) || '') }); } catch (_) {}
-    }
-  }
-  // A guest logging in to another account leaves this one behind for good, so it's said first.
-  async function leaveGuestForLogin() { setLeaveGuest(false); setSaveOpen(null); await signOut(); setAuthMode('login'); }
   /* Reset, itemised (ResetScreen). `keep` says which groups survive, exactly as a fresh start does,
      and the surgery is Store.freshStart for both: one code path, one field list, one watermark the
      merge understands. That last part is the point. The old reset handed back defaultState under a
@@ -25183,7 +25134,7 @@ function App() {
   }
 
   // The finished onboarding draft waiting for this account, if any: this device's, or the one that
-  // rode along on the account (the guest's own, or a sign-up link opened in another browser).
+  // rode along on the sign-up link (opened in another browser, or on another device).
   const pendingDraft = (() => {
     if (!session || !db || (db.profile && db.profile.weightKg != null)) return null;
     const local = loadOnboardingDraft();
@@ -25193,35 +25144,13 @@ function App() {
   })();
   useEffect(() => { if (pendingDraft) applyOnboarding(pendingDraft); }, [!!pendingDraft]);
   useEffect(() => { if (session && !DEMO) { try { localStorage.setItem(HAD_ACCOUNT_KEY, '1'); } catch (_) {} } }, [!!session]);
-  // Guest to saved: the email link was tapped. Said once, with the address it saved to.
-  const wasGuest = useRef(null);
-  useEffect(() => {
-    if (!session) { wasGuest.current = null; return; }
-    if (wasGuest.current === true && !guest) {
-      setSaveOpen(null);
-      showToast('Saved. Your plan is on ' + (session.user.email || 'your email') + '.');
-      try { window.MTRACK && MTRACK('guest_saved'); } catch (_) {}
-    }
-    wasGuest.current = guest;
-  }, [session && session.user && session.user.id, guest]);
-  // The link is usually tapped in the mail app, which opens another tab. Coming back to this one,
-  // ask the server whether the email went through, rather than waiting an hour for the token.
-  useEffect(() => {
-    if (!guest || !pendingEmail || !supa) return;
-    const onVisible = () => { if (document.visibilityState === 'visible') supa.auth.refreshSession().catch(() => {}); };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [guest, pendingEmail]);
   if (session === undefined) return <Loading text="Waking the Macrosaurus…" />;
   if (recovering) return <ResetPassword onDone={() => setRecovering(false)} />;
   // Signed out: a device that has never had an account starts on the goal, not a sign-in form
   // (design-plans/43). One that has, or anyone who taps "I already have an account", gets log in.
   if (!session) {
     if (authMode === 'login' || (authMode == null && hadAccountHere())) return <Auth initialMode="login" onStart={() => setAuthMode('onboard')} />;
-    if (guestStart === 'busy') return <Loading text="Hatching your plan…" />;
-    const finished = loadOnboardingDraft();
-    if (guestStart === 'failed' && finished && finished.done) return <GuestFallback draft={finished} onRetry={() => startGuest(finished)} onBack={() => setGuestStart(null)} onLogin={() => { setGuestStart(null); setAuthMode('login'); }} />;
-    return <Onboarding signedIn={false} onFinish={startGuest} onLogin={() => setAuthMode('login')} />;
+    return <Onboarding signedIn={false} onLogin={() => setAuthMode('login')} />;
   }
   if (!db) return <Loading text="Digging up your data…" />;
   // Two ways in. "Full setup & recalculate" from Body details is optional and cancellable: nothing has
@@ -25278,7 +25207,7 @@ function App() {
           <button onClick={() => window.location.reload()} className="pixel-btn px-3 py-2 text-[11px] shrink-0" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}>Reload</button>
         </div>
       </div>}
-      {view === 'dashboard' && <Dashboard db={db} update={update} onCheckIn={() => setCheckingIn(true)} onReview={() => setCheckingIn('review')} onWeigh={(k) => setWeighing(k === 'resume' ? 'resume' : true)} setView={setView} onQuickAdd={(opt) => setAdding({ date: Store.todayISO(), mealId: meals[0].id, alc: opt === true, scan: !!(opt && opt.scan), describe: !!(opt && opt.describe) })} showToast={showToast} onOpenRecipe={(id) => { setOpenRecipeId(id); setView('recipes'); }} onOpenFridge={() => { setOpenFridge(true); setView('recipes'); }} onOpenPlay={() => setDexOpen(true)} onTalk={() => setTalking(true)} isPremium={isPremium} aiCalls={aiCalls} premWeek={week} guest={guest} pendingEmail={pendingEmail} onSave={() => { setSaveOpen('today'); try { window.MTRACK && MTRACK('guest_save_view', { source: 'today' }); } catch (_) {} }} />}
+      {view === 'dashboard' && <Dashboard db={db} update={update} onCheckIn={() => setCheckingIn(true)} onReview={() => setCheckingIn('review')} onWeigh={(k) => setWeighing(k === 'resume' ? 'resume' : true)} setView={setView} onQuickAdd={(opt) => setAdding({ date: Store.todayISO(), mealId: meals[0].id, alc: opt === true, scan: !!(opt && opt.scan), describe: !!(opt && opt.describe) })} showToast={showToast} onOpenRecipe={(id) => { setOpenRecipeId(id); setView('recipes'); }} onOpenFridge={() => { setOpenFridge(true); setView('recipes'); }} onOpenPlay={() => setDexOpen(true)} onTalk={() => setTalking(true)} isPremium={isPremium} aiCalls={aiCalls} premWeek={week} />}
       {view === 'foodlog' && <FoodLog db={db} update={update} openLog={setAdding} showToast={showToast} onSwitch={(v) => setView(v === 'recipes' ? 'recipes' : 'foodlog')} />}
       {view === 'recipes' && <Recipes onSwitch={(v) => setView(v === 'recipes' ? 'recipes' : 'foodlog')} db={db} update={update} showToast={showToast} importUrl={recipeImport} onConsumeImport={() => setRecipeImport(null)} openRecipeId={openRecipeId} onConsumeOpen={() => setOpenRecipeId(null)} openFridge={openFridge} onConsumeFridge={() => setOpenFridge(false)} onLogRecipe={(mealId, recipe, mode, portion) => logRecipeServing(Store.todayISO(), mealId, recipe, mode, portion)} onLogOn={(date, recipe, portion) => logRecipeServing(date, mealsForDay(db, date)[0].id, recipe, 'single', portion)} onSaveMeal={saveRecipeAsMeal} isPremium={isPremium} />}
       {view === 'train' && <TrainTab db={db} update={update} showToast={showToast} isPremium={isPremium}
@@ -25295,7 +25224,7 @@ function App() {
           where Back returns there. */}
       {view === 'goals' && <Goals onBack={goalsFrom === 'more' ? () => setView('more') : undefined} backLabel="You" db={db} update={update} showToast={showToast} onCheckIn={() => setCheckingIn(true)} onWeigh={() => setWeighing(true)} onOpenSetting={(key) => { setSettingFrom('goals'); setSettingScreen(key); setView('more'); }} />}
       {view === 'more' && <More onOpenProgress={() => setView('goals')} db={db} update={update} onSignOut={signOut} onReset={resetAll} onFreshReset={freshStart} onDeleteAccount={deleteAccount} onFreshStart={() => setFresh(true)} email={session.user.email} isAdmin={isAdmin} onOpenAdmin={() => setView('admin')} sub={sub} isPremium={isPremium} aiCalls={aiCalls} week={week} onUpgrade={(source) => openPremium(source || 'menu', week.inWeek ? 'week_ending' : week.offerEnds ? 'offer' : 'manual')} onManage={openPortal} rewards={rewards} showToast={showToast} initialScreen={settingScreen} onConsumeInitial={() => setSettingScreen(null)}
-        guest={guest} pendingEmail={pendingEmail} onSave={() => { setSaveOpen('you'); try { window.MTRACK && MTRACK('guest_save_view', { source: 'you' }); } catch (_) {} }} onLoginOther={() => setLeaveGuest(true)} onFounder={() => setFounderOpen(true)}
+        onFounder={() => setFounderOpen(true)}
         backTo={settingFrom} onReturn={() => { setSettingFrom(null); try { window.scrollTo(0, 0); } catch (_) {} _setView('goals'); }} />}
       {view === 'admin' && isAdmin && <AdminPanel onBack={() => setView('more')} adminEmail={session.user.email} update={update} />}
       {/* Hidden while a workout is being logged: the session player is a focused mode, so the tab
@@ -25335,12 +25264,6 @@ function App() {
         onKeep={() => { setRecapOpen(false); markRecapSeen(); openPremium('week_recap', 'offer'); }} />}
       {paywall && <Paywall week={week} reason={paywall.reason} feature={paywall.feature} buddy={db && db.buddy} buddyLabel={db ? buddyName(db) : null} onCheckout={startCheckout} onClose={() => setPaywall(null)} />}
       {feedbackOpen && <FeedbackSheet email={session.user.email} onClose={() => setFeedbackOpen(false)} />}
-      {saveOpen && guest && <SaveSheet reason={saveOpen} pending={pendingEmail} onClose={() => setSaveOpen(null)} onLogin={() => setLeaveGuest(true)} />}
-      {leaveGuest && <Sheet title="Your plan isn't saved" onClose={() => setLeaveGuest(false)} z={96}>
-        <div className="text-[15px] leading-snug" style={{ color: 'var(--text2)' }}>It lives on this phone only. If you log in to another account, this plan, your egg and anything you've logged here are gone for good.</div>
-        <Btn kind="accent" className="w-full" onClick={() => { setLeaveGuest(false); setSaveOpen('you'); }}>Save my plan first</Btn>
-        <Btn kind="ghost" className="w-full" onClick={leaveGuestForLogin}>Leave it and log in</Btn>
-      </Sheet>}
       {founderOpen && <Sheet title="Why I built Macrosaurus" onClose={() => setFounderOpen(false)} wide><FounderStory /></Sheet>}
       {inviteOpen && <InviteSheet rewards={rewards} onClose={() => setInviteOpen(false)} toast={showToast} />}
       {ghConsentOpen && <GoogleHealthDisclosure onClose={() => setGhConsentOpen(false)} onAgree={() => { setGhConsentOpen(false); try { window.MTRACK && MTRACK('gh_disclosure_agree'); } catch (_) {} ghConnect(); }} />}

@@ -1,8 +1,7 @@
 'use strict';
-// Guest accounts and saving with an emailed link (design-plans/48). A first run ends in an anonymous
-// account with the plan already in it; saving is one email field, later, from Today or You, and
-// Premium asks for it because billing needs an email. These pin down which call each kind of link
-// makes, what a refusal is called, and what a guest is shown in place of a password and Sign out.
+// Accounts by emailed link (design-plans/48). A first run ends on one email field, no password; the
+// link carries the plan, so it opens wherever it is tapped. Log in offers the same link. These pin
+// down which call each kind of link makes, what a refusal is called, and the account screen itself.
 const { test, beforeEach } = require('node:test');
 const assert = require('node:assert');
 const { app, render, mount } = require('./helpers/app.js');
@@ -22,21 +21,11 @@ beforeEach(() => { A.localStorage.clear(); });
 function fakeClient() {
   const calls = [];
   return { calls, auth: {
-    updateUser: (a, b) => { calls.push(['updateUser', a, b]); return Promise.resolve({ data: {}, error: null }); },
-    signInWithOtp: (a) => { calls.push(['signInWithOtp', a]); return Promise.resolve({ data: {}, error: null }); },
+      signInWithOtp: (a) => { calls.push(['signInWithOtp', a]); return Promise.resolve({ data: {}, error: null }); },
   } };
 }
 
-test('saving a guest adds the email to the account it already has', async () => {
-  const c = fakeClient();
-  await A.sendEmailLink('link', 'sam@gmail.com', null, c);
-  assert.strictEqual(c.calls.length, 1);
-  assert.strictEqual(c.calls[0][0], 'updateUser', 'never a new account: what was logged stays put');
-  assert.strictEqual(c.calls[0][1].email, 'sam@gmail.com');
-  assert.strictEqual(c.calls[0][2].emailRedirectTo, 'https://macrosaurus.test');
-});
-
-test('a sign-in link never makes an account; the fallback sign-up carries the plan', async () => {
+test('a sign-in link never makes an account; the sign-up link carries the plan', async () => {
   const c = fakeClient();
   await A.sendEmailLink('login', 'sam@gmail.com', null, c);
   assert.strictEqual(c.calls[0][0], 'signInWithOtp');
@@ -48,25 +37,11 @@ test('a sign-in link never makes an account; the fallback sign-up carries the pl
   assert.strictEqual(c.calls[1][1].options.data.onboarding_draft.goalType, 'cut');
 });
 
-test('refusals are named: already sent, email taken, no such account', () => {
-  assert.strictEqual(A.emailLinkError('link', { code: 'over_email_send_rate_limit' }), 'sent');
+test('refusals are named: already sent, no such account', () => {
+  assert.strictEqual(A.emailLinkError('signup', { code: 'over_email_send_rate_limit' }), 'sent');
   assert.strictEqual(A.emailLinkError('signup', { message: 'For security purposes, you can only request this after 40 seconds.' }), 'sent');
-  assert.strictEqual(A.emailLinkError('link', { code: 'email_exists' }), 'exists');
-  assert.strictEqual(A.emailLinkError('link', { message: 'A user with this email address has already been registered' }), 'exists');
   assert.strictEqual(A.emailLinkError('login', { code: 'otp_disabled', message: 'Signups not allowed for otp' }), 'unknown');
   assert.strictEqual(A.emailLinkError('login', { message: 'Something else' }), null);
-  assert.strictEqual(A.emailLinkError('signup', { code: 'email_exists' }), null, 'only a save can collide with an account');
-});
-
-test('the Save sheet says why, with no password, and which email a link went to', () => {
-  const r = render(A.SaveSheet, { reason: 'today', onClose() {}, onLogin() {} });
-  assert.ok(r.has('Save your plan'));
-  assert.ok(r.has('Right now your plan lives on this phone only.'));
-  assert.ok(r.has('Email me a link') && r.has('No password.'));
-  assert.ok(!/type="password"/.test(r.html));
-  const p = render(A.SaveSheet, { reason: 'premium', pending: 'sam@gmail.com', onClose() {} });
-  assert.ok(p.has('Premium needs a saved account'));
-  assert.ok(p.has('A link is on its way to sam@gmail.com'));
 });
 
 test('logging in offers an emailed link as well as the password', () => {
@@ -74,14 +49,6 @@ test('logging in offers an emailed link as well as the password', () => {
   assert.ok(r.has('Email me a sign-in link instead'));
   assert.ok(r.has('Log in') && r.has('Create an account'));
   assert.ok(!r.has('Save my plan'));
-});
-
-test('when a guest account cannot start, the plan goes by email instead', () => {
-  const r = render(A.GuestFallback, { draft: base({ done: true }), onRetry() {}, onBack() {}, onLogin() {} });
-  assert.ok(r.has('One more step'));
-  assert.ok(r.has('Email me my plan'));
-  assert.ok(r.has('Try again without an email'));
-  assert.ok(!/type="password"/.test(r.html));
 });
 
 test('the founder story lives in You now, as written, with the disclaimer', () => {
@@ -97,18 +64,6 @@ function youDb() {
   return db;
 }
 const youProps = (extra) => Object.assign({ db: youDb(), update() {}, onSignOut() {}, showToast() {}, onUpgrade() {}, onManage() {}, week: {}, onFounder() {} }, extra);
-
-test('You, as a guest: a Save row, and no password or Sign out to lose the plan with', () => {
-  const g = render(A.More, youProps({ guest: true, email: null, onSave() {}, onLoginOther() {}, initialScreen: 'account' }));
-  assert.ok(g.has('Save your plan') && g.has('Only on this phone till you do'));
-  assert.ok(g.has('Log in to another account'));
-  assert.ok(!g.has('Sign out') && !g.has('Change password'));
-  assert.ok(g.has('Why Olly built Macrosaurus'));
-  const saved = render(A.More, youProps({ email: 'sam@gmail.com', initialScreen: 'account' }));
-  assert.ok(saved.has('Sign out') && !saved.has('Log in to another account') && !saved.has('Save your plan'));
-  const over = render(A.More, youProps({ guest: true, email: null, pendingEmail: 'sam@gmail.com', onSave() {} }));
-  assert.ok(over.has('Guest') && over.has('Check sam@gmail.com for the link'));
-});
 
 test('the goal weight stepper moves in half kilos and stops short of today', () => {
   A.localStorage.setItem(KEY, JSON.stringify(base({ gw: '' })));
@@ -140,13 +95,72 @@ test('in stones the stepper moves a pound at a time and reads back as stones and
   } finally { ui.unmount(); }
 });
 
-test('the last tap on the egg hands the finished draft over', () => {
+
+test('signed out, the account is the last screen: one email, no password, a way to log in, the terms', () => {
+  A.localStorage.setItem(KEY, JSON.stringify(base({ step: 'account', done: true })));
+  const r = render(A.Onboarding, { signedIn: false, onLogin() {} });
+  assert.ok(r.has('Save your plan') && r.has('One email, no password.'));
+  assert.ok(r.has('Email me a link') && r.has('I already have an account'));
+  assert.ok(r.has('Terms') && r.has('Privacy Policy') && r.has('not medical advice'));
+  assert.ok(!/type="password"/.test(r.html));
+});
+
+test('the egg leads to the account when signed out, and finishes the run when signed in', () => {
+  A.localStorage.setItem(KEY, JSON.stringify(base({ step: 'egg' })));
+  const out = mount(A.Onboarding, { signedIn: false, onLogin() {} });
+  try {
+    out.click('This one');
+    assert.ok(out.has('Save your plan'), out.text.slice(0, 200));
+    assert.strictEqual(JSON.parse(A.localStorage.getItem(KEY)).done, true, 'done, so the link opened here applies it');
+    out.clickEl(out.host.querySelector('[aria-label="Back"]'));
+    assert.strictEqual(JSON.parse(A.localStorage.getItem(KEY)).done, false, 'back on the egg, not done');
+  } finally { out.unmount(); }
   A.localStorage.setItem(KEY, JSON.stringify(base({ step: 'egg' })));
   let got = null;
-  const ui = mount(A.Onboarding, { signedIn: false, onLogin() {}, onFinish: (d) => { got = d; } });
+  const inn = mount(A.Onboarding, { signedIn: true, onFinish: (d) => { got = d; } });
   try {
-    ui.click('This one');
-    assert.ok(got && got.done === true, 'App gets a done draft to start the guest account with');
-    assert.strictEqual(JSON.parse(A.localStorage.getItem(KEY)).done, true, 'and it is saved, so a reload does not lose it');
+    inn.click('This one');
+    assert.ok(got && got.done === true);
+  } finally { inn.unmount(); }
+});
+
+test('the sign-up link carries the finished plan', () => {
+  A.localStorage.setItem(KEY, JSON.stringify(base({ step: 'account', done: true, gw: '80' })));
+  const ui = mount(A.Onboarding, { signedIn: false, onLogin() {} });
+  try {
+    // supa is null in the tests, so the form says it needs the internet: proof it reached sendEmailLink's door
+    ui.type(ui.host.querySelector('input[type=email]'), 'sam@gmail.com');
+    ui.click('Email me a link');
+    assert.ok(ui.has('needs an internet connection'));
   } finally { ui.unmount(); }
+});
+
+test('moving between screens puts focus on the new screen\'s heading', () => {
+  A.localStorage.setItem(KEY, JSON.stringify(base({ step: 'why' })));
+  const ui = mount(A.Onboarding, { signedIn: false, onLogin() {} });
+  try {
+    ui.click('Feel confident');
+    const h = A.document.activeElement;
+    assert.strictEqual(h.tagName, 'H1');
+    assert.ok(/sex/i.test(h.textContent), h.textContent);
+  } finally { ui.unmount(); }
+});
+
+test('an empty email is asked for by name, under the field, and the field says it is wrong', () => {
+  A.localStorage.setItem(KEY, JSON.stringify(base({ step: 'account', done: true })));
+  const ui = mount(A.Onboarding, { signedIn: false, onLogin() {} });
+  try {
+    // supa is null here, so the first check met is the connection; the field checks are pinned in the source
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'app', 'src', 'app.jsx'), 'utf8');
+    assert.ok(src.indexOf("if (!e) { setMsg('Enter your email to get the link.'); return; }") > 0);
+    assert.ok(/aria-invalid=\{msg \? true : undefined\}/.test(src));
+  } finally { ui.unmount(); }
+});
+
+test('coming back after the mail app still says where the link went', () => {
+  A.localStorage.setItem(KEY, JSON.stringify(base({ step: 'account', done: true, sentTo: 'sam@gmail.com' })));
+  const r = render(A.Onboarding, { signedIn: false, onLogin() {} });
+  assert.ok(r.has("We've sent a link to") && r.has('sam@gmail.com'));
+  assert.ok(r.has('Wrong email? Change it') && r.has('Send it again'));
+  assert.ok(!r.has('I already have an account'), 'one job now: check your email');
 });

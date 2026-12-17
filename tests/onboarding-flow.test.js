@@ -22,19 +22,22 @@ const show = (draft, props) => { A.localStorage.setItem(KEY, JSON.stringify(draf
 
 beforeEach(() => { A.localStorage.clear(); });
 
-test('every goal walks the same ten screens: seven questions, the plan, the egg', () => {
-  same(A.onboardingSteps(), ['goal', 'why', 'sex', 'age', 'height', 'weight', 'activity', 'working', 'plan', 'egg']);
+test('every goal walks the same screens: seven questions, the plan, the egg, then the account', () => {
+  same(A.onboardingSteps(false).slice(-3), ['plan', 'egg', 'account']);
+  same(A.onboardingSteps(true), ['goal', 'why', 'sex', 'age', 'height', 'weight', 'activity', 'working', 'plan', 'egg']);
   same(A.onboardingPhases().map(p => p.l), ['Your goal', 'About you', 'Your plan']);
   // every screen is in exactly one phase
-  same(A.onboardingPhases().reduce((a, p) => a.concat(p.ids), []), A.onboardingSteps());
+  same(A.onboardingPhases().reduce((a, p) => a.concat(p.ids), []), A.onboardingSteps(false));
 });
 
 test('a draft left on a screen that no longer exists resumes on the plan, or at the goal', () => {
-  for (const old of ['fit', 'familiarity', 'target', 'pace', 'commit', 'notyet', 'remind', 'proof', 'premium', 'offer', 'account']) {
-    assert.strictEqual(A.onboardingResumeStep(base({ step: old })), 'plan', old);
+  for (const old of ['fit', 'familiarity', 'target', 'pace', 'commit', 'notyet', 'remind', 'proof', 'premium', 'offer']) {
+    assert.strictEqual(A.onboardingResumeStep(base({ step: old }), false), 'plan', old);
   }
-  assert.strictEqual(A.onboardingResumeStep(base({ step: 'fit', sex: null, activityLevel: null })), 'goal');
-  assert.strictEqual(A.onboardingResumeStep(base({ step: 'weight' })), 'weight');
+  assert.strictEqual(A.onboardingResumeStep(base({ step: 'account' }), false), 'account');
+  assert.strictEqual(A.onboardingResumeStep(base({ step: 'account' }), true), 'egg', 'signed in, there is no account screen');
+  assert.strictEqual(A.onboardingResumeStep(base({ step: 'fit', sex: null, activityLevel: null }), false), 'goal');
+  assert.strictEqual(A.onboardingResumeStep(base({ step: 'weight' }), false), 'weight');
   assert.ok(show(base({ step: 'premium' })).has('Your plan is ready'), 'opens on the plan, not a blank screen');
   assert.ok(show(base({ step: 'familiarity', goalType: null, sex: null, activityLevel: null })).has("What's your goal?"));
 });
@@ -157,13 +160,13 @@ test('holding weight has no goal weight and no pace on the plan', () => {
 });
 
 test('nothing is sold on the way in', () => {
-  for (const step of A.onboardingSteps()) {
+  for (const step of A.onboardingSteps(false)) {
     const t = show(base({ step })).text;
     assert.ok(!/£|Premium|free trial/i.test(t), step + ' mentions a price: ' + t.slice(0, 200));
   }
 });
 
-test('the egg is the last screen, and its button finishes the run', () => {
+test('the egg asks for no password', () => {
   const r = show(base({ step: 'egg' }));
   assert.ok(r.has('Choose your egg.') && r.has('This one'));
   assert.ok(!r.has('Save my plan') && !r.has('Password'));
