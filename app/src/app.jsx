@@ -34,11 +34,6 @@ const WHY_OPTIONS = [
   { v: 'health', l: 'My health', p: 'look after your health' },
 ];
 const WHY_PHRASE = WHY_OPTIONS.reduce((m, w) => { m[w.v] = w.p; return m; }, {});
-// Real users only, with written consent. Never invent or edit an entry. Shape:
-// { goal: 'cut' | 'gain' | 'maintain', quote, name, age, result }. Onboarding's proof screen shows the
-// entries for the person's goal under the founder's story, and hides itself for gain and maintain
-// while this list has nothing for them.
-const ONBOARDING_QUOTES = [];
 function withActivity(p) { const a = ACTIVITY.find(x => x.v === p.activityLevel) || ACTIVITY[2]; return Object.assign({}, p, { avgSteps: a.steps, gymSessionsPerWeek: a.gym }); }
 // Lean (fat-free) mass in kg when body fat is known, else bodyweight.
 function leanKg(p) { const f = E.fatFreeMassKg(p.weightKg, p.bodyFatPct); return (f != null && f > 0) ? f : p.weightKg; }
@@ -6181,12 +6176,10 @@ function SentToPanel({ email, onWrong, onResend, busy, msg }) {
     </div>
   );
 }
-// `save` is the last screen of first-run Onboarding: "Save your plan", a sign-up that carries the
-// onboarding `draft` along as user metadata, one password with Show, and "Log in instead". `onStart`
-// sends "Create an account" back to Onboarding rather than to a bare form.
-function Auth({ save, draft, onStart, initialMode } = {}) {
-  const [mode, setMode] = useState(save ? 'signup' : (initialMode || 'login'));
-  const [showPw, setShowPw] = useState(false);
+// Log in (password, or an emailed sign-in link), and the older password sign-up. `onStart` sends
+// "Create an account" to first-run Onboarding, which starts a guest account and needs no form.
+function Auth({ onStart, initialMode } = {}) {
+  const [mode, setMode] = useState(initialMode || 'login');
   const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [pw2, setPw2] = useState('');
   const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false); const [legal, setLegal] = useState(null);
   const [needsConfirm, setNeedsConfirm] = useState(false);
@@ -6224,14 +6217,12 @@ function Auth({ save, draft, onStart, initialMode } = {}) {
       // A likely typo stops sign-up once, with the fix one tap away. "Keep it" lets it through.
       if (email.trim().toLowerCase() !== keptEmail && emailTypo(email)) { setEmailDone(true); setMsg(''); return; }
       if (pw.length < 6) { setMsg('Use a password of at least 6 characters.'); return; }
-      if (!save && pw !== pw2) { setMsg('Those passwords do not match, please retype them.'); return; }
+      if (pw !== pw2) { setMsg('Those passwords do not match, please retype them.'); return; }
     }
     setBusy(true); setMsg('');
     try {
       if (mode === 'signup') {
-        // The onboarding draft rides along on the account, so the plan is found wherever the
-        // confirmation link is opened, even in a different browser from this one.
-        const r = await supa.auth.signUp({ email: email.trim(), password: pw, options: Object.assign({ emailRedirectTo: window.location.origin }, draft ? { data: { onboarding_draft: draft } } : null) });
+        const r = await supa.auth.signUp({ email: email.trim(), password: pw, options: { emailRedirectTo: window.location.origin } });
         if (r.error) throw r.error;
         // Supabase obfuscates "email already registered" as a success with no session and an empty
         // identities array (so signup can't be used to probe who has an account). Telling these users
@@ -6256,12 +6247,14 @@ function Auth({ save, draft, onStart, initialMode } = {}) {
     }
     setBusy(false);
   }
-  const pwField = save
-    ? <Field label="Password"><div className="relative"><input type={showPw ? 'text' : 'password'} autoComplete="new-password" className={inputCls} style={{ paddingRight: 72 }} value={pw} onChange={e => setPw(e.target.value)} onKeyDown={e => e.key === 'Enter' && submit()} placeholder="at least 6 characters" />
-        <button type="button" onClick={() => setShowPw(v => !v)} className="absolute right-1 top-0 bottom-0 px-3 text-[13px]" style={{ color: 'var(--link)', fontWeight: 600, minWidth: 44 }}>{showPw ? 'Hide' : 'Show'}</button></div></Field>
-    : <Field label="Password"><input type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} className={inputCls} value={pw} onChange={e => setPw(e.target.value)} onKeyDown={e => e.key === 'Enter' && submit()} placeholder="at least 6 characters" /></Field>;
+  const pwField = <Field label="Password"><input type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} className={inputCls} value={pw} onChange={e => setPw(e.target.value)} onKeyDown={e => e.key === 'Enter' && submit()} placeholder="at least 6 characters" /></Field>;
   const switchMode = (m) => { setMode(m); setMsg(''); setNeedsConfirm(false); setLoginFailed(false); setExisting(false); setSentTo(''); };
-  const form = (<>
+  const form = mode === 'magic' ? (<>
+        <h2 className="text-[20px] font-bold mb-1">Email me a sign-in link</h2>
+        <div className="text-[13px] mb-4 leading-snug" style={{ color: 'var(--muted)' }}>No password needed. Open the link on this phone.</div>
+        <EmailLinkForm mode="login" initialEmail={email} label="Send my link" />
+        <button onClick={() => switchMode('login')} className="w-full text-[13px] mt-3 text-center" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}><Icon.arrow_left width="16" /> Log in with a password</button>
+  </>) : (<>
         {mode === 'forgot' && <h2 className="text-[20px] font-bold mb-3">Reset your password</h2>}
         <div>
           {sentTo ? <SentToPanel email={sentTo} onWrong={startOver} onResend={resendConfirm} busy={busy} msg={msg} /> : <>
@@ -6271,15 +6264,15 @@ function Auth({ save, draft, onStart, initialMode } = {}) {
           {typo && <EmailTypoHint id="email-typo" typed={email.trim()} suggestion={typo}
             onUse={() => { setEmail(typo); setMsg(''); }} onKeep={() => setKeptEmail(email.trim().toLowerCase())} />}
           {mode !== 'forgot' && pwField}
-          {mode === 'signup' && !save && <Field label="Confirm password"><input type="password" autoComplete="new-password" className={inputCls} value={pw2} onChange={e => setPw2(e.target.value)} onKeyDown={e => e.key === 'Enter' && submit()} placeholder="type it again" /></Field>}
+          {mode === 'signup' && <Field label="Confirm password"><input type="password" autoComplete="new-password" className={inputCls} value={pw2} onChange={e => setPw2(e.target.value)} onKeyDown={e => e.key === 'Enter' && submit()} placeholder="type it again" /></Field>}
           {mode === 'forgot' && <div className="text-[12px] text-[var(--muted)] mb-3 leading-relaxed">Enter your account email and we'll send you a link to set a new password.</div>}
           {/* Purple, not gold. This is the one screen where the brand is the whole point, and the
               design spends the chrome colour on the button that gets you in. */}
-          <Btn kind="accent" className="w-full mt-1" onClick={submit}>{busy ? 'Please wait…' : (mode === 'signup' ? (save ? 'Save my plan' : 'Create account') : (mode === 'forgot' ? 'Send reset link' : 'Log in'))}</Btn>
-          {mode === 'login' && <button onClick={() => { setMode('forgot'); setMsg(''); setNeedsConfirm(false); setLoginFailed(false); setExisting(false); }} className={'w-full text-[12px] mt-3 text-center underline' + (loginFailed ? ' font-semibold' : '')} style={{ color: 'var(--link)' }}>{loginFailed ? 'Reset your password' : 'Forgot your password?'}</button>}
+          <Btn kind="accent" className="w-full mt-1" onClick={submit}>{busy ? 'Please wait…' : (mode === 'signup' ? 'Create account' : (mode === 'forgot' ? 'Send reset link' : 'Log in'))}</Btn>
+          {mode === 'login' && <button onClick={() => switchMode('magic')} className="w-full text-[15px] mt-2 text-center" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Email me a sign-in link instead</button>}
+          {mode === 'login' && <button onClick={() => { setMode('forgot'); setMsg(''); setNeedsConfirm(false); setLoginFailed(false); setExisting(false); }} className={'w-full text-[12px] mt-1 text-center underline' + (loginFailed ? ' font-semibold' : '')} style={{ color: 'var(--link)' }}>{loginFailed ? 'Reset your password' : 'Forgot your password?'}</button>}
           {msg && <div className="text-[12px] mt-3 text-center leading-relaxed" style={{ color: (existing || needsConfirm || loginFailed || mode === 'forgot') ? 'var(--header)' : 'var(--danger-ink)' }}>{msg}</div>}
           {needsConfirm && <button onClick={resendConfirm} disabled={busy} className="hit w-full text-[12px] mt-3 text-center underline" style={{ color: 'var(--header)' }}>Didn't get the email? Resend confirmation link</button>}
-          {save && mode !== 'forgot' && <button onClick={() => switchMode(mode === 'signup' ? 'login' : 'signup')} className="w-full text-[15px] mt-2 text-center" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>{mode === 'signup' ? 'Log in instead' : 'Create an account instead'}</button>}
           </>}
         </div>
         {mode === 'forgot' && <button onClick={() => { setMode('login'); setMsg(''); setNeedsConfirm(false); setLoginFailed(false); setExisting(false); }} className="w-full text-[12px] mt-4 text-center underline" style={{ color: 'var(--link)' }}><Icon.arrow_left width="16" /> Back to log in</button>}
@@ -6288,13 +6281,6 @@ function Auth({ save, draft, onStart, initialMode } = {}) {
           <button onClick={() => setLegal('terms')} className="underline" style={{ color: 'var(--header)' }}>Terms</button> and <button onClick={() => setLegal('privacy')} className="underline" style={{ color: 'var(--header)' }}>Privacy Policy</button>, and understand it is <button onClick={() => setLegal('health')} className="underline" style={{ color: 'var(--header)' }}>not medical advice</button>. Your data stays private to your account.
         </div>
   </>);
-  // Inside Onboarding: the title and one line, then the form. Onboarding draws the frame around it.
-  if (save) return (<div>
-    <h1 className="text-[24px] font-bold leading-tight mt-3">{mode === 'login' ? 'Log in to save your plan' : mode === 'forgot' ? 'Reset your password' : 'Save your plan'}</h1>
-    {mode !== 'forgot' && <div className="text-[15px] mt-1 mb-5 leading-snug" style={{ color: 'var(--muted)' }}>So it's here tomorrow, on any device. Your plan, egg and answers come with you.</div>}
-    {form}
-    {legal && <LegalDoc doc={legal} onClose={() => setLegal(null)} />}
-  </div>);
   return (
     <div className="theme-light min-h-screen flex flex-col" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
       {/* 35-reset: no bar on the way in. The egg and the name in pixel letters are the brand. */}
@@ -6307,7 +6293,7 @@ function Auth({ save, draft, onStart, initialMode } = {}) {
         </div>
         {/* Log in / Create an account as a pair of buttons at the top, per the design. New accounts
             start in Onboarding (goal first, account last), so "Create an account" goes there. */}
-        {mode !== 'forgot' && <div className="mb-4"><Seg value={mode} onChange={(m) => { if (m === 'signup' && onStart) { onStart(); return; } switchMode(m); }}
+        {mode !== 'forgot' && mode !== 'magic' && <div className="mb-4"><Seg value={mode} onChange={(m) => { if (m === 'signup' && onStart) { onStart(); return; } switchMode(m); }}
           options={[{ v: 'login', l: 'Log in' }, { v: 'signup', l: 'Create an account' }]} /></div>}
         {form}
       </div>
@@ -6315,6 +6301,143 @@ function Auth({ save, draft, onStart, initialMode } = {}) {
       {legal && <LegalDoc doc={legal} onClose={() => setLegal(null)} />}
     </div>
   );
+}
+
+/* SAVING WITH AN EMAILED LINK (design-plans/48). No password anywhere on the way in: a first run
+   starts as a guest, and saving is one email field whose link does the rest.
+   mode 'link':   a guest adds an email to the account it already has (updateUser), so everything
+                  logged so far stays exactly where it is.
+   mode 'login':  an existing account gets a sign-in link (never creates one).
+   mode 'signup': the fallback when a guest account cannot be started; the onboarding draft rides
+                  along as metadata, so the plan is found wherever the link is opened. */
+function sendEmailLink(mode, email, draft, client) {
+  const c = client || supa, redirect = window.location.origin;
+  if (mode === 'link') return c.auth.updateUser({ email: email }, { emailRedirectTo: redirect });
+  return c.auth.signInWithOtp({ email: email, options: Object.assign({ shouldCreateUser: mode === 'signup', emailRedirectTo: redirect }, draft ? { data: { onboarding_draft: draft } } : null) });
+}
+// What a refusal from sendEmailLink means, in words: 'sent' (a link is already on its way, so say
+// where), 'exists' (that email has an account of its own), 'unknown' (log in, and no account has
+// that email), or null (show the server's own message).
+function emailLinkError(mode, e) {
+  const m = (e && e.message) || ''; const code = (e && e.code) || '';
+  if (code === 'over_email_send_rate_limit' || /security purposes|rate limit/i.test(m)) return 'sent';
+  if (mode === 'link' && (code === 'email_exists' || /already (been )?registered|already exists|already in use/i.test(m))) return 'exists';
+  if (mode === 'login' && (code === 'otp_disabled' || /signups not allowed|user not found/i.test(m))) return 'unknown';
+  return null;
+}
+function EmailLinkForm({ mode, draft, initialEmail, label, onExists, onSent }) {
+  const [email, setEmail] = useState(initialEmail || '');
+  const [emailDone, setEmailDone] = useState(false);
+  const [kept, setKept] = useState('');            // an address the person said is right as typed
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [sentTo, setSentTo] = useState('');
+  const [exists, setExists] = useState(false);
+  const typo = emailDone && email.trim().toLowerCase() !== kept ? emailTypo(email) : null;
+  async function send() {
+    if (busy) return;
+    if (!supa) { setMsg('This needs an internet connection. Open the deployed site.'); return; }
+    const e = email.trim();
+    if (!emailLooksValid(e)) { setMsg('That email doesn\'t look complete. It should be like name@gmail.com.'); return; }
+    // A likely typo stops it once, with the fix one tap away. "No, it's right" lets it through.
+    if (e.toLowerCase() !== kept && emailTypo(e)) { setEmailDone(true); setMsg(''); return; }
+    setBusy(true); setMsg(''); setExists(false);
+    try {
+      const r = await sendEmailLink(mode, e, draft);
+      if (r && r.error) throw r.error;
+      setSentTo(e); if (onSent) onSent(e);
+      try { window.MTRACK && MTRACK('email_link_sent', { mode: mode }); } catch (_) {}
+    } catch (err) {
+      const k = emailLinkError(mode, err);
+      if (k === 'sent') { setSentTo(e); if (onSent) onSent(e); }
+      else if (k === 'exists') { setExists(true); setMsg('That email already has a Macrosaurus account.'); }
+      else if (k === 'unknown') setMsg('There\'s no account with that email. Check it, or start a new plan.');
+      else setMsg((err && err.message) || 'The link didn\'t send. Try again.');
+    }
+    setBusy(false);
+  }
+  if (sentTo) return (
+    <div className="text-center" role="status">
+      <div className="text-[13px]" style={{ color: 'var(--muted)' }}>We've sent a link to</div>
+      <div className="text-[17px] font-bold mt-1 mb-3 break-all">{sentTo}</div>
+      <div className="text-[13px] leading-relaxed mb-4" style={{ color: 'var(--text2)' }}>{mode === 'link'
+        ? 'Tap it to save your plan to this email. Carry on using the app meanwhile: nothing is lost.'
+        : mode === 'login' ? 'Tap it on this phone and you\'re in. It can take a minute.' : 'Tap it and your plan opens. It can take a minute.'} On Hotmail or Outlook, check Junk too.</div>
+      <Btn kind="ghost" className="w-full" onClick={() => { setSentTo(''); setMsg(''); setEmailDone(false); }}>Wrong email? Change it</Btn>
+      <button type="button" onClick={() => { setSentTo(''); send(); }} disabled={busy} className="w-full text-[13px] mt-2 text-center" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>{busy ? 'Sending…' : 'Didn’t get it? Send it again'}</button>
+    </div>);
+  return (<div>
+    <Field label="Email"><input type="email" inputMode="email" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={inputCls} value={email}
+      onChange={e => { setEmail(e.target.value); setEmailDone(false); setExists(false); }} onBlur={() => setEmailDone(true)} onKeyDown={e => e.key === 'Enter' && send()} placeholder="you@email.com"
+      aria-describedby={typo ? 'link-email-typo' : undefined} /></Field>
+    {typo && <EmailTypoHint id="link-email-typo" typed={email.trim()} suggestion={typo}
+      onUse={() => { setEmail(typo); setMsg(''); }} onKeep={() => setKept(email.trim().toLowerCase())} />}
+    <Btn kind="accent" className="w-full mt-1" onClick={send}>{busy ? 'Sending…' : (label || 'Email me a link')}</Btn>
+    {msg && <div className="text-[13px] mt-3 text-center leading-snug" role="alert" style={{ color: exists ? 'var(--text2)' : 'var(--danger-ink)' }}>{msg}</div>}
+    {exists && onExists && <>
+      <Btn kind="ghost" className="w-full mt-3" onClick={() => onExists(email.trim())}>Log in to that account instead</Btn>
+      <div className="text-[12px] mt-2 text-center leading-snug" style={{ color: 'var(--muted)' }}>The plan you made here won't come with you.</div>
+    </>}
+  </div>);
+}
+// The one place a guest saves (design-plans/48): opened from the row on Today, from You, and from
+// Premium, which needs a saved account to bill. `pending` is an email a link already went to.
+function SaveSheet({ reason, pending, onClose, onLogin }) {
+  const [sent, setSent] = useState(false);   // the form says where its own link went; no need to say it twice
+  return (
+    <Sheet title="Save your plan" onClose={onClose} z={95}>
+      <div>
+        <div className="text-[15px] leading-snug mb-4" style={{ color: 'var(--text2)' }}>{reason === 'premium'
+          ? 'Premium needs a saved account, so your subscription has somewhere to live. Add your email, tap the link, then come back to it.'
+          : 'Right now your plan lives on this phone only. Add your email and it\'s safe if you lose the phone or clear the browser, and you can log in anywhere.'}</div>
+        {pending && !sent && <div className="text-[13px] mb-4 px-3 py-2.5 leading-snug" style={{ background: 'var(--sunk)', boxShadow: 'inset 3px 0 0 var(--link)' }}>
+          A link is on its way to <b className="break-all">{pending}</b>. Tap it to finish, or send one to a different email below.</div>}
+        <EmailLinkForm mode="link" onExists={onLogin} onSent={() => setSent(true)} />
+        <div className="text-[12px] mt-4 text-center leading-snug" style={{ color: 'var(--muted)' }}>No password. We only use your email to sign you in.</div>
+      </div>
+    </Sheet>);
+}
+// When a guest account can't be started (anonymous sign-ins switched off, or no network to the auth
+// server), the plan is still one email away: the draft rides on the link and opens wherever it's tapped.
+function GuestFallback({ draft, onRetry, onBack, onLogin }) {
+  return (
+    <div className="fixed inset-0 z-[90] overflow-y-auto" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
+      <div className="max-w-sm mx-auto px-4 py-8 fade-in">
+        <button type="button" onClick={onBack} aria-label="Back to my plan" className="w-11 h-11 -ml-2 flex items-center justify-center" style={{ color: 'var(--link)' }}><Icon.arrow_left width="24" /></button>
+        <h1 className="text-[24px] font-bold leading-tight mt-2">One more step</h1>
+        <div className="text-[15px] mt-1 mb-5 leading-snug" style={{ color: 'var(--muted)' }}>We couldn't start your plan on this phone just now. Add your email and we'll send a link that opens it, egg and all. No password.</div>
+        <EmailLinkForm mode="signup" draft={draft} label="Email me my plan" />
+        <ObLink className="mt-3" onClick={onRetry}>Try again without an email</ObLink>
+        {onLogin && <ObLink onClick={onLogin}>I already have an account</ObLink>}
+      </div>
+    </div>);
+}
+// Why the app exists, in the founder's own words and photos. Moved out of first-run onboarding
+// (design-plans/48), where it stood between a person and their plan, to You.
+function FounderStory() {
+  return (
+    <figure>
+      {/* Two windows, each with its own nameplate and the scale reading under it. The photos are the
+         founder's own, unretouched, cropped from one picture (no banner or arrow baked in). */}
+      <div className="grid grid-cols-2 gap-3">
+        {[['Before', 'before', 99], ['After', 'after', 82]].map(([l, f, kg]) => (
+          <div key={f}>
+            <div className="relative" style={{ margin: 2, boxShadow: obRing('var(--border)', 2), background: 'var(--sunk)' }}>
+              <img src={'/img/founder-' + f + '.jpg'} width="298" height="528" alt={'Olly ' + l.toLowerCase() + ', at ' + kg + ' kg'}
+                className="w-full block object-cover" style={{ aspectRatio: '298 / 528' }} />
+              <span className="absolute num text-[11px] px-1.5 py-1" style={{ left: 6, top: 6, background: 'var(--card)', color: 'var(--link)', boxShadow: obRing('var(--border)', 2), lineHeight: 1 }}>{l}</span>
+            </div>
+            <div className="mt-2 flex items-baseline gap-1"><span className="num tnum text-[22px]" style={{ lineHeight: 1 }}>{kg}</span><span className="text-[13px]" style={{ color: 'var(--muted)' }}>kg</span></div>
+          </div>))}
+      </div>
+      {/* Olly says it himself, in the buddy's own dialogue box, the tail pointing up at "after". */}
+      <div className="ms-dbox" style={{ marginTop: 22 }}>
+        <svg className="ms-tail" style={{ left: 'calc(75% - 12px)' }} viewBox="0 0 12 7" aria-hidden="true"><path className="o" d="M5 0h2v1h1v1h1v1h1v1h1v1h1v2H0V5h1V4h1V3h1V2h1V1h1z" /><path className="i" d="M5 2h2v1h1v1h1v1h1v2H2V5h1V4h1V3h1z" /></svg>
+        <figcaption className="num text-[13px] mb-1.5" style={{ color: 'var(--link)' }}>Olly, founder</figcaption>
+        <blockquote className="text-[15px] leading-snug">“I went from 99 kg to 82 kg in about six months, with two kids, a busy job and keeping my social commitments. I built Macrosaurus along the way, testing it on myself to make sure it worked.”</blockquote>
+      </div>
+      <div className="text-[12px] mt-2" style={{ color: 'var(--muted)' }}>Olly made Macrosaurus. Results vary from person to person.</div>
+    </figure>);
 }
 
 const BF_BANDS = {
@@ -6549,22 +6672,21 @@ function Wizard({ initial, onDone, onCancel, buddy }) {
 }
 
 /* =====================================================================
-   FIRST-RUN ONBOARDING (design-plans/43-goal-first-onboarding.md)
+   FIRST-RUN ONBOARDING (design-plans/48-onboarding-overhaul)
    ===================================================================== */
-// Goal first, one question per screen, the plan before the price, the account last. It runs before
-// any account exists, so every answer lives in a local draft (and rides along on sign-up as user
-// metadata, so a confirmation link opened in another browser still finds it). App applies the
-// finished draft through saveProfile once a session and an empty profile are both there.
+// Seven questions, the plan (goal weight and pace set on it, in place, priced), the egg, then Today.
+// It runs before any account exists, so every answer lives in a local draft that survives a reload.
+// On the last tap App starts a guest account that carries the draft as user metadata, and applies it
+// through saveProfile once the session and an empty profile are both there. Saving the account to
+// an email is one row on Today, later: never a wall in front of the plan. Nothing is sold here.
 const ONBOARD_KEY = 'ms_onboarding_draft_v1';
-const ONBOARD_OFFER_KEY = 'ms_onboard_offer_at';   // the onboarding offer is shown once per device, ever
 const HAD_ACCOUNT_KEY = 'ms_had_account';          // this device has been signed in before: open on log in
 function loadOnboardingDraft() { try { const d = JSON.parse(localStorage.getItem(ONBOARD_KEY) || 'null'); return d && typeof d === 'object' ? d : null; } catch (_) { return null; } }
 function saveOnboardingDraft(d) { try { localStorage.setItem(ONBOARD_KEY, JSON.stringify(d)); } catch (_) {} }
 function clearOnboardingDraft() { try { localStorage.removeItem(ONBOARD_KEY); } catch (_) {} }
 function hadAccountHere() { try { return localStorage.getItem(HAD_ACCOUNT_KEY) === '1'; } catch (_) { return false; } }
-function onboardOfferSeenAt() { try { return localStorage.getItem(ONBOARD_OFFER_KEY) || null; } catch (_) { return null; } }
 const ONBOARD_DRAFT0 = {
-  v: 1, step: 'goal', goalType: null, why: null, newbie: null, sex: null, age: 30,
+  v: 1, step: 'goal', goalType: null, why: null, newbie: true, sex: null, age: 30,
   height_unit: 'cm', heightCm: '', ft: '', inch: '', weight_unit: 'st_lb', weightKg: '', st: '', lb: '',
   activityLevel: null, gw: '', gst: '', glb: '', rate: 0.5, notYet: false, committed: null,
   wantsReminders: false, species: 'doux', planPick: 'annual', planChoice: null, offerShownAt: null, done: false,
@@ -6580,30 +6702,25 @@ function onboardingForm(d) {
 function onboardingProfile(d) {
   return deriveProfile(onboardingForm(d), { st: d.st, lb: d.lb, ft: d.ft, inch: d.inch, gw: d.gw, gst: d.gst, glb: d.glb });
 }
-// The screens this draft walks, in order. Pure, so the tests can walk every path.
-// opts: { signedIn, push, offer } - push: reminders can be offered here; offer: the onboarding offer can be.
-function onboardingSteps(d, opts) {
-  const o = opts || {};
-  const s = ['goal', 'fit', 'why', 'familiarity', 'sex', 'age', 'height', 'weight', 'activity'];
-  if (d.goalType !== 'maintain') s.push('target', 'pace');
-  s.push('working', 'plan', 'commit');
-  if (d.notYet) s.push('notyet');
-  if (o.push) s.push('remind');
-  s.push('egg');
-  if (d.goalType === 'cut' || ONBOARDING_QUOTES.some(q => q.goal === d.goalType)) s.push('proof');
-  s.push('premium');
-  if (o.offer && d.offerShownAt) s.push('offer');
-  if (!o.signedIn) s.push('account');
-  return s;
+// The screens a first run walks, in order: the same for every goal, since goal weight and pace are
+// set on the plan screen, where their effect shows as they change.
+const ONBOARD_STEPS = ['goal', 'why', 'sex', 'age', 'height', 'weight', 'activity', 'working', 'plan', 'egg'];
+function onboardingSteps() { return ONBOARD_STEPS.slice(); }
+function onboardingPhases() { return OB_PHASES; }
+// A draft saved by the longer plan-43 flow may sit on a screen that no longer exists. Every one of
+// those came after the questions, so a draft with its answers in resumes on the plan; any other
+// starts at the goal, keeping what it had answered.
+function onboardingResumeStep(d) {
+  if (ONBOARD_STEPS.indexOf(d.step) >= 0) return d.step;
+  return d.goalType && d.sex && d.activityLevel ? 'plan' : 'goal';
 }
 const OB_PHASES = [
-  { l: 'Your goal', ids: ['goal', 'fit', 'why', 'familiarity'] },
-  { l: 'About you', ids: ['sex', 'age', 'height', 'weight', 'activity', 'target', 'pace'] },
-  { l: 'Your plan', ids: ['working', 'plan'] },
-  { l: 'Start', ids: ['commit', 'notyet', 'remind', 'egg', 'proof', 'premium', 'offer', 'account'] },
+  { l: 'Your goal', ids: ['goal', 'why'] },
+  { l: 'About you', ids: ['sex', 'age', 'height', 'weight', 'activity'] },
+  { l: 'Your plan', ids: ['working', 'plan', 'egg'] },
 ];
-// Four phase tracks, each filling within its phase, with the phase's name on the right. One segment
-// per screen read as a 19-field form; four named stretches read as a short walk.
+// Three phase tracks, each filling within its phase, with the phase's name on the right. One segment
+// per screen reads as a form; three named stretches read as a short walk.
 function OnboardMeter({ seq, id }) {
   const pi = Math.max(0, OB_PHASES.findIndex(p => p.ids.indexOf(id) >= 0));
   return (<div className="flex items-center gap-3 flex-1 min-w-0">
@@ -6619,26 +6736,24 @@ function ObLink({ children, onClick, className = '' }) {
   return <button type="button" onClick={onClick} className={'w-full text-[15px] text-center ' + className} style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>{children}</button>;
 }
 const obRing = (c, w) => `0 -${w}px 0 0 ${c}, 0 ${w}px 0 0 ${c}, -${w}px 0 0 0 ${c}, ${w}px 0 0 0 ${c}`;
-function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
+function Onboarding({ signedIn, onFinish, onLogin }) {
   const [d, setD] = useState(() => {
     const saved = loadOnboardingDraft();
-    return Object.assign({}, ONBOARD_DRAFT0, saved && saved.v === 1 ? saved : null, { done: false });
+    const n = Object.assign({}, ONBOARD_DRAFT0, saved && saved.v === 1 ? saved : null, { done: false });
+    n.step = onboardingResumeStep(n);
+    return n;
   });
-  const push = useMemo(() => pushSupported(), []);
-  const offerOk = !!offerEligible && !saleOn() && (!onboardOfferSeenAt() || onboardOfferSeenAt() === d.offerShownAt);
-  const seq = onboardingSteps(d, { signedIn, push, offer: offerOk });
+  const seq = ONBOARD_STEPS;
   const id = seq.indexOf(d.step) >= 0 ? d.step : seq[0];
   const idx = seq.indexOf(id);
   const set = (patch) => setD(p => { const n = Object.assign({}, p, patch); saveOnboardingDraft(n); return n; });
-  // Move on from this screen, writing whatever it answered. The next screen is read from the
-  // sequence the answer produces, so a choice that adds or drops a screen is followed straight away.
+  // Move on from this screen, writing whatever it answered. The last screen marks the draft done,
+  // and App applies a done draft as soon as there is an account to put it in.
   const next = (patch) => {
     const n = Object.assign({}, d, patch || {});
-    const s = onboardingSteps(n, { signedIn, push, offer: offerOk });
-    const at = s.indexOf(id);
-    if (at >= s.length - 1) { n.done = true; setD(n); saveOnboardingDraft(n); if (onFinish) onFinish(n); return; }
-    n.step = s[at + 1];
-    n.done = n.step === 'account';    // App applies a draft once it is done and an account exists
+    const at = seq.indexOf(id);
+    if (at >= seq.length - 1) { n.done = true; setD(n); saveOnboardingDraft(n); if (onFinish) onFinish(n); return; }
+    n.step = seq[at + 1]; n.done = false;
     setD(n); saveOnboardingDraft(n);
   };
   const back = () => {
@@ -6663,15 +6778,24 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
   const projected = projectGoal(profile, plan && plan.estimatedTDEE && d.goalType === 'cut' ? Math.max(0, Math.min(Math.abs(d.rate), (plan.estimatedTDEE - plan.kcal) * 7 / 7700)) : null);
   // A goal weight reads back as it was typed: 13 st 0 lb, not 13 st 0.1 lb from a round trip through kg.
   const goalLabel = d.weight_unit === 'st_lb' ? (+d.gst || 0) + ' st' + (+d.glb ? ' ' + +d.glb + ' lb' : '') : fmtWeight(profile.goalWeightKg, d.weight_unit);
+  // The goal weight is set on the plan with a stepper (an exact number in fixed steps): whole pounds
+  // in st/lb, half kilos in kg. A step that would cross today's weight, or go under 30 kg, is refused
+  // before it is made, with its button dimmed: never corrected after the fact.
+  const stLb = d.weight_unit === 'st_lb';
+  const goalTotal = stLb ? ((d.gst === '' && d.glb === '') ? null : (+d.gst || 0) * 14 + (+d.glb || 0)) : (d.gw === '' ? null : +d.gw);
+  const nowTotal = stLb ? profile.weightKg / 0.45359237 : profile.weightKg;
+  const goalStep = stLb ? 1 : 0.5;
+  const goalOk = (t) => t != null && (stLb ? t * 0.45359237 : t) >= 30 && (d.goalType === 'cut' ? t <= nowTotal - goalStep / 2 : t >= nowTotal + goalStep / 2);
+  const writeGoal = (t) => set(t == null ? { gw: '', gst: '', glb: '' } : stLb ? { gst: String(Math.floor(t / 14)), glb: String(t % 14), gw: '' } : { gw: String(t), gst: '', glb: '' });
+  const addGoal = () => { const f = d.goalType === 'cut' ? 0.9 : 1.05; writeGoal(stLb ? Math.round(nowTotal * f) : Math.round(nowTotal * f * 2) / 2); };
+  const nudgeGoal = (dir) => { const t = Math.round((goalTotal + dir * goalStep) * 2) / 2; if (goalOk(t)) writeGoal(t); };
 
   // Validation, named only once Continue has been pressed with something missing.
   const [tried, setTried] = useState(false);
   useEffect(() => setTried(false), [id]);
-  const gTyped = d.weight_unit === 'st_lb' ? !(d.gst === '' && d.glb === '') : d.gw !== '';
   const problem = id === 'age' ? (!(+d.age >= 13 && +d.age <= 100) && 'Enter an age from 13 to 100.')
     : id === 'height' ? (!(profile.heightCm >= 120 && profile.heightCm <= 230) && 'Enter your height to carry on.')
     : id === 'weight' ? (!(profile.weightKg >= 30 && profile.weightKg <= 300) && 'Enter your weight to carry on.')
-    : id === 'target' ? (gTyped && !profile.goalWeightKg && (d.goalType === 'cut' ? 'Pick a weight below where you are now, or skip this.' : 'Pick a weight above where you are now, or skip this.'))
     : null;
   const go = (patch) => { if (problem) { setTried(true); return; } next(patch); };
 
@@ -6686,7 +6810,6 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
     return () => ts.forEach(clearTimeout);
   }, [id]);
   const [maths, setMaths] = useState(false);
-  useTick(id === 'offer');
 
   const unitIn = (k, unit, label) => <div className="flex items-center gap-2 flex-1"><NumInput value={d[k]} onChange={e => set({ [k]: e.target.value })} aria-label={label} /><span className="text-[15px] shrink-0" style={{ color: 'var(--muted)' }}>{unit}</span></div>;
   const title = (t, line) => (<>
@@ -6706,8 +6829,7 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
 
   /* Two layouts. Question screens are a STAGE: the egg stands in the valley under an open sky that
      takes whatever room is left (and gives it up when the keyboard opens), asks in its dialogue box,
-     and the answer sits right under it, in thumb reach. Content screens (plan, founder, Premium,
-     account) are plain pages that start at the top. */
+     and the answer sits right under it, in thumb reach. The plan is a plain page from the top. */
   let body = null, stage = null, under = null, sky = null, footer = null;
   const ask = (text, emote, children) => (
     <Dialogue scene="valley" name="Your egg" emote={emote || '?'} text={text}
@@ -6728,21 +6850,9 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
         { key: 'maintain', label: 'Eat better, hold my weight', onClick: () => next({ goalType: 'maintain' }) },
       ]} />);
     if (!signedIn && onLogin) footer = <ObLink onClick={onLogin}>I already have an account</ObLink>;
-  } else if (id === 'fit') {
-    const line = { cut: "Good, that's what I'm for. I retune your calories every week from your weigh-ins.",
-      gain: "Good, that's what I'm for. I set your protein, then retune your calories every week from your weigh-ins.",
-      maintain: "Good, that's what I'm for. I find the calories that hold you steady and retune them from your weigh-ins." }[d.goalType] || '';
-    stage = ask(line, '♪');
-    footer = cont("Let's go");
   } else if (id === 'why') {
     stage = ask('Why does this matter to you? I’ll remind you of it on the hard days.', '?',
       <Menu items={WHY_OPTIONS.map(w => ({ key: w.v, label: w.l, onClick: () => next({ why: w.v }) }))} />);
-  } else if (id === 'familiarity') {
-    stage = ask('How well do you know macros?', '?',
-      <Menu items={[
-        { key: 'new', label: 'New to this', sub: 'teach me as I go', onClick: () => next({ newbie: true }) },
-        { key: 'old', label: "I've tracked before", sub: 'just the nudges', onClick: () => next({ newbie: false }) },
-      ]} />);
   } else if (id === 'sex') {
     stage = ask('What sex should I calculate for? It’s only used for the calorie maths.', '?',
       <Menu items={[{ key: 'male', label: 'Male', onClick: () => next({ sex: 'male' }) }, { key: 'female', label: 'Female', onClick: () => next({ sex: 'female' }) }]} />);
@@ -6779,24 +6889,6 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
         sub: k != null ? <span style={{ color: 'var(--text)' }}><span className="num tnum text-[15px]">{k}</span> <span style={{ color: 'var(--muted)' }}>kcal</span></span> : null,
       }; })} />);
     under = hint(d.goalType === 'maintain' ? 'Daily target to hold your weight.' : 'Daily target at a steady pace.');
-  } else if (id === 'target') {
-    const ph = d.goalType === 'cut' ? 'Below ' : 'Above ';
-    stage = ask('Got a goal weight in mind? It gives the plan a finish line.', '?');
-    under = (<>
-      <div className="mt-5">{d.weight_unit === 'kg' ? <div className="flex">{unitIn('gw', 'kg', 'Goal weight in kilograms')}</div> : <div className="flex gap-3">{unitIn('gst', 'st', 'Goal weight, stones')}{unitIn('glb', 'lb', 'Goal weight, pounds')}</div>}</div>
-      {profile.weightKg > 0 && hint(ph + 'your ' + fmtWeight(profile.weightKg, d.weight_unit) + ' today.')}
-      {err}</>);
-    footer = (<>{cont()}<ObLink className="mt-1" onClick={() => next({ gw: '', gst: '', glb: '' })}>Skip for now</ObLink></>);
-  } else if (id === 'pace') {
-    stage = ask('How fast? You can change it at any check-in.', '?');
-    under = (<>
-      <div className="mt-5"><Seg value={d.rate} onChange={v => set({ rate: v })} options={[[0.25, 'Gentle'], [0.5, 'Steady'], [0.75, 'Faster']].map(([r, l]) => {
-        const k = kcalFor({ rate: r });
-        return { v: r, l: <span className="flex flex-col items-center py-2 leading-tight"><span className="text-[15px]">{l}</span><span className="text-[12px] mt-0.5">{r} kg a week</span>{k != null && <span className="mt-1"><span className="num tnum text-[14px]">{k}</span> <span className="text-[12px]">kcal</span></span>}</span> };
-      })} /></div>
-      <div className="flex items-start gap-2 text-[13px] mt-3" style={{ color: 'var(--muted)' }}><span className="shrink-0 mt-px"><Icon.info width="16" /></span>Most people keep going longest on steady.</div>
-    </>);
-    footer = cont();
   } else if (id === 'working') {
     stage = ask('Give me a second. I’m building your plan.', '♪',
       <div className="space-y-3 pt-3 mt-3" style={{ borderTop: '1px solid var(--hairline)' }} aria-live="polite">{['Your maintenance calories', 'Protein to hold onto muscle', d.goalType === 'maintain' ? 'Calories that hold you steady' : 'Your weekly pace'].map((l, i) => (
@@ -6804,8 +6896,29 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
           <span className="w-6 h-6 flex items-center justify-center shrink-0" style={{ color: 'var(--good-ink)' }}>{ticks > i ? <Tick size={16} /> : <span className="w-2 h-2" style={{ background: 'var(--hairline-strong)' }} />}</span>{l}
         </div>))}</div>);
   } else if (id === 'plan') {
+    const paced = d.goalType !== 'maintain';
+    const stepBtn = (dir, label) => { const ok = goalTotal != null && goalOk(Math.round((goalTotal + dir * goalStep) * 2) / 2); return (
+      <button type="button" onClick={() => nudgeGoal(dir)} disabled={!ok} aria-label={label} className="pixel-btn w-11 h-11 text-[22px] flex items-center justify-center shrink-0"
+        style={{ background: 'var(--card)', color: 'var(--text)', fontWeight: 700, opacity: ok ? 1 : 0.4 }}>{dir < 0 ? '−' : '+'}</button>); };
     body = (<>{title('Your plan is ready', whyPhrase ? 'To ' + goalPhrase + ', because you want to ' + whyPhrase + '.' : 'To ' + goalPhrase + '.')}
       <div className="mt-5" />{planHero(false)}
+      {paced && <Section title="Goal weight" right={goalTotal != null ? { label: 'No goal weight', onClick: () => writeGoal(null) } : null}>
+        {goalTotal == null
+          ? <Row title="Add a goal weight" sub="It gives the plan a finish date" onClick={addGoal} chevron />
+          : <div className="flex items-center gap-3 px-4 py-2.5">
+              {stepBtn(-1, stLb ? 'One pound less' : 'Half a kilo less')}
+              <div className="flex-1 text-center" aria-live="polite"><div className="text-[20px] font-bold tnum">{goalLabel}</div>
+                <div className="text-[13px]" style={{ color: 'var(--muted)' }}>{stLb ? (+d.st || 0) + ' st' + (+d.lb ? ' ' + +d.lb + ' lb' : '') : fmtWeight(profile.weightKg, d.weight_unit)} today</div></div>
+              {stepBtn(1, stLb ? 'One pound more' : 'Half a kilo more')}
+            </div>}
+      </Section>}
+      {paced && <Section title="Pace">
+        <div className="px-3 py-3"><Seg value={d.rate} onChange={v => set({ rate: v })} options={[[0.25, 'Gentle'], [0.5, 'Steady'], [0.75, 'Faster']].map(([r, l]) => {
+          const k = kcalFor({ rate: r });
+          return { v: r, l: <span className="flex flex-col items-center py-2 leading-tight"><span className="text-[15px]">{l}</span><span className="text-[12px] mt-0.5">{r} kg a week</span>{k != null && <span className="mt-1"><span className="num tnum text-[14px]">{k}</span> <span className="text-[12px]">kcal</span></span>}</span> };
+        })} /></div>
+        <div className="flex items-start gap-2 text-[13px] px-4 pb-3" style={{ color: 'var(--muted)' }}><span className="shrink-0 mt-px"><Icon.info width="16" /></span>Most people keep going longest on steady. You can change it at any check-in.</div>
+      </Section>}
       <Section title="What happens next">
         <Row title="Today" sub="Log your first meal" />
         <Row title="Day 7" sub="Your first check-in. I retune your numbers" />
@@ -6817,102 +6930,11 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
         <div><b style={{ color: 'var(--text2)' }}>Protein:</b> {plan.protein_g} g, sized to hold onto muscle.</div>
         <div><b style={{ color: 'var(--text2)' }}>Carbs and fat:</b> a balanced split of the rest. You can change it any time.</div>
       </div>}</>);
-    footer = cont();
-  } else if (id === 'commit') {
-    stage = ask('Ready to commit to ' + goalPhrase + '?' + (whyPhrase ? ' You said you want to ' + whyPhrase + '.' : ''), '?',
-      <Menu items={[
-        { key: 'yes', label: "Yes, I'm in", onClick: () => next({ committed: 'yes', notYet: false }) },
-        { key: 'notyet', label: 'Not yet', onClick: () => next({ notYet: true }) },
-      ]} />);
-  } else if (id === 'notyet') {
-    stage = ask("No stress. Most people start before they feel ready. Let's just do today.", '♪',
-      <Menu items={[
-        { key: 'today', label: 'OK, just today', onClick: () => next({ committed: 'today' }) },
-        { key: 'yes', label: "Actually, I'm in", onClick: () => next({ committed: 'yes' }) },
-      ]} />);
-  } else if (id === 'remind') {
-    stage = ask("Want a nudge to stay on track? One a day, only if you haven't logged.", '!');
-    footer = (<>
-      <Btn kind="accent" className="w-full" onClick={() => {
-        let asked; try { asked = Notification.requestPermission(); } catch (_) { asked = null; }
-        Promise.resolve(asked).then(p => next({ wantsReminders: p === 'granted' }), () => next({ wantsReminders: false }));
-      }}>Turn on reminders</Btn>
-      <ObLink className="mt-1" onClick={() => next({ wantsReminders: false })}>Maybe later</ObLink>
-    </>);
+    footer = cont('Start my plan');
   } else if (id === 'egg') {
     stage = ask("Choose your egg. Nobody knows what's inside yet, not even me.", '?');
     under = <div className="mt-5"><EggGrid species={d.species} onPick={sp => set({ species: sp })} /></div>;
     footer = cont('This one');
-  } else if (id === 'proof') {
-    const quotes = ONBOARDING_QUOTES.filter(q => q.goal === d.goalType);
-    body = (<>{title(d.goalType === 'cut' ? 'Why I built Macrosaurus' : 'From people using it')}
-      {d.goalType === 'cut' && <figure className="mt-4">
-        {/* Two windows, each with its own nameplate and the scale reading under it. The photos are the
-           founder's own, unretouched, cropped from one picture (no banner or arrow baked in). */}
-        <div className="grid grid-cols-2 gap-3">
-          {[['Before', 'before', 99], ['After', 'after', 82]].map(([l, f, kg]) => (
-            <div key={f}>
-              <div className="relative" style={{ margin: 2, boxShadow: obRing('var(--border)', 2), background: 'var(--sunk)' }}>
-                <img src={'/img/founder-' + f + '.jpg'} width="298" height="528" alt={'Olly ' + l.toLowerCase() + ', at ' + kg + ' kg'}
-                  className="w-full block object-cover" style={{ aspectRatio: '298 / 528' }} />
-                <span className="absolute num text-[11px] px-1.5 py-1" style={{ left: 6, top: 6, background: 'var(--card)', color: 'var(--link)', boxShadow: obRing('var(--border)', 2), lineHeight: 1 }}>{l}</span>
-              </div>
-              <div className="mt-2 flex items-baseline gap-1"><span className="num tnum text-[22px]" style={{ lineHeight: 1 }}>{kg}</span><span className="text-[13px]" style={{ color: 'var(--muted)' }}>kg</span></div>
-            </div>))}
-        </div>
-        {/* Olly says it himself, in the buddy's own dialogue box, the tail pointing up at "after". */}
-        <div className="ms-dbox" style={{ marginTop: 22 }}>
-          <svg className="ms-tail" style={{ left: 'calc(75% - 12px)' }} viewBox="0 0 12 7" aria-hidden="true"><path className="o" d="M5 0h2v1h1v1h1v1h1v1h1v1h1v2H0V5h1V4h1V3h1V2h1V1h1z" /><path className="i" d="M5 2h2v1h1v1h1v1h1v2H2V5h1V4h1V3h1z" /></svg>
-          <figcaption className="num text-[13px] mb-1.5" style={{ color: 'var(--link)' }}>Olly, founder</figcaption>
-          <blockquote className="text-[15px] leading-snug">“I went from 99 kg to 82 kg in about six months, with two kids, a busy job and keeping my social commitments. I built Macrosaurus along the way, testing it on myself to make sure it worked.”</blockquote>
-        </div>
-        <div className="text-[12px] mt-2" style={{ color: 'var(--muted)' }}>Olly made Macrosaurus. Results vary from person to person.</div>
-      </figure>}
-      {quotes.length > 0 && <Section className="mt-5">{quotes.map((q, i) => <Row key={i} title={'“' + q.quote + '”'} sub={q.name + (q.age ? ', ' + q.age : '') + (q.result ? ' · ' + q.result : '')} />)}</Section>}
-    </>);
-    footer = cont();
-  } else if (id === 'premium') {
-    const annual = d.planPick !== 'monthly';
-    const pick = (v) => set({ planPick: v });
-    const slot = (v, t, sub, price, per) => { const on = (v === 'monthly') === !annual; return (
-      <button type="button" role="radio" aria-checked={on} onClick={() => pick(v)} className="w-full flex items-center gap-3 px-4 text-left"
-        style={{ minHeight: 64, margin: '3px 0', background: on ? 'var(--sunk)' : 'var(--card)', boxShadow: on ? obRing('var(--cursor)', 3) : obRing('var(--hairline-strong)', 2) }}>
-        <span className="w-2.5 shrink-0 flex" style={{ color: 'var(--cursor)' }}>{on && <Cursor />}</span>
-        <span className="flex-1 min-w-0"><span className="block text-[15px]" style={{ fontWeight: 700 }}>{t}</span>{sub && <span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{sub}</span>}</span>
-        <span className="text-right shrink-0"><span className="block text-[17px]" style={{ fontWeight: 700 }}>{price}</span><span className="block text-[12px]" style={{ color: 'var(--muted)' }}>{per}</span></span>
-      </button>); };
-    body = (<>{title('Start your plan to ' + goalPhrase, whyPhrase ? 'Because you want to ' + whyPhrase + '.' : null)}
-      <div className="mt-4" />{planHero(true)}
-      <div role="radiogroup" aria-label="Premium plan" className="space-y-2 mb-4">
-        {slot('annual', 'Yearly', '£3.33 a month · save 33%', PRICE_ANNUAL_LABEL, 'a year')}
-        {slot('monthly', 'Monthly', null, PRICE_MONTHLY_LABEL, 'a month')}
-      </div>
-      <Section>{PREMIUM_PERKS.slice(0, 2).map(p => <Row key={p.t} icon={<span style={{ color: 'var(--link)' }}><Tick size={16} /></span>} title={p.t} sub={p.d} />)}</Section>
-    </>);
-    footer = (<>
-      <Btn kind="accent" className="w-full" onClick={() => next({ planChoice: annual ? 'annual' : 'monthly' })}>Start Premium</Btn>
-      <div className="text-[12px] text-center mt-2" style={{ color: 'var(--muted)' }}>{'7 days free, then ' + (annual ? PRICE_ANNUAL_LABEL + ' a year' : PRICE_MONTHLY_LABEL + ' a month') + '. Cancel anytime in Settings.'}</div>
-      <ObLink onClick={() => {
-        if (offerOk && !d.offerShownAt) { const at = new Date().toISOString(); try { localStorage.setItem(ONBOARD_OFFER_KEY, at); } catch (_) {} try { window.MTRACK && MTRACK('onboarding_offer_view'); } catch (_) {} next({ offerShownAt: at, planChoice: null }); }
-        else next({ planChoice: 'free' });
-      }}>Continue with Free</ObLink>
-    </>);
-  } else if (id === 'offer') {
-    const until = Date.parse(d.offerShownAt) + OFFER_HOURS * 36e5;
-    stage = ask('Before you go: your first year’s ' + OFFER_PRICE_LABEL + ', not ' + PRICE_ANNUAL_LABEL + '. Only for the next 48 hours.', '!');
-    under = (<>
-      <Hero className="px-5 py-4 mt-5 mb-0">
-        <div className="flex items-baseline gap-3"><span className="text-[32px]" style={{ fontWeight: 700, lineHeight: 1 }}>{OFFER_PRICE_LABEL}</span><s className="text-[17px]" style={{ color: 'var(--muted)' }}>{PRICE_ANNUAL_LABEL}</s></div>
-        <div className="text-[15px] mt-1">Your first year</div>
-        <div className="text-[13px] mt-3" style={{ color: 'var(--muted)' }}><span className="tnum" style={{ color: 'var(--text)', fontWeight: 600 }}>{countdownLabel(until)}</span> left · Renews at {PRICE_ANNUAL_LABEL} a year after that.</div>
-      </Hero>
-    </>);
-    footer = (<>
-      <Btn kind="accent" className="w-full" onClick={() => next({ planChoice: 'offer' })}>{'Claim ' + OFFER_PRICE_LABEL + ' first year'}</Btn>
-      <ObLink className="mt-1" onClick={() => next({ planChoice: 'free' })}>No thanks, start free</ObLink>
-    </>);
-  } else if (id === 'account') {
-    body = <Auth save draft={d} />;
   }
 
   const canBack = idx > 0 && id !== 'working';
@@ -14725,7 +14747,7 @@ function PromptRow({ title, sub, action, onAction, tone = 'accent', onDismiss })
   </div>);
 }
 
-function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickAdd, showToast, onOpenRecipe, onOpenFridge, onOpenPlay, onTalk, isPremium, aiCalls, premWeek }) {
+function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickAdd, showToast, onOpenRecipe, onOpenFridge, onOpenPlay, onTalk, isPremium, aiCalls, premWeek, guest, pendingEmail, onSave }) {
   const [mode, setMode] = useState('remaining'); // Left/Eaten lens on the hero macro card
   const [showCarry, setShowCarry] = useState(false);
   const [readyOpen, setReadyOpen] = useState(false); // the buddy's full morning-read sheet, opened from the habitat
@@ -14897,7 +14919,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
   const hatchTasks = [
     // Creating the account IS the first task, banked before they do anything, so the very first
     // screen a new user sees reads 1/5 rather than 0/4. Nobody should meet this app on a zero.
-    { k: 'account', label: 'Created your account', done: true, go: null },
+    { k: 'account', label: 'Made your plan', done: true, go: null },
     { k: 'meal', label: 'Log a meal', done: (db.log_entries || []).length > 0, go: () => onQuickAdd(false) },
     { k: 'ai', label: 'Log with a scan, photo or recipe', done: !!staples.ai || anotherWay, go: () => onQuickAdd(false) },
     { k: 'protein', label: 'Hit your protein target', done: !!staples.protein || proteinToday, go: () => onQuickAdd(false) },
@@ -15145,6 +15167,9 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
       {hatching && <HatchCelebration buddy={db.buddy} suggestedName={randomBuddyName(db.game_salt)} onDone={(nm) => { setHatching(false); update(d => { d.buddy = d.buddy || { stage: 0 }; d.buddy.name = nm; d.buddy.hatched = true; d.buddy.stageSeen = Math.max(d.buddy.stageSeen || 0, d.buddy.stage || 0); d.onboarding = d.onboarding || {}; d.onboarding.hatched = true; }); if (showToast) showToast(nm + ' hatched! Keep logging to help it grow.'); }} />}
       {milestone && !hatching && <MilestoneCelebration db={db} milestone={milestone} etaText={milestoneEta} showToast={showToast} onClose={() => markMiles(milestone.coveredKeys)} onMaintain={milestone.kind === 'reached' ? () => { markMiles(milestone.coveredKeys); setView('goals'); } : null} />}
       {grewTo != null && !hatching && !milestone && <StageUpCelebration db={db} stage={grewTo} onClose={markGrown} />}
+      {/* A guest's one way to keep the plan (design-plans/48): one row, never a wall, and gone once saved. */}
+      {guest && onSave && <Section><Row icon={<Icon.lock width="24" />} title="Save your plan"
+        sub={pendingEmail ? 'Check ' + pendingEmail + ' for the link' : 'Only on this phone till you do'} onClick={onSave} chevron /></Section>}
       <OnboardingChecklist db={db} update={update} onLog={() => onQuickAdd(false)} onOpenDex={onOpenPlay} />
       {!isPremium && (!DEMO || new URLSearchParams(window.location.search).has('sale')) && <SaleCard />}
       {(() => {
@@ -20759,7 +20784,7 @@ function PremiumHero({ onUpgrade, freeLeft }) {
     </Hero>
   );
 }
-function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, onFreshStart, email, isAdmin, onOpenAdmin, sub, isPremium, aiCalls, onUpgrade, onManage, rewards, showToast, initialScreen, onConsumeInitial, onOpenProgress, backTo, onReturn , week}) {
+function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, onFreshStart, email, isAdmin, onOpenAdmin, sub, isPremium, aiCalls, onUpgrade, onManage, rewards, showToast, initialScreen, onConsumeInitial, onOpenProgress, backTo, onReturn , week, guest, pendingEmail, onSave, onLoginOther, onFounder}) {
   const [screen, setScreen] = useState(initialScreen || null); // the open settings subscreen, or null for the overview
   // Consumed once, so arriving here later by the normal route lands on the overview.
   useEffect(() => { if (initialScreen && onConsumeInitial) onConsumeInitial(); }, []);
@@ -20811,7 +20836,9 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
   // the legal pages and the danger zone. It used to be a second tab of the same page.
   SCREENS.account = () => <SubScreen title="Account" onBack={() => setScreen(null)} backLabel="You">
     <Section>
-      <Row icon={<Icon.user width="24" />} title={<span className="break-all">{email || 'your account'}</span>} sub="Signed in" />
+      {guest
+        ? <Row icon={<Icon.lock width="24" />} title="Save your plan" sub={pendingEmail ? 'Check ' + pendingEmail + ' for the link' : 'Only on this phone till you do'} onClick={onSave} chevron />
+        : <Row icon={<Icon.user width="24" />} title={<span className="break-all">{email || 'your account'}</span>} sub="Signed in" />}
     </Section>
     <SettingsGroup title={isPremium ? 'Premium' : 'Free plan'}>
       {weekOnly
@@ -20830,15 +20857,18 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
     <SettingsGroup title="Your account">
       {isAdmin && <MenuRow icon={<Icon.lock width="24" />} label="Admin panel" desc="Manage users, AI limits and support" onClick={onOpenAdmin} />}
       <InstallMenuRow />
-      <ChangePassword email={email} />
+      {!guest && <ChangePassword email={email} />}
       <MenuRow icon={<Icon.play width="24" />} label="Replay the intro tour" desc="How Macrosaurus adapts your plan, logging and check-ins" onClick={() => setGuide(true)} />
     </SettingsGroup>
     <SettingsGroup title="Your data">
       <MenuRow icon={<Icon.share width="24" />} label="Export my data" desc="A JSON file of everything" onClick={exportData} />
-      <MenuRow icon={<Icon.arrow_left width="24" />} label="Sign out" onClick={onSignOut} />
+      {guest
+        ? <MenuRow icon={<Icon.arrow_left width="24" />} label="Log in to another account" desc="This plan isn't saved yet" onClick={onLoginOther} />
+        : <MenuRow icon={<Icon.arrow_left width="24" />} label="Sign out" onClick={onSignOut} />}
     </SettingsGroup>
     <SettingsGroup title="Help & legal">
       <MenuRow icon={<Icon.chat width="24" />} label="Send feedback or get help" desc="Report a bug or request a feature" onClick={() => setFeedback(true)} />
+      {onFounder && <MenuRow icon={<Icon.egg width="24" />} label="Why Olly built Macrosaurus" desc="99 kg to 82 kg, testing it on himself" onClick={onFounder} />}
       <MenuRow icon={<Icon.book width="24" />} label="Privacy Policy" desc="What we collect and your rights" onClick={() => setLegal('privacy')} />
       <MenuRow icon={<Icon.book width="24" />} label="Terms of Use" desc="The rules for using Macrosaurus" onClick={() => setLegal('terms')} />
       <MenuRow icon={<Icon.heart_full width="24" />} label="Health disclaimer" desc="Macrosaurus is not medical advice" onClick={() => setLegal('health')} />
@@ -20881,7 +20911,8 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
       <PageBar context="Your profile & settings" />
       {!isPremium && <PremiumHero onUpgrade={() => onUpgrade('you_hero')} freeLeft={freeLeft} />}
       <Section menu title="Account">
-        <Row icon={<Icon.user width="24" />} menuKey="account" title={<span className="break-all">{email || 'Your account'}</span>} sub={planLine} onClick={() => setScreen('account')} aria-label="Account" />
+        <Row icon={<Icon.user width="24" />} menuKey="account" title={<span className="break-all">{email || (guest ? 'Guest' : 'Your account')}</span>} sub={planLine} onClick={() => setScreen('account')} aria-label="Account" />
+        {guest && <Row icon={<Icon.lock width="24" />} title="Save your plan" sub={pendingEmail ? 'Check ' + pendingEmail + ' for the link' : 'Only on this phone till you do'} onClick={onSave} chevron />}
       </Section>
       <SettingsOverview db={db} update={update} onOpen={setScreen} onFreshStart={onFreshStart} onOpenProgress={onOpenProgress} />
       {overlays}
@@ -22524,7 +22555,7 @@ function OnboardingChecklist({ db, update, onLog, onOpenDex }) {
   const todayProtein = sumMacros(entriesOn(db, today)).protein;
   const items = [
     // Banked before they lift a finger, so the card opens above zero (see hatchTasks).
-    { k: 'account', label: 'Created your account', done: true, go: null },
+    { k: 'account', label: 'Made your plan', done: true, go: null },
     { k: 'meal', label: 'Log your first meal', done: db.log_entries.length > 0, go: onLog },
     { k: 'ai', label: 'Log with a scan, photo or recipe', done: !!(ob.staples && ob.staples.ai) || db.log_entries.some(e => ['ai_estimate', 'label', 'off', 'community', 'recipe'].indexOf(e.source) >= 0), go: onLog },
     { k: 'protein', label: 'Hit your protein target', done: !!(ob.staples && ob.staples.protein) || (proteinTgt > 0 && todayProtein >= proteinTgt), go: onLog },
@@ -24235,6 +24266,10 @@ function App() {
   // stays consistent.
   if (SPRITE_LAB) return <SpriteLab />;
   const [session, setSession] = useState(undefined);
+  // A guest is an anonymous account (design-plans/48). `pendingEmail` is one a save link went to and
+  // hasn't been tapped yet.
+  const guest = !!(session && session.user && session.user.is_anonymous);
+  const pendingEmail = (guest && session.user.new_email) || null;
   const [db, setDb] = useState(null);
   // `?demo&live` seeds a session already running and points t.open back at it, but t.open only
   // routes WITHIN the Train tab, so without this the app still opens on Today and the running
@@ -24282,6 +24317,12 @@ function App() {
   const [subKnown, setSubKnown] = useState(false);
   const [trial, setTrial] = useState(null);       // premium_trials row: the free Premium week, or null
   const [authMode, setAuthMode] = useState(null);  // signed out: null = first-run Onboarding (or log in, on a device that has had an account)
+  // Guest accounts (design-plans/48): a first run ends in an anonymous Supabase account, saved to an
+  // email later from one row. `guestStart` is 'busy' while one is being made, 'failed' if it couldn't be.
+  const [guestStart, setGuestStart] = useState(null);
+  const [saveOpen, setSaveOpen] = useState(null);  // 'today' | 'you' | 'premium' while the Save sheet is open
+  const [leaveGuest, setLeaveGuest] = useState(false); // the "your plan isn't saved" sheet before a guest logs in elsewhere
+  const [founderOpen, setFounderOpen] = useState(false);
   const [onboardOfferAt, setOnboardOfferAt] = useState(null); // onboarding_offers.opened_at: the 48 hours offered at the end of onboarding
   const [tastes, setTastes] = useState([]);       // features whose one free taste is used up
   const [aiCalls, setAiCalls] = useState(0);      // AI actions used this month (for the free-tier meter)
@@ -24555,6 +24596,9 @@ function App() {
   // Start a subscription Checkout, or open the Stripe billing portal. Both return a hosted URL we
   // redirect to; the secret key never touches the client.
   async function startCheckout(plan) {
+    // Billing needs an email to put the subscription against, so a guest saves first. Premium waits
+    // in the paywall, where they left it.
+    if (guest) { setPaywall(null); setSaveOpen('premium'); try { window.MTRACK && MTRACK('guest_save_view', { source: 'premium' }); } catch (_) {} return; }
     const price = saleOn() ? 'sale' : (week.offerEnds ? (week.winback ? 'winback' : 'offer') : 'list');
     const ctx = { plan: plan, source: paywallSrc.current || 'unknown', reason: paywall && paywall.reason, price: plan === 'annual' ? price : 'list', in_week: week.inWeek };
     window.MTRACK && MTRACK('checkout_start', ctx);
@@ -24868,7 +24912,9 @@ function App() {
   function applyOnboarding(dr) {
     if (!dr || obApplied.current) return;
     obApplied.current = true;
-    const prof = Object.assign(onboardingProfile(dr), { newToTracking: !!dr.newbie, lessonState: { seen: [], lastAck: null }, why: dr.why || null });
+    // A draft from before design-plans/48 answered "know macros"; a newer one assumes new, and the
+    // first lessons step aside by themselves once someone logs like a regular.
+    const prof = Object.assign(onboardingProfile(dr), { newToTracking: dr.newbie !== false, lessonState: { seen: [], lastAck: null }, why: dr.why || null });
     update(d => {
       d.buddy = d.buddy || { stage: 0 };
       d.buddy.species = dr.species || 'doux'; d.buddy.palette = d.buddy.palette || 'female'; d.buddy.hatched = false;
@@ -24878,7 +24924,7 @@ function App() {
     });
     saveProfile(prof, true);
     clearOnboardingDraft();
-    try { window.MTRACK && MTRACK('onboarding_complete', { planChoice: dr.planChoice || 'free', committed: dr.committed || null, goal: dr.goalType, why: dr.why || null }); } catch (_) {}
+    try { window.MTRACK && MTRACK('onboarding_complete', { planChoice: dr.planChoice || 'free', committed: dr.committed || null, goal: dr.goalType, why: dr.why || null, guest: !!guest, goalWeight: !!dr.gw || !!dr.gst || !!dr.glb, rate: dr.rate }); } catch (_) {}
     if (DEMO) { if (dr.planChoice && dr.planChoice !== 'free') showToast('Demo: checkout is skipped.'); return; }
     if (supa && session && session.user && session.user.user_metadata && session.user.user_metadata.onboarding_draft) {
       supa.auth.updateUser({ data: { onboarding_draft: null } }).then(() => {}, () => {});
@@ -25052,6 +25098,23 @@ function App() {
     showToast('Saved ' + recipe.title + ' as a meal you can quick-log');
   }
   async function signOut() { if (supa) await supa.auth.signOut(); setDb(null); setView('dashboard'); }
+  // A finished first run, signed out: start a guest account that carries the draft, so the plan is
+  // there on the next screen with nothing to fill in. If that fails, the draft goes by email instead.
+  async function startGuest(dr) {
+    if (!supa) { setGuestStart('failed'); return; }
+    setGuestStart('busy');
+    try {
+      const r = await supa.auth.signInAnonymously({ options: { data: { onboarding_draft: dr } } });
+      if (r.error || !r.data || !r.data.session) throw r.error || new Error('No session');
+      setSession(r.data.session); setGuestStart(null);
+      try { window.MTRACK && MTRACK('guest_start'); } catch (_) {}
+    } catch (e) {
+      setGuestStart('failed');
+      try { window.MTRACK && MTRACK('guest_start_failed', { message: String((e && (e.code || e.message)) || '') }); } catch (_) {}
+    }
+  }
+  // A guest logging in to another account leaves this one behind for good, so it's said first.
+  async function leaveGuestForLogin() { setLeaveGuest(false); setSaveOpen(null); await signOut(); setAuthMode('login'); }
   /* Reset, itemised (ResetScreen). `keep` says which groups survive, exactly as a fresh start does,
      and the surgery is Store.freshStart for both: one code path, one field list, one watermark the
      merge understands. That last part is the point. The old reset handed back defaultState under a
@@ -25120,7 +25183,7 @@ function App() {
   }
 
   // The finished onboarding draft waiting for this account, if any: this device's, or the one that
-  // rode along on sign-up (a confirmation link opened in another browser).
+  // rode along on the account (the guest's own, or a sign-up link opened in another browser).
   const pendingDraft = (() => {
     if (!session || !db || (db.profile && db.profile.weightKg != null)) return null;
     const local = loadOnboardingDraft();
@@ -25130,13 +25193,35 @@ function App() {
   })();
   useEffect(() => { if (pendingDraft) applyOnboarding(pendingDraft); }, [!!pendingDraft]);
   useEffect(() => { if (session && !DEMO) { try { localStorage.setItem(HAD_ACCOUNT_KEY, '1'); } catch (_) {} } }, [!!session]);
+  // Guest to saved: the email link was tapped. Said once, with the address it saved to.
+  const wasGuest = useRef(null);
+  useEffect(() => {
+    if (!session) { wasGuest.current = null; return; }
+    if (wasGuest.current === true && !guest) {
+      setSaveOpen(null);
+      showToast('Saved. Your plan is on ' + (session.user.email || 'your email') + '.');
+      try { window.MTRACK && MTRACK('guest_saved'); } catch (_) {}
+    }
+    wasGuest.current = guest;
+  }, [session && session.user && session.user.id, guest]);
+  // The link is usually tapped in the mail app, which opens another tab. Coming back to this one,
+  // ask the server whether the email went through, rather than waiting an hour for the token.
+  useEffect(() => {
+    if (!guest || !pendingEmail || !supa) return;
+    const onVisible = () => { if (document.visibilityState === 'visible') supa.auth.refreshSession().catch(() => {}); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [guest, pendingEmail]);
   if (session === undefined) return <Loading text="Waking the Macrosaurus…" />;
   if (recovering) return <ResetPassword onDone={() => setRecovering(false)} />;
   // Signed out: a device that has never had an account starts on the goal, not a sign-in form
   // (design-plans/43). One that has, or anyone who taps "I already have an account", gets log in.
   if (!session) {
     if (authMode === 'login' || (authMode == null && hadAccountHere())) return <Auth initialMode="login" onStart={() => setAuthMode('onboard')} />;
-    return <Onboarding signedIn={false} offerEligible onLogin={() => setAuthMode('login')} />;
+    if (guestStart === 'busy') return <Loading text="Hatching your plan…" />;
+    const finished = loadOnboardingDraft();
+    if (guestStart === 'failed' && finished && finished.done) return <GuestFallback draft={finished} onRetry={() => startGuest(finished)} onBack={() => setGuestStart(null)} onLogin={() => { setGuestStart(null); setAuthMode('login'); }} />;
+    return <Onboarding signedIn={false} onFinish={startGuest} onLogin={() => setAuthMode('login')} />;
   }
   if (!db) return <Loading text="Digging up your data…" />;
   // Two ways in. "Full setup & recalculate" from Body details is optional and cancellable: nothing has
@@ -25149,13 +25234,11 @@ function App() {
   if (fresh || needsSetup) return <Wizard initial={db.profile}
     onCancel={needsSetup ? null : () => setFresh(false)}
     onDone={(pr) => { saveProfile(pr, false, { syncWeighIn: needsSetup }); if (needsSetup) showToast('Fresh start. Your plan is set from today.'); }} />;
-  // First run with an account and no plan yet: goal-first Onboarding (design-plans/43), which ends
-  // here without its account screen. Keyed off a real essential (weight), not the profile existing.
+  // First run with an account and no plan yet: the same Onboarding (design-plans/48), ending here. Keyed off a real essential (weight), not the profile existing.
   // A draft finished before signing up is applied by the effect above; this holds the screen till then.
   if (!db.profile || db.profile.weightKg == null) {
     if (pendingDraft) return <Loading text="Saving your plan…" />;
-    const created = Date.parse((session.user && session.user.created_at) || '') || 0;
-    return <Onboarding signedIn offerEligible={DEMO || Date.now() - created < 864e5} onFinish={applyOnboarding} />;
+    return <Onboarding signedIn onFinish={applyOnboarding} />;
   }
   // Founding-member buddy upgrade: established accounts that predate pick-your-egg get a one-time
   // celebratory re-hatch (brag + thank-you + choose an egg), keeping their streak/stage/history. It's
@@ -25195,7 +25278,7 @@ function App() {
           <button onClick={() => window.location.reload()} className="pixel-btn px-3 py-2 text-[11px] shrink-0" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}>Reload</button>
         </div>
       </div>}
-      {view === 'dashboard' && <Dashboard db={db} update={update} onCheckIn={() => setCheckingIn(true)} onReview={() => setCheckingIn('review')} onWeigh={(k) => setWeighing(k === 'resume' ? 'resume' : true)} setView={setView} onQuickAdd={(opt) => setAdding({ date: Store.todayISO(), mealId: meals[0].id, alc: opt === true, scan: !!(opt && opt.scan), describe: !!(opt && opt.describe) })} showToast={showToast} onOpenRecipe={(id) => { setOpenRecipeId(id); setView('recipes'); }} onOpenFridge={() => { setOpenFridge(true); setView('recipes'); }} onOpenPlay={() => setDexOpen(true)} onTalk={() => setTalking(true)} isPremium={isPremium} aiCalls={aiCalls} premWeek={week} />}
+      {view === 'dashboard' && <Dashboard db={db} update={update} onCheckIn={() => setCheckingIn(true)} onReview={() => setCheckingIn('review')} onWeigh={(k) => setWeighing(k === 'resume' ? 'resume' : true)} setView={setView} onQuickAdd={(opt) => setAdding({ date: Store.todayISO(), mealId: meals[0].id, alc: opt === true, scan: !!(opt && opt.scan), describe: !!(opt && opt.describe) })} showToast={showToast} onOpenRecipe={(id) => { setOpenRecipeId(id); setView('recipes'); }} onOpenFridge={() => { setOpenFridge(true); setView('recipes'); }} onOpenPlay={() => setDexOpen(true)} onTalk={() => setTalking(true)} isPremium={isPremium} aiCalls={aiCalls} premWeek={week} guest={guest} pendingEmail={pendingEmail} onSave={() => { setSaveOpen('today'); try { window.MTRACK && MTRACK('guest_save_view', { source: 'today' }); } catch (_) {} }} />}
       {view === 'foodlog' && <FoodLog db={db} update={update} openLog={setAdding} showToast={showToast} onSwitch={(v) => setView(v === 'recipes' ? 'recipes' : 'foodlog')} />}
       {view === 'recipes' && <Recipes onSwitch={(v) => setView(v === 'recipes' ? 'recipes' : 'foodlog')} db={db} update={update} showToast={showToast} importUrl={recipeImport} onConsumeImport={() => setRecipeImport(null)} openRecipeId={openRecipeId} onConsumeOpen={() => setOpenRecipeId(null)} openFridge={openFridge} onConsumeFridge={() => setOpenFridge(false)} onLogRecipe={(mealId, recipe, mode, portion) => logRecipeServing(Store.todayISO(), mealId, recipe, mode, portion)} onLogOn={(date, recipe, portion) => logRecipeServing(date, mealsForDay(db, date)[0].id, recipe, 'single', portion)} onSaveMeal={saveRecipeAsMeal} isPremium={isPremium} />}
       {view === 'train' && <TrainTab db={db} update={update} showToast={showToast} isPremium={isPremium}
@@ -25212,6 +25295,7 @@ function App() {
           where Back returns there. */}
       {view === 'goals' && <Goals onBack={goalsFrom === 'more' ? () => setView('more') : undefined} backLabel="You" db={db} update={update} showToast={showToast} onCheckIn={() => setCheckingIn(true)} onWeigh={() => setWeighing(true)} onOpenSetting={(key) => { setSettingFrom('goals'); setSettingScreen(key); setView('more'); }} />}
       {view === 'more' && <More onOpenProgress={() => setView('goals')} db={db} update={update} onSignOut={signOut} onReset={resetAll} onFreshReset={freshStart} onDeleteAccount={deleteAccount} onFreshStart={() => setFresh(true)} email={session.user.email} isAdmin={isAdmin} onOpenAdmin={() => setView('admin')} sub={sub} isPremium={isPremium} aiCalls={aiCalls} week={week} onUpgrade={(source) => openPremium(source || 'menu', week.inWeek ? 'week_ending' : week.offerEnds ? 'offer' : 'manual')} onManage={openPortal} rewards={rewards} showToast={showToast} initialScreen={settingScreen} onConsumeInitial={() => setSettingScreen(null)}
+        guest={guest} pendingEmail={pendingEmail} onSave={() => { setSaveOpen('you'); try { window.MTRACK && MTRACK('guest_save_view', { source: 'you' }); } catch (_) {} }} onLoginOther={() => setLeaveGuest(true)} onFounder={() => setFounderOpen(true)}
         backTo={settingFrom} onReturn={() => { setSettingFrom(null); try { window.scrollTo(0, 0); } catch (_) {} _setView('goals'); }} />}
       {view === 'admin' && isAdmin && <AdminPanel onBack={() => setView('more')} adminEmail={session.user.email} update={update} />}
       {/* Hidden while a workout is being logged: the session player is a focused mode, so the tab
@@ -25251,6 +25335,13 @@ function App() {
         onKeep={() => { setRecapOpen(false); markRecapSeen(); openPremium('week_recap', 'offer'); }} />}
       {paywall && <Paywall week={week} reason={paywall.reason} feature={paywall.feature} buddy={db && db.buddy} buddyLabel={db ? buddyName(db) : null} onCheckout={startCheckout} onClose={() => setPaywall(null)} />}
       {feedbackOpen && <FeedbackSheet email={session.user.email} onClose={() => setFeedbackOpen(false)} />}
+      {saveOpen && guest && <SaveSheet reason={saveOpen} pending={pendingEmail} onClose={() => setSaveOpen(null)} onLogin={() => setLeaveGuest(true)} />}
+      {leaveGuest && <Sheet title="Your plan isn't saved" onClose={() => setLeaveGuest(false)} z={96}>
+        <div className="text-[15px] leading-snug" style={{ color: 'var(--text2)' }}>It lives on this phone only. If you log in to another account, this plan, your egg and anything you've logged here are gone for good.</div>
+        <Btn kind="accent" className="w-full" onClick={() => { setLeaveGuest(false); setSaveOpen('you'); }}>Save my plan first</Btn>
+        <Btn kind="ghost" className="w-full" onClick={leaveGuestForLogin}>Leave it and log in</Btn>
+      </Sheet>}
+      {founderOpen && <Sheet title="Why I built Macrosaurus" onClose={() => setFounderOpen(false)} wide><FounderStory /></Sheet>}
       {inviteOpen && <InviteSheet rewards={rewards} onClose={() => setInviteOpen(false)} toast={showToast} />}
       {ghConsentOpen && <GoogleHealthDisclosure onClose={() => setGhConsentOpen(false)} onAgree={() => { setGhConsentOpen(false); try { window.MTRACK && MTRACK('gh_disclosure_agree'); } catch (_) {} ghConnect(); }} />}
       {dexOpen && <MacrodexModal db={db} update={update} streak={appStreak} onOpenName={() => setNameOpen(true)} onLog={() => { setDexOpen(false); setAdding({ date: Store.todayISO(), mealId: meals[0].id }); }} onClose={() => setDexOpen(false)} isPremium={isPremium} />}

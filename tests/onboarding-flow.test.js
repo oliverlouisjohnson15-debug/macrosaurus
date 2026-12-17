@@ -1,8 +1,8 @@
 'use strict';
-// First-run onboarding (design-plans/43-goal-first-onboarding.md): goal first, one question per
-// screen, the plan before the price, the account last. These pin down which screens each path walks,
-// that the answers survive a reload, that they make the same plan the Wizard would, and that the
-// screens which sell say what is true (the Stripe trial, the offer's real price).
+// First-run onboarding (design-plans/48-onboarding-overhaul, after 43): seven questions, the plan
+// with its goal weight and pace set in place, the egg, then Today on a guest account. These pin down
+// the screens it walks, that a draft from the longer flow still resumes, that the answers survive a
+// reload and make the same plan the Wizard would, and that nothing is sold on the way in.
 const { test, beforeEach } = require('node:test');
 const assert = require('node:assert');
 const { app, render } = require('./helpers/app.js');
@@ -15,38 +15,35 @@ const KEY = 'ms_onboarding_draft_v1';
 const base = (extra) => Object.assign({
   v: 1, step: 'goal', goalType: 'cut', why: 'confident', newbie: true, sex: 'male', age: 34,
   height_unit: 'cm', heightCm: '180', ft: '', inch: '', weight_unit: 'kg', weightKg: '90', st: '', lb: '',
-  activityLevel: 'moderate', gw: '80', gst: '', glb: '', rate: 0.5, notYet: false, committed: null,
+  activityLevel: 'moderate', gw: '80', gst: '', glb: '', rate: 0.5, committed: null,
   wantsReminders: false, species: 'doux', planPick: 'annual', planChoice: null, offerShownAt: null, done: false,
 }, extra || {});
-const show = (draft, props) => { A.localStorage.setItem(KEY, JSON.stringify(draft)); return render(A.Onboarding, Object.assign({ signedIn: false, onLogin() {}, offerEligible: true }, props || {})); };
+const show = (draft, props) => { A.localStorage.setItem(KEY, JSON.stringify(draft)); return render(A.Onboarding, Object.assign({ signedIn: false, onLogin() {} }, props || {})); };
 
 beforeEach(() => { A.localStorage.clear(); });
 
-test('losing fat walks every screen, account last', () => {
-  same(A.onboardingSteps(base(), { signedIn: false, push: true, offer: true }), [
-    'goal', 'fit', 'why', 'familiarity', 'sex', 'age', 'height', 'weight', 'activity', 'target', 'pace',
-    'working', 'plan', 'commit', 'remind', 'egg', 'proof', 'premium', 'account']);
+test('every goal walks the same ten screens: seven questions, the plan, the egg', () => {
+  same(A.onboardingSteps(), ['goal', 'why', 'sex', 'age', 'height', 'weight', 'activity', 'working', 'plan', 'egg']);
+  same(A.onboardingPhases().map(p => p.l), ['Your goal', 'About you', 'Your plan']);
+  // every screen is in exactly one phase
+  same(A.onboardingPhases().reduce((a, p) => a.concat(p.ids), []), A.onboardingSteps());
 });
 
-test('holding weight skips the goal weight and the pace, and the founder story is for fat loss', () => {
-  const s = A.onboardingSteps(base({ goalType: 'maintain' }), { signedIn: false, push: true });
-  assert.ok(s.indexOf('target') < 0 && s.indexOf('pace') < 0);
-  assert.ok(s.indexOf('proof') < 0, 'no quotes for maintain, so no proof screen');
-  const g = A.onboardingSteps(base({ goalType: 'gain' }), { signedIn: false, push: true });
-  assert.ok(g.indexOf('pace') > 0 && g.indexOf('proof') < 0);
+test('a draft left on a screen that no longer exists resumes on the plan, or at the goal', () => {
+  for (const old of ['fit', 'familiarity', 'target', 'pace', 'commit', 'notyet', 'remind', 'proof', 'premium', 'offer', 'account']) {
+    assert.strictEqual(A.onboardingResumeStep(base({ step: old })), 'plan', old);
+  }
+  assert.strictEqual(A.onboardingResumeStep(base({ step: 'fit', sex: null, activityLevel: null })), 'goal');
+  assert.strictEqual(A.onboardingResumeStep(base({ step: 'weight' })), 'weight');
+  assert.ok(show(base({ step: 'premium' })).has('Your plan is ready'), 'opens on the plan, not a blank screen');
+  assert.ok(show(base({ step: 'familiarity', goalType: null, sex: null, activityLevel: null })).has("What's your goal?"));
 });
 
-test('signed in already: no account screen. No push here: no reminders screen', () => {
-  const s = A.onboardingSteps(base(), { signedIn: true, push: false });
-  assert.strictEqual(s[s.length - 1], 'premium');
-  assert.ok(s.indexOf('remind') < 0);
-});
-
-test('"Not yet" adds the one reassurance screen, and the offer only follows "Continue with Free"', () => {
-  const s = A.onboardingSteps(base({ notYet: true, offerShownAt: '2026-12-04T10:00:00Z' }), { signedIn: false, offer: true });
-  assert.strictEqual(s[s.indexOf('commit') + 1], 'notyet');
-  same(s.slice(-3), ['premium', 'offer', 'account']);
-  assert.ok(A.onboardingSteps(base({ offerShownAt: '2026-12-04T10:00:00Z' }), { offer: false }).indexOf('offer') < 0, 'never where it cannot be honoured');
+test('new drafts assume someone new to macros; the question is gone', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'app', 'src', 'app.jsx'), 'utf8');
+  assert.ok(/const ONBOARD_DRAFT0 = \{\s*v: 1, step: 'goal', goalType: null, why: null, newbie: true,/.test(src));
+  assert.ok(/newToTracking: dr\.newbie !== false/.test(src), 'an old draft that said "tracked before" still counts');
+  assert.ok(!show(base({ step: 'why' })).has('How well do you know macros?'));
 });
 
 test('the draft survives a reload', () => {
@@ -85,13 +82,17 @@ test('the first screen asks the goal, with a way in for people who have an accou
   assert.ok(!render(A.Onboarding, { signedIn: true }).has('I already have an account'));
 });
 
-test('activity rows and pace segments carry their calories before they are picked', () => {
+test('activity rows and the pace on the plan carry their calories before they are picked', () => {
   const act = show(base({ step: 'activity' }));
   assert.ok(act.has('Daily target at a steady pace.'));
   assert.strictEqual((act.html.match(/kcal/g) || []).length >= 5, true);
-  const pace = show(base({ step: 'pace' }));
+  const pace = show(base({ step: 'plan' }));
   assert.ok(pace.has('Gentle') && pace.has('Steady') && pace.has('Faster'));
   assert.ok(pace.has('Most people keep going longest on steady.'));
+  for (const r of [0.25, 0.5, 0.75]) {
+    const k = E.computeInitialTargets(A.onboardingProfile(base({ rate: r }))).kcal;
+    assert.ok(pace.text.indexOf(k + ' kcal') >= 0, 'pace ' + r + ' priced at ' + k);
+  }
 });
 
 test('the plan says back the goal, the why and the date', () => {
@@ -101,50 +102,6 @@ test('the plan says back the goal, the why and the date', () => {
   assert.ok(r.has('How I worked this out'));
 });
 
-test('commit names the goal and the why; "Not yet" is answered kindly', () => {
-  assert.ok(show(base({ step: 'commit' })).has('Ready to commit to lose fat? You said you want to feel confident in your body.'));
-  const n = show(base({ step: 'notyet', notYet: true }));
-  assert.ok(n.has('OK, just today') && n.has("Actually, I'm in"));
-});
-
-test('the founder screen quotes Olly as written, with the disclaimer', () => {
-  const r = show(base({ step: 'proof' }));
-  assert.ok(r.has('I went from 99 kg to 82 kg in about six months'));
-  assert.ok(r.has('Olly, founder'));
-  assert.ok(r.has('Results vary from person to person.'));
-  assert.ok(r.html.indexOf('/img/founder-before.jpg') > 0 && r.html.indexOf('/img/founder-after.jpg') > 0);
-});
-
-test('Premium is paid first, says the Stripe trial truthfully, and still offers Free', () => {
-  const r = show(base({ step: 'premium' }));
-  assert.ok(r.has('Start your plan to lose fat'));
-  assert.ok(r.has('7 days free, then £39.99 a year. Cancel anytime in Settings.'));
-  assert.ok(r.has('Continue with Free'));
-  assert.ok(!r.has('£39.99 today'));
-  const m = show(base({ step: 'premium', planPick: 'monthly' }));
-  assert.ok(m.has('7 days free, then £4.99 a month.'));
-});
-
-test('the offer shows the real price, the struck list price and a live countdown', () => {
-  const at = new Date(Date.now() - 3600e3).toISOString();
-  A.localStorage.setItem('ms_onboard_offer_at', at);
-  const r = show(base({ step: 'offer', offerShownAt: at }));
-  assert.ok(r.has('Claim £29.99 first year'));
-  assert.ok(r.has('No thanks, start free'));
-  assert.ok(r.has('Renews at £39.99 a year after that.'));
-  assert.ok(r.has('1d 22h left') || r.has('1d 23h left'), 'about 47 hours left: ' + r.text);
-});
-
-test('the account screen saves the plan with one password and a way to log in', () => {
-  const r = render(A.Auth, { save: true, draft: base({ done: true }) });
-  assert.ok(r.has('Save your plan'));
-  assert.ok(r.has('Save my plan'));
-  assert.ok(r.has('Log in instead'));
-  assert.ok(!r.has('Confirm password'));
-  assert.ok(r.has('Show'));
-});
-
-// From testing the live flow (Dec 2026).
 test('a goal weight in st/lb reads back as typed, not via a rounded kg', () => {
   const r = show(base({ step: 'plan', weight_unit: 'st_lb', weightKg: '', st: '15', lb: '4', gw: '', gst: '13', glb: '0' }));
   assert.ok(/Around 13 st by /.test(r.text), r.text.slice(0, 400));
@@ -169,4 +126,45 @@ test('the phone back button steps back a screen instead of leaving the site', ()
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'app', 'src', 'app.jsx'), 'utf8');
   const body = src.slice(src.indexOf('function Onboarding('), src.indexOf('function WeighSheet('));
   assert.ok(/useBackClose\(idx > 0 && id !== 'working' \? back : null\)/.test(body));
+});
+
+test('the plan sets the goal weight with a stepper, and it can be added or dropped in place', () => {
+  const r = show(base({ step: 'plan' }));
+  assert.ok(r.has('Goal weight') && r.has('No goal weight'));
+  assert.ok(r.html.indexOf('aria-label="Half a kilo less"') > 0 && r.html.indexOf('aria-label="Half a kilo more"') > 0);
+  assert.ok(r.has('90.0 kg today'));
+  const none = show(base({ step: 'plan', gw: '' }));
+  assert.ok(none.has('Add a goal weight') && none.has('It gives the plan a finish date'));
+  assert.ok(!/Around .* by /.test(none.text), 'no goal, no date');
+  const st = show(base({ step: 'plan', weight_unit: 'st_lb', weightKg: '', st: '15', lb: '4', gw: '', gst: '13', glb: '0' }));
+  assert.ok(st.html.indexOf('aria-label="One pound less"') > 0);
+});
+
+test('a step that would cross today\'s weight is dimmed and disabled, not corrected after', () => {
+  // goal 89.5 kg, today 90: one more half kilo would be today's weight
+  const r = show(base({ step: 'plan', gw: '89.5' }));
+  assert.ok(/<button[^>]*disabled=""[^>]*aria-label="Half a kilo more"/.test(r.html), 'more is refused');
+  assert.ok(!/<button[^>]*disabled=""[^>]*aria-label="Half a kilo less"/.test(r.html), 'less is fine');
+  // building muscle: the goal is above, so it is "less" that stops at today
+  const g = show(base({ step: 'plan', goalType: 'gain', gw: '90.5' }));
+  assert.ok(/<button[^>]*disabled=""[^>]*aria-label="Half a kilo less"/.test(g.html));
+});
+
+test('holding weight has no goal weight and no pace on the plan', () => {
+  const r = show(base({ step: 'plan', goalType: 'maintain', gw: '' }));
+  assert.ok(!r.has('Goal weight') && !r.has('Gentle'));
+  assert.ok(r.has('Start my plan'));
+});
+
+test('nothing is sold on the way in', () => {
+  for (const step of A.onboardingSteps()) {
+    const t = show(base({ step })).text;
+    assert.ok(!/£|Premium|free trial/i.test(t), step + ' mentions a price: ' + t.slice(0, 200));
+  }
+});
+
+test('the egg is the last screen, and its button finishes the run', () => {
+  const r = show(base({ step: 'egg' }));
+  assert.ok(r.has('Choose your egg.') && r.has('This one'));
+  assert.ok(!r.has('Save my plan') && !r.has('Password'));
 });
