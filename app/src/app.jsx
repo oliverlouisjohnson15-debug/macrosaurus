@@ -6648,6 +6648,9 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
     const n = Object.assign({}, d, { step: seq[at], done: false }); setD(n); saveOnboardingDraft(n);
   };
   useEffect(() => { try { window.MTRACK && MTRACK('onboarding_step', { step: id, signedIn: !!signedIn }); } catch (_) {} }, [id]);
+  // The phone's back button (or the browser's) steps back a screen, like the arrow, instead of
+  // leaving the site and taking the person back to wherever they found the link.
+  useBackClose(idx > 0 && id !== 'working' ? back : null);
 
   const profile = useMemo(() => onboardingProfile(d), [d]);
   const plan = useMemo(() => { try { return E.computeInitialTargets(profile); } catch (_) { return null; } }, [profile]);
@@ -6655,7 +6658,11 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
   const kcalFor = (patch) => { try { return E.computeInitialTargets(onboardingProfile(Object.assign({}, d, patch))).kcal; } catch (_) { return null; } };
   const goalPhrase = GOAL_PHRASE[d.goalType] || GOAL_PHRASE.cut;
   const whyPhrase = WHY_PHRASE[d.why] || null;
-  const projected = projectGoal(profile);
+  // The date at the pace the calories really give. Below the calorie floor a faster pace is not
+  // faster, so the date must not promise it.
+  const projected = projectGoal(profile, plan && plan.estimatedTDEE && d.goalType === 'cut' ? Math.max(0, Math.min(Math.abs(d.rate), (plan.estimatedTDEE - plan.kcal) * 7 / 7700)) : null);
+  // A goal weight reads back as it was typed: 13 st 0 lb, not 13 st 0.1 lb from a round trip through kg.
+  const goalLabel = d.weight_unit === 'st_lb' ? (+d.gst || 0) + ' st' + (+d.glb ? ' ' + +d.glb + ' lb' : '') : fmtWeight(profile.goalWeightKg, d.weight_unit);
 
   // Validation, named only once Continue has been pressed with something missing.
   const [tried, setTried] = useState(false);
@@ -6694,7 +6701,7 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
       <div className="flex items-baseline gap-2"><span className={'num tnum ' + (small ? 'text-[32px]' : 'text-[48px]')} style={{ lineHeight: 1 }}>{plan.kcal}</span><span className="text-[15px]" style={{ color: 'var(--muted)' }}>kcal a day</span></div>
       {!small && <div className="grid grid-cols-3 gap-3 mt-4">{[['Protein', plan.protein_g, PRO_T], ['Carbs', plan.carbs_g, CARB_T], ['Fat', plan.fat_g, FAT_T]].map(([l, g, c]) => (
         <div key={l}><div><span className="num tnum text-[22px]" style={{ color: c }}>{g}</span><span className="text-[13px] ml-0.5" style={{ color: c }}>g</span></div><div className="text-[13px]" style={{ color: 'var(--muted)' }}>{l}</div></div>))}</div>}
-      {projected && <div className="text-[15px] mt-3 leading-snug">Around <b>{fmtWeight(profile.goalWeightKg, d.weight_unit)}</b> by <b>{projected.when}</b>.</div>}
+      {projected && <div className="text-[15px] mt-3 leading-snug">Around <b>{goalLabel}</b> by <b>{projected.when}</b>.</div>}
     </Hero>);
 
   /* Two layouts. Question screens are a STAGE: the egg stands in the valley under an open sky that
@@ -6707,10 +6714,12 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
       sprite={<SpriteSheet palette="female" species={d.species || 'doux'} group="egg" anim="move" px={4} fps={4} />}>{children}</Dialogue>);
   const hint = (t) => <div className="text-[13px] mt-1.5 leading-snug" style={{ color: 'var(--muted)' }}>{t}</div>;
   if (id === 'goal') {
-    sky = (<div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-4" style={{ textWrap: 'balance' }}>
-      <PixelEgg size={40} className="mb-3" />
+    // The brand gives way, piece by piece, to the answers: on a short phone the sky shrinks (see
+    // .ob-sky) and the goals stay in view instead of sitting under the fold with nothing to say so.
+    sky = (<div className="ob-brand flex-1 flex flex-col items-center justify-center text-center px-6 py-4" style={{ textWrap: 'balance' }}>
+      <div className="ob-brand-egg mb-3"><PixelEgg size={40} /></div>
       <div className="num text-[22px]" style={{ letterSpacing: '0.06em' }}>Macrosaurus</div>
-      <p className="text-[15px] mt-2 leading-snug" style={{ color: 'var(--muted)' }}>Macros that retune every week, and a dino to do it with.</p>
+      <p className="ob-brand-line text-[15px] mt-2 leading-snug" style={{ color: 'var(--muted)' }}>Macros that retune every week, and a dino to do it with.</p>
     </div>);
     stage = ask("Hi! I'm your buddy. Well, I will be once I hatch. What's your goal?", '!',
       <Menu items={[
@@ -6921,7 +6930,7 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
         {stage ? (
           <div key={id} className="max-w-md mx-auto px-5 min-h-full flex flex-col fade-in" style={{ paddingBottom: footer ? 12 : 20 }}>
             {/* The open sky above the valley: it takes the room the screen has to spare. */}
-            <div className="flex-1 flex flex-col" style={{ minHeight: 16, margin: '0 -20px', background: 'var(--terra-sky)' }}>{sky}</div>
+            <div className="ob-sky flex-1 flex flex-col" style={{ minHeight: 16, margin: '0 -20px', background: 'var(--terra-sky)' }}>{sky}</div>
             {stage}
             {under}
           </div>

@@ -143,3 +143,30 @@ test('the account screen saves the plan with one password and a way to log in', 
   assert.ok(!r.has('Confirm password'));
   assert.ok(r.has('Show'));
 });
+
+// From testing the live flow (Dec 2026).
+test('a goal weight in st/lb reads back as typed, not via a rounded kg', () => {
+  const r = show(base({ step: 'plan', weight_unit: 'st_lb', weightKg: '', st: '15', lb: '4', gw: '', gst: '13', glb: '0' }));
+  assert.ok(/Around 13 st by /.test(r.text), r.text.slice(0, 400));
+  const r2 = show(base({ step: 'plan', weight_unit: 'st_lb', weightKg: '', st: '15', lb: '4', gw: '', gst: '12', glb: '7' }));
+  assert.ok(/Around 12 st 7 lb by /.test(r2.text));
+});
+
+test('below the calorie floor a faster pace does not promise an earlier date', () => {
+  // A small, sedentary woman: Steady and Faster both land on (or near) the floor.
+  const d = { sex: 'female', age: 40, heightCm: '155', weightKg: '60', gw: '52', activityLevel: 'sedentary' };
+  const dateOf = (rate) => (show(base(Object.assign({ step: 'plan', rate }, d))).text.match(/ by ([A-Z][a-z]+ \d{4})/) || [])[1];
+  const p = A.onboardingProfile(base(Object.assign({ rate: 0.75 }, d)));
+  const plan = E.computeInitialTargets(p);
+  const real = (plan.estimatedTDEE - plan.kcal) * 7 / 7700;
+  assert.ok(real < 0.75, 'the floor bites in this case');
+  const honest = A.projectGoal(p, real).when;
+  assert.strictEqual(dateOf(0.75), honest);
+  assert.notStrictEqual(A.projectGoal(p, 0.75).when, honest, 'the naive date would have been earlier');
+});
+
+test('the phone back button steps back a screen instead of leaving the site', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'app', 'src', 'app.jsx'), 'utf8');
+  const body = src.slice(src.indexOf('function Onboarding('), src.indexOf('function WeighSheet('));
+  assert.ok(/useBackClose\(idx > 0 && id !== 'working' \? back : null\)/.test(body));
+});

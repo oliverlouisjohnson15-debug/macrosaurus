@@ -816,3 +816,12 @@ svg[role="img"][tabindex]:focus-visible { outline: 3px solid var(--cursor, var(-
 .ms-chart .ms-chart-strip { margin-top: 10px; }
 :root { --cal-soft: #a8cfc4; }
 .theme-dark { --cal-soft: rgba(61,255,98,0.35); }
+
+/* Onboarding's open sky takes only the room the answers leave (design-plans/43). Sized by its
+   container, not its content (contain: size), so the goal Menu is never pushed under the fold on a
+   short phone. The first screen's brand drops its egg, then its line, then itself as the screen gets
+   shorter: the sky there is the viewport less about 532px of bar, dialogue and footer. */
+.ob-sky { contain: size; overflow: hidden; }
+@media (max-height: 710px) { .ob-brand-egg { display: none; } }
+@media (max-height: 650px) { .ob-brand-line { display: none; } }
+@media (max-height: 595px) { .ob-brand { visibility: hidden; } }
