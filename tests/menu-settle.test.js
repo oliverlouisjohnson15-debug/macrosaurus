@@ -203,7 +203,7 @@ test('a settle is still billed as a meal estimate, and only a meal estimate sett
   assert.ok(proxy.includes("settleId && feature === 'meal' && hop === 0"), 'free settle is meal-only and first-hop only');
   assert.ok(/settleCap = Number\(cfg\?\.free_ai_monthly/.test(proxy), 'capped at the free allowance');
   assert.ok(proxy.includes('!isPremium && !tasteClaimed && !settleClaimed'), 'a claimed settle skips the free-limit gate');
-  const mig = readFileSync(path.join(ROOT, 'supabase', 'migrations', '20261220120000_free_settles.sql'), 'utf8');
+  const mig = readFileSync(path.join(ROOT, 'supabase', 'migrations', '20261220084025_free_settles.sql'), 'utf8');
   assert.match(mig, /primary key \(user_id, settle_id\)/, 'one free settle per entry');
   assert.match(mig, /enable row level security/);
   assert.ok(!/create policy/.test(mig), 'server-only: no client policies');

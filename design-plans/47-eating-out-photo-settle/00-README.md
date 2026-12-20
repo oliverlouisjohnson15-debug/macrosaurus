@@ -252,5 +252,6 @@ existing screens, reviewed on the real build. Screens: `after-diary.png`, `after
 Tests: `tests/menu-settle.test.js` (engine, menu, billing) and `tests/menu-settle-ui.test.js`
 (diary row, Menu tab, save and Undo).
 
-**Server, not yet live.** The `free_settles` migration and the ai-proxy change need applying to
-Supabase. Until then the client's `settle` field is ignored and the settle is billed as before.
+**Server, live 20 December 2026.** Migration `20261220084025_free_settles` is applied (RLS on, no
+policies, so only the service role reads or writes it), and ai-proxy is deployed as version 30. The
+server went live before the app, so the app never offers a free settle the server would charge for.
