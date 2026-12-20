@@ -571,13 +571,69 @@
       fiber_g: dish.fiber_g, satfat_g: dish.satfat_g, sugars_g: dish.sugars_g, salt_g: dish.salt_g,
       kcal_low: dish.kcal_low, kcal_high: dish.kcal_high,
       // Published chain figures are measured, so the confirm screen should not hedge about them.
-      confidence: dish.published ? 'high' : dish.confidence,
-      assumptions: note || '',
+      // Nor should it about your own photo of this dish last time.
+      confidence: (dish.published || dish.mine) ? 'high' : dish.confidence,
+      assumptions: dish.mine ? 'From your photo of this dish last time.' : (note || ''),
       question: '', question_options: []
     };
   }
 
+  /* ---- what the menu knew, kept for when the plate arrives (design-plans/47) ----------------------
+     Until now a dish picked off a menu was logged as a name and four numbers, and everything else
+     the menu had said about it was thrown away: where it was, how the menu described it, whether
+     the figures were the chain's published ones, how wide the honest range was. So when the plate
+     turned up and was photographed, the photo was read with none of it. This is that context, small
+     enough to live on a diary entry and sync with it. No images: those would blow the synced blob.
+
+     `src` is a dish from the shortlist, or a dish from the browse list once priced, or a dish
+     somebody typed. `forecast` is the figure actually logged, after any portion change. */
+  function clip(s, n) {
+    s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+    return s.length > n ? s.slice(0, n - 1).trim() + '…' : s;
+  }
+  function contextFor(src, opts) {
+    if (!src) return null;
+    opts = opts || {};
+    var f = opts.forecast || {};
+    var ctx = {
+      v: 1, kind: 'menu',
+      place: clip(opts.place, 80),
+      dish: clip(src.name, 120),
+      description: clip(src.description, 240),
+      section: clip(opts.section || src.section, 60),
+      price: clip(src.price, 20),
+      published: !!src.published,
+      kcal_low: Math.round(num(src.kcal_low)), kcal_high: Math.round(num(src.kcal_high)),
+      tweak: clip(src.tweak, 120),
+      forecast: { kcal: Math.round(num(f.kcal)), protein: Math.round(num(f.protein)), carbs: Math.round(num(f.carbs)), fat: Math.round(num(f.fat)) },
+      at: +opts.at || 0
+    };
+    if (src.mine) ctx.mine = true;
+    return ctx;
+  }
+
+  /* Your own settled figure for a dish, put in place of the forecast. `lookup(name)` returns the
+     settled plate for a dish at this place, or null (Engine.plateFor over Engine.platesMemory). The
+     dish keeps its menu forecast as `forecast_kcal` so the screen can say what it replaced, and is
+     ranked on your number, because that is the plate you actually got last time. */
+  function applyMemory(dishes, lookup) {
+    if (typeof lookup !== 'function') return dishes || [];
+    return (dishes || []).map(function (d) {
+      var m = lookup(d.name);
+      if (!m || !m.plate || !(m.plate.kcal > 0)) return d;
+      var p = m.plate;
+      return Object.assign({}, d, {
+        mine: { count: m.count || 1, forecast_kcal: d.kcal },
+        kcal: Math.round(p.kcal), protein_g: num(p.protein), carbs_g: num(p.carbs), fat_g: num(p.fat),
+        fiber_g: p.fiber == null ? d.fiber_g : num(p.fiber),
+        kcal_low: Math.round(p.kcal), kcal_high: Math.round(p.kcal),
+        confidence: 'high'
+      });
+    });
+  }
+
   var MenuIdeas = {
+    contextFor: contextFor, applyMemory: applyMemory,
     LENSES: LENSES, lens: lens, remaining: remaining, brief: brief, placeFromUrl: placeFromUrl,
     normalise: normalise, rank: rank, impact: impact, toEstimate: toEstimate, totalOf: totalOf,
     parseMenuText: parseMenuText, countItems: countItems, partialDishes: partialDishes,

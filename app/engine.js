@@ -394,6 +394,150 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Eating out: a forecast from the menu, settled by a photo of the plate (design-plans/47).
+  //
+  // A dish picked off a menu is logged at once, so the day is right even if nobody ever takes the
+  // photo, and it carries `est_ctx`: what the menu said about it. When the plate arrives, the two
+  // halves answer different questions. The menu says WHAT the dish is (its parts, how it was
+  // cooked, the butter and aioli printed under the name). The photo says HOW MUCH. The research
+  // behind this is in the plan; the short version is that a photo is weakest on composition and a
+  // menu has no portion at all, so neither should be asked the other's question.
+  //
+  // A published chain figure is the exception that keeps this honest. It was MEASURED, and a photo
+  // is a worse instrument than the chain's lab, so the photo only moves it where it can see a
+  // difference: an extra side, a missing part, food already gone.
+
+  // Logged from a menu, and not yet settled by a photo of the plate.
+  function isMenuForecast(entry) {
+    return photoUpdatable(entry) && !!(entry.est_ctx && entry.est_ctx.kind === 'menu') && !entry.photo_updated_at;
+  }
+
+  // Which settle prompt this entry gets: 'published' (a measured chain figure), 'menu' (an estimate
+  // made from the menu) or 'plain' (any other AI estimate, which keeps the original wording).
+  function settleKind(entry) {
+    var c = entry && entry.est_ctx;
+    if (!c || c.kind !== 'menu') return 'plain';
+    return c.published ? 'published' : 'menu';
+  }
+
+  // The words worth matching against the UK food tables and the user's own corrected foods: the
+  // dish's name, what the menu said it was made of, and anything they typed.
+  function settleWords(entry, note) {
+    var c = (entry && entry.est_ctx) || {};
+    return [entry && entry.name, c.description, note].filter(function (s) { return String(s || '').trim(); }).join(' ').trim();
+  }
+
+  /* The context for a settle call, without the per-user hints (those need the diary and the food
+     tables, so the app appends them). `opts.photos` is how many photos are attached and `opts.note`
+     is what they typed. For an entry with no menu context this returns, word for word, what the
+     re-estimate always sent, so every other AI estimate behaves exactly as it did. */
+  function settlePrompt(entry, opts) {
+    opts = opts || {};
+    var brief = priorEstimateBrief(entry);
+    var note = String(opts.note || '').trim();
+    var shot = (+opts.photos || 0) === 1 ? 'The attached photo shows the real food and settles this' : 'The attached photos show the real food and settle this';
+    var chain = ' If a UK chain is named (e.g. Nando\'s, Wagamama, Pret, Greggs, Wetherspoons), anchor to that chain\'s PUBLISHED nutrition for the named item(s), adjusting for size and add-ons.';
+    var kind = settleKind(entry);
+    if (kind === 'plain') {
+      return 'Context: food or drink consumed in England. This is a RE-ESTIMATE of something already in the user\'s food diary.'
+        + ' They logged it earlier, before eating, as a plan or a guess, and have now photographed what actually turned up.'
+        + (brief ? ' What their diary currently says: ' + brief : '')
+        + ' ' + shot + ': work out the portion and the components from the photo rather than from those figures.'
+        + ' Treat what they logged as what they EXPECTED rather than as a measurement, and correct it wherever the photo disagrees, downwards as readily as upwards.'
+        + ' Where the photo genuinely cannot show something they clearly had (oil or butter in a sauce, a drink out of frame, a side they have already finished), keep it.'
+        + ' Keep the name they gave it unless the photo shows a different dish.'
+        + (note ? ' They add: "' + note + '"' : '')
+        + chain;
+    }
+    var c = entry.est_ctx;
+    var place = String(c.place || '').trim();
+    var desc = String(c.description || '').trim();
+    var where = [c.section ? 'listed under "' + c.section + '"' : '', c.price ? 'priced ' + c.price : ''].filter(Boolean).join(', ');
+    var lo = Math.round(+c.kcal_low || 0), hi = Math.round(+c.kcal_high || 0);
+    var s = 'Context: food or drink consumed in England, at a restaurant. This is a RE-ESTIMATE of a dish already in the user\'s food diary.'
+      + ' They chose it from the menu' + (place ? ' at ' + place : '') + ' and logged it before it arrived. ' + shot + '.'
+      + (brief ? ' What their diary currently says: ' + brief : '')
+      + (desc ? ' The menu\'s own description of it: "' + desc + '"' + (where ? ' (' + where + ').' : '.') : (where ? ' On the menu it is ' + where + '.' : ''));
+    if (kind === 'published') {
+      s += ' That figure is ' + (place || 'the chain') + '\'s PUBLISHED nutrition for this dish, which was measured, so start from it rather than re-deriving it.'
+        + ' Adjust it only for differences you can actually see in the photo: a component added or missing, a portion clearly bigger or smaller than the standard one, or food already gone from the plate.'
+        + ' Name each adjustment in that item\'s "assumption". If you can see no difference, return the published figures unchanged.';
+    } else {
+      s += ' That figure was estimated from the menu before anyone had seen the plate' + (lo > 0 && hi > lo ? ' (somewhere between ' + lo + ' and ' + hi + ' kcal)' : '') + '.'
+        + ' Use the menu\'s description for WHAT is on the plate and how it was cooked, including any butter, cream, cheese, dressing or frying it names, because a photo cannot see those.'
+        + ' Use the photo for HOW MUCH: the portion of each component, and anything on the plate that the description does not mention.'
+        + ' Correct the diary figure wherever the photo disagrees, downwards as readily as upwards.';
+    }
+    s += ' Restaurant plates and bowls vary in size and are often bigger than a home dinner plate, so take your scale from the cutlery, glasses or table setting before you trust the plate.'
+      + ' Keep the name they gave it unless the photo shows a different dish.'
+      + (note ? ' They add: "' + note + '"' : '');
+    return s;
+  }
+
+  /* YOUR PLATES COME FIRST. Every settled menu forecast is a dish whose real size we have seen, at a
+     named place. The next time the same dish turns up on that place's menu, that figure beats a
+     fresh forecast, for the same reason a label you scanned beats the UK tables.
+
+     Matching is deliberately strict on the dish (the same words, sizes included, since "large" is
+     the whole difference between two katsu curries) and loose on the place (any one name contained
+     in the other), so a chain matches across its branches and "The Plough" matches "Plough, Harborne".
+     The newest settle wins. */
+  function placeTokens(s) {
+    return String(s || '').toLowerCase().replace(/['’]/g, '').replace(/&/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ')
+      .filter(function (w) { return w && !/^(the|restaurant|and|uk|ltd)$/.test(w); });
+  }
+  function samePlace(a, b) {
+    a = placeTokens(a); b = placeTokens(b);
+    if (!a.length || !b.length) return false;
+    var short = a.length <= b.length ? a : b, long = a.length <= b.length ? b : a;
+    return short.every(function (w) { return long.indexOf(w) !== -1; });
+  }
+  function dishKey(name) {
+    return String(name || '').toLowerCase().replace(/['’]/g, '').replace(/\([^)]*\)/g, ' ').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ')
+      .filter(Boolean).map(function (w) { return (w.length > 3 && /s$/.test(w) && !/ss$/.test(w)) ? w.slice(0, -1) : w; }).sort().join(' ');
+  }
+  function platesMemory(entries) {
+    var out = [];
+    (entries || []).forEach(function (e) {
+      var c = e && e.est_ctx;
+      if (!c || c.kind !== 'menu' || !c.settled || !c.settled.plate || !c.place) return;
+      var p = c.settled.plate; if (!(+p.kcal > 0)) return;
+      var key = dishKey(c.dish || e.name); if (!key) return;
+      var hit = null;
+      for (var i = 0; i < out.length; i++) if (out[i].key === key && samePlace(out[i].place, c.place)) { hit = out[i]; break; }
+      var at = +c.settled.at || 0;
+      if (!hit) { hit = { key: key, place: c.place, count: 0, at: -1 }; out.push(hit); }
+      hit.count++;
+      if (at >= hit.at) { hit.at = at; hit.plate = { kcal: Math.round(+p.kcal || 0), protein: +p.protein || 0, carbs: +p.carbs || 0, fat: +p.fat || 0, fiber: +p.fiber || 0 }; }
+    });
+    return out;
+  }
+  // The settled plate for this dish at this place, or null.
+  function plateFor(memory, place, dish) {
+    var key = dishKey(dish); if (!key || !place) return null;
+    for (var i = 0; i < (memory || []).length; i++) {
+      var m = memory[i];
+      if (m.key === key && samePlace(m.place, place)) return m;
+    }
+    return null;
+  }
+
+  // A copy of an entry is not the meal that is about to arrive, so it does not carry the menu's
+  // context (and with it the forecast marker and the free settle). Used by duplicate and copy-to.
+  function copyableEntry(e, over) {
+    var c = Object.assign({}, e, over || {});
+    delete c.est_ctx;
+    return c;
+  }
+
+  // Did the plate land inside the range the menu forecast gave? Null when there was no range.
+  function rangeHit(ctx, kcal) {
+    var lo = +(ctx && ctx.kcal_low) || 0, hi = +(ctx && ctx.kcal_high) || 0, k = +kcal || 0;
+    if (!(hi > 0) || hi < lo || !(k > 0)) return null;
+    return k >= lo && k <= hi;
+  }
+
+  // ---------------------------------------------------------------------------
   // How much of the diary is a guess, and how good are the guesses?
   //
   // An AI estimate is the one number in the diary nobody weighed, so three things follow from it:
@@ -2919,6 +3063,8 @@
     needsFibre: needsFibre, clampFibre: clampFibre, pendingFibreIds: pendingFibreIds,
     cycleStripState: cycleStripState,
     photoUpdatable: photoUpdatable, priorEstimateBrief: priorEstimateBrief,
+    isMenuForecast: isMenuForecast, settleKind: settleKind, settleWords: settleWords, settlePrompt: settlePrompt,
+    platesMemory: platesMemory, plateFor: plateFor, samePlace: samePlace, dishKey: dishKey, copyableEntry: copyableEntry, rangeHit: rangeHit,
     ownRefs: ownRefs, ownCheck: ownCheck, estimateAudit: estimateAudit, estimateShare: estimateShare, estimateNote: estimateNote, aiGramsOk: aiGramsOk,
     foodNameTokens: nameTokens, sameFood: sameFood,
     phaseLimits: phaseLimits, deadlineRate: deadlineRate, phaseFeasibility: phaseFeasibility, phaseTargetOn: phaseTargetOn,

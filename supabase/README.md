@@ -35,6 +35,7 @@ To rebuild the database from scratch: `supabase db push` (or `supabase db reset`
 | 20260720173542 | push_subscriptions | `push_subscriptions` (Web Push devices, owner-managed RLS) |
 | 20260720173553 | app_secrets | `app_secrets` (server-only secrets, deny-all RLS) |
 | 20260720174224 | push_nudge_cron | hourly pg_cron job → `push-nudge` edge function |
+| 20261220120000 | free_settles | `free_settles` (first plate photo of a menu pick is free; deny-all RLS, ai-proxy only) |
 
 ## RLS model (the important part)
 
@@ -52,7 +53,7 @@ Every table in `public` has RLS **enabled**. There are two deliberate patterns:
 **2. Deny-all / server-only tables** — RLS enabled with **no policies on purpose**. The
 `anon`/`authenticated` keys get nothing; only `service_role` (edge functions) can touch them:
 `admin_audit`, `ai_logs`, `ai_usage_by_model`, `user_limits`, `support_notes`,
-`user_state_history`, `user_state_backup`, `google_health_connections`, `app_secrets`.
+`user_state_history`, `user_state_backup`, `google_health_connections`, `app_secrets`, `free_settles`.
 
 > `app_secrets` holds the VAPID private key and the push-nudge cron secret. Values are inserted
 > out-of-band (never in a committed migration) and read only by edge functions as `service_role`.

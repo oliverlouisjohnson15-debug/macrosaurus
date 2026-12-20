@@ -6,7 +6,7 @@
 > a photo of the food when it arrives to improve accuracy. Plan it, and the gains across the
 > estimation feature as a whole.
 
-This is a plan, not a build. Nothing in `app/` has changed yet.
+Built on 2026-12-20: see **Built** at the end for what shipped and where it departs from the plan.
 
 ## What exists today
 
@@ -222,10 +222,35 @@ the prompt. Every existing test must still pass.
 Each step is a PR on its own. `node build.mjs`, commit `index.html` and `sw.js`, then screenshots
 with `tools/shot.cjs`.
 
-## Open questions for you
+## Decisions
 
-1. **Should settling a menu pick be free?** Today it costs one free AI log, so a free user pays twice
-   for one meal. I'd make the first settle of a menu forecast free (the proxy can tell by `hop`, or
-   by a flag on the request). That's a pricing decision, so it's yours.
-2. **Forecast tag wording.** *Forecast*, *Estimate* or *From the menu*? I lean towards *From the menu*:
-   it says where the number came from, not how sure it is.
+1. **The first settle of a menu pick is free** (the user, 2026-12-20). The client sends the entry id
+   as `settle`. ai-proxy claims one `free_settles` row per entry, caps the month's rows at the free
+   allowance, and hands the row back if the call fails. Spend is still recorded.
+2. **The tag reads "From the menu".** It says where the number came from, not how sure it is.
+
+## Built
+
+| Plan | Where | Notes |
+|---|---|---|
+| A1 context on the entry | `MenuIdeas.contextFor`, `addEntry` (`est_ctx`), `Engine.copyableEntry` | Duplicate and Copy to… drop it. Save as meal never carried it |
+| A2 one dish | `MenuTab`: **Know what you're having?** → **Price this dish** | Reads the dish off any menu photos attached (images, not PDFs) |
+| A3 ask at the right moment | Toast after a pick, the diary row, the Menu tab's first row | The toast closes in seconds, so its message says "Snap it when it comes" and its button is **Snap the plate**, for when the food is already there. The row's camera opens the camera directly |
+| A4 settle prompt | `Engine.settlePrompt` / `settleKind` / `settleWords` | Entries without menu context get the old wording, word for word (tested) |
+| A5 how much was eaten | The confirm screen's existing fraction chips | **Departure:** no new `Seg`. The chips already ask "How much did you have?". The settle now records the whole plate and the fraction separately (`est_ctx.settled`) |
+| B1 your plates first | `Engine.platesMemory` / `plateFor`, `MenuIdeas.applyMemory` | Shown as **Yours** with "The menu says N kcal" |
+| B2 measure | `photo_update` gains `from`, `published`, `plate`, `range_hit`, `eaten`, `first`; `tools/calibrate.mjs` gains `menu` and `settle` groups | `settle` cases are hand-added, like `portion` |
+| B2 personal bias | Not built | As planned: wait until analytics show settles happening |
+| B3 matching | The settle and the one-dish route pass the menu description to the CoFID and own-numbers hints | |
+| B4 photo help | Camera hint for menu settles; restaurant-plate line in the prompt | |
+
+`?demo&menu` seeds tonight's dinner as a menu forecast, plus the same dish settled a fortnight ago,
+so every new state can be reviewed. The canvas step was skipped: the changes are rows and wording on
+existing screens, reviewed on the real build. Screens: `after-diary.png`, `after-diary-dark.png`,
+`after-settle-sheet.png`, `after-menu-tab.png`, `after-one-dish.png`.
+
+Tests: `tests/menu-settle.test.js` (engine, menu, billing) and `tests/menu-settle-ui.test.js`
+(diary row, Menu tab, save and Undo).
+
+**Server, not yet live.** The `free_settles` migration and the ai-proxy change need applying to
+Supabase. Until then the client's `settle` field is ignored and the settle is billed as before.

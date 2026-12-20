@@ -2748,7 +2748,12 @@ async function claudeVision(files, prompt, opts) {
   if (opts.cacheText) content.push({ type: 'text', text: opts.cacheText, cache_control: { type: 'ephemeral' } });
   for (const f of (files || [])) { const im = await imageToB64(f, maxImg); content.push({ type: 'image', source: { type: 'base64', media_type: im.mime, data: im.b64 } }); }
   if (prompt) content.push({ type: 'text', text: prompt });
-  const j = await aiRequest({ model, max_tokens: maxTokens, messages: [{ role: 'user', content }] });
+  // `settle` names the diary entry a menu forecast is being settled for. The proxy lets the FIRST
+  // settle of each one through without spending a free AI log (design-plans/47); it is never sent to
+  // the model.
+  const body = { model, max_tokens: maxTokens, messages: [{ role: 'user', content }] };
+  if (opts.settle) body.settle = String(opts.settle).slice(0, 64);
+  const j = await aiRequest(body);
   const txt = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('') || '';
   // No text at all (rather than unreadable text) means the reply never got written, so say that
   // instead of letting parseModelJSON report it as unparseable.
@@ -15388,6 +15393,7 @@ function FoodLog({ db, update, openLog, showToast, onSwitch }) {
   const [showCal, setShowCal] = useState(false);
   const [copyTo, setCopyTo] = useState(null);
   const [photoUp, setPhotoUp] = useState(null); // the entry being re-estimated from a photo taken later
+  const [photoCam, setPhotoCam] = useState(false); // opened from a row's camera, so straight to the camera
   const [confirm, setConfirm] = useState(null);
   const [calMonth, setCalMonth] = useState(() => { const d = new Date(today + 'T00:00:00'); return { y: d.getFullYear(), m: d.getMonth() }; });
   // The diary follows the real day. This is a PWA people leave open, so a "today" read once at mount
@@ -15417,9 +15423,9 @@ function FoodLog({ db, update, openLog, showToast, onSwitch }) {
   const remFat = et ? Math.max(0, Math.round(et.eff.fat_g - tot.fat)) : 0;
   const toast = (m, a, fn) => showToast && showToast(m, a, fn);
   const del = (e) => { update(d => { tombstone(d, [e.id]); d.log_entries = d.log_entries.filter(x => x.id !== e.id); }); setMenu(null); toast('Deleted ' + e.name, 'Undo', () => update(d => { untombstone(d, [e.id]); d.log_entries.push(e); })); };
-  const dup = (e) => { update(d => d.log_entries.push(Object.assign({}, e, { id: Store.uid() }))); setMenu(null); };
+  const dup = (e) => { update(d => d.log_entries.push(E.copyableEntry(e, { id: Store.uid() }))); setMenu(null); };
   const copyEntriesTo = (entries, targetDate, targetMeal) => {
-    const copies = entries.map(e => Object.assign({}, e, { id: Store.uid(), date: targetDate }, targetMeal ? { meal_id: targetMeal } : {}));
+    const copies = entries.map(e => E.copyableEntry(e, Object.assign({ id: Store.uid(), date: targetDate }, targetMeal ? { meal_id: targetMeal } : {})));
     update(d => copies.forEach(c => d.log_entries.push(c))); setCopyTo(null);
     const lbl = targetDate === today ? 'today' : targetDate === shiftISO(today, 1) ? 'tomorrow' : new Date(targetDate + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
     toast(copies.length + (copies.length === 1 ? ' item' : ' items') + ' copied to ' + lbl, 'Undo', () => update(d => { const idl = copies.map(c => c.id); tombstone(d, idl); const ids = new Set(idl); d.log_entries = d.log_entries.filter(x => !ids.has(x.id)); }));
@@ -15454,18 +15460,7 @@ function FoodLog({ db, update, openLog, showToast, onSwitch }) {
      may have hand-corrected, and it is the AI that decided to. So the Undo carries the WHOLE entry
      as it was, restored by id, rather than trying to reverse a patch. The toast leads with both
      figures, because "820 kcal" on its own does not tell you whether the photo changed anything. */
-  const savePhotoUpdate = (entry, item) => {
-    const prev = JSON.parse(JSON.stringify(entry));
-    const was = Math.round((entry.computed_macros || {}).kcal || 0);
-    const now = Math.round((item.macros || {}).kcal || 0);
-    applyPhotoEstimate(update, entry.id, item);
-    setPhotoUp(null);
-    try { window.MTRACK && MTRACK('photo_update', { outcome: 'saved', was: was, now: now }); } catch (_) {}
-    toast((item.name || entry.name) + ': ' + was + ' → ' + now + ' kcal', 'Undo', () => update(d => {
-      const i = d.log_entries.findIndex(x => x.id === prev.id);
-      if (i >= 0) d.log_entries[i] = prev;
-    }));
-  };
+  const savePhotoUpdate = (entry, item) => { setPhotoUp(null); savePhotoUpdateWithUndo(update, toast, entry, item); };
 
   // ---- drag & drop: move a logged entry to another meal / reorder within a meal ----
   const [drag, setDrag] = useState(null);   // { id, name, mc }
@@ -15701,7 +15696,13 @@ function FoodLog({ db, update, openLog, showToast, onSwitch }) {
         {/* No "·" between the calories and the macros: it measured 16px, which was exactly the
             16px the line was over by, and the colour change already does a separator's job. */}
         <div className="flex items-center gap-1.5 mt-[3px] min-w-0">
-          <span className="text-[13px] tnum truncate min-w-0" style={{ color: 'var(--muted)' }}>{e.qty_label || ''}</span>
+          {/* A dish picked off a menu is a forecast until a photo of the plate settles it. Said where
+              the number is, in the pale weight the app uses for what it worked out on its own, and
+              gone the moment it is settled (DESIGN.md Page rules §3). */}
+          {/* It stands in for the amount, which on a menu pick is always "1 portion" and says nothing. */}
+          {E.isMenuForecast(e)
+            ? <span className="pf text-[11px] uppercase shrink-0" style={{ color: 'var(--muted)', letterSpacing: '0.08em' }}>From the menu</span>
+            : <span className="text-[13px] tnum truncate min-w-0" style={{ color: 'var(--muted)' }}>{e.qty_label || ''}</span>}
           {/* Fibre, when the entry has any: the quality number the app asks for every day, so it sits
               where the eye already is. A tilde marks an estimate. */}
           {(e.computed_macros.fiber || 0) >= 0.5 && <span className="text-[13px] tnum shrink-0" style={{ color: 'var(--fib-ink)' }} title={e.fiber_est ? 'Estimated fibre' : 'Fibre'}>{e.fiber_est ? '~' : ''}{Math.round(e.computed_macros.fiber)} g fibre</span>}
@@ -15720,6 +15721,11 @@ function FoodLog({ db, update, openLog, showToast, onSwitch }) {
         </span>
       </div>
       </button>
+      {/* The plate step, one tap from the row it settles rather than two sheets deep. Only while the
+          entry is still a menu forecast; afterwards the row is an ordinary row again. */}
+      {E.isMenuForecast(e) && <button onClick={(ev) => { ev.stopPropagation(); setMenu(null); setMealMenu(null); setPhotoCam(true); setPhotoUp(e); }}
+        className="w-11 h-11 -mr-2 flex items-center justify-center shrink-0" style={{ color: 'var(--link)' }}
+        aria-label={'Photograph ' + e.name + ' to settle it'}><Icon.cam width="24" height="24" /></button>}
     </div>); };
 
   const first = new Date(calMonth.y, calMonth.m, 1); const startDow = (first.getDay() + 6) % 7; // Mon=0
@@ -15929,9 +15935,9 @@ function FoodLog({ db, update, openLog, showToast, onSwitch }) {
           onCopy={() => { setCopyTo({ title: 'Copy ' + editing.name, entries: [editing], srcDate: date, pickMeal: true, meal: editing.meal_id }); setEditing(null); }}
           onDuplicate={() => { dup(editing); setEditing(null); }}
           contextLine={[mm && mm.name, ENTRY_SOURCE_LABEL[editing.source]].filter(Boolean).join(' · ') || null}
-          onPhotoUpdate={E.photoUpdatable(editing) ? (() => { setPhotoUp(editing); setEditing(null); }) : null}
+          onPhotoUpdate={E.photoUpdatable(editing) ? (() => { setPhotoCam(false); setPhotoUp(editing); setEditing(null); }) : null}
           dayRest={dc && dc.rest} dayTarget={dc && dc.target} />; })()}
-      {photoUp && <PhotoUpdateSheet db={db} entry={photoUp} onSave={(item) => savePhotoUpdate(photoUp, item)} onClose={() => setPhotoUp(null)} />}
+      {photoUp && <PhotoUpdateSheet db={db} entry={photoUp} autoCam={photoCam} onSave={(item) => savePhotoUpdate(photoUp, item)} onClose={() => setPhotoUp(null)} />}
       {nameSheet && <NameSheet title="Save as meal" hint="Save this meal for one-tap logging. Name it:" initial={nameSheet.meal.name} saveLabel="Save meal" onSave={(name) => {
         const items = nameSheet.entries.map(e => ({ name: e.name, source: e.source, is_alcohol: e.is_alcohol, alcohol_split: e.alcohol_split, qtyLabel: e.qty_label, macros: e.computed_macros, fiberUnknown: !!e.fiber_pending, fiberEst: !!e.fiber_est }));
         update(d => { d.saved_meals = (d.saved_meals || []).concat([{ id: Store.uid(), name, items, created_at: Date.now() }]); });
@@ -16044,11 +16050,44 @@ function applyPhotoEstimate(update, id, item) {
     delete x.fiber_est; delete x.fiber_pending;
     x.nq = item.nq || null;
     x.photo_updated_at = Date.now();
+    /* A settled menu forecast keeps its menu context and gains what the plate turned out to be: the
+       WHOLE plate as photographed, before any "I only had half", because that is the figure the next
+       forecast of this dish at this place should start from (Engine.platesMemory). */
+    if (x.est_ctx && x.est_ctx.kind === 'menu') {
+      const plate = item.plate || macros;
+      x.est_ctx = Object.assign({}, x.est_ctx, { settled: { at: x.photo_updated_at, eaten: +item.portion > 0 ? +item.portion : 1,
+        plate: { kcal: Math.round(+plate.kcal || 0), protein: +(+plate.protein || 0).toFixed(1), carbs: +(+plate.carbs || 0).toFixed(1), fat: +(+plate.fat || 0).toFixed(1), fiber: +(+plate.fiber || 0).toFixed(1) } } });
+    }
     const key = (x.name || '').trim().toLowerCase();
     const food = key ? d.foods.find(y => y.name.trim().toLowerCase() === key && !!y.is_alcohol === !!x.is_alcohol) : null;
     if (food) { food.macros = macros; food.last_qty = x.qty_label || food.last_qty; if (item.nq) food.nq = item.nq; food.updated_at = Date.now(); }
     rememberEstimateItems(d, item.rememberItems);
   });
+}
+/* A photo update is destructive in a way an ordinary edit is not: it throws away numbers the user
+   may have hand-corrected, and it is the AI that decided to. So the Undo carries the WHOLE entry as
+   it was, restored by id, rather than trying to reverse a patch. The toast leads with both figures,
+   because "820 kcal" on its own does not tell you whether the photo changed anything. Shared by the
+   diary and by the app root, which opens the same sheet from a menu pick's toast and the Menu tab. */
+function savePhotoUpdateWithUndo(update, toast, entry, item) {
+  const prev = JSON.parse(JSON.stringify(entry));
+  const was = Math.round((entry.computed_macros || {}).kcal || 0);
+  const now = Math.round((item.macros || {}).kcal || 0);
+  const ctx = entry.est_ctx && entry.est_ctx.kind === 'menu' ? entry.est_ctx : null;
+  applyPhotoEstimate(update, entry.id, item);
+  // `from`, `published`, `range_hit` and `eaten` are what turn these events into a measurement of
+  // the menu forecast itself: its signed error (was vs plate) and how often its range held.
+  try {
+    const plateKcal = Math.round(+((item.plate || item.macros || {}).kcal) || 0);
+    window.MTRACK && MTRACK('photo_update', { outcome: 'saved', was: was, now: now, from: ctx ? 'menu' : 'other',
+      published: ctx ? !!ctx.published : undefined, plate: ctx ? plateKcal : undefined,
+      range_hit: ctx ? E.rangeHit(ctx, plateKcal) : undefined, eaten: ctx ? (+item.portion || 1) : undefined,
+      first: ctx ? !entry.photo_updated_at : undefined });
+  } catch (_) {}
+  toast((item.name || entry.name) + ': ' + was + ' → ' + now + ' kcal', 'Undo', () => update(d => {
+    const i = d.log_entries.findIndex(x => x.id === prev.id);
+    if (i >= 0) d.log_entries[i] = prev;
+  }));
 }
 // Small in-app naming sheet (replaces window.prompt): prefilled text, Save/Cancel.
 function NameSheet({ title, hint, initial, saveLabel, onSave, onClose }) {
@@ -16599,7 +16638,7 @@ function AiAllowance({ used, bonus, onUpgrade, onInvite }) {
     </div>
   );
 }
-function LogSheet({ db, update, meals, target, onAdd, onAddMeal, onAddItems, onClose, isPremium, aiCalls }) {
+function LogSheet({ db, update, meals, target, onAdd, onAddMeal, onAddItems, onClose, onSettle, isPremium, aiCalls }) {
   const hasDrinkRecents = (db.foods || []).some(f => f.is_alcohol);
   const [mode, setModeRaw] = useState(target.scan ? 'scan' : target.describe ? 'describe' : target.alc ? 'drink' : 'food');
   const [drinkTab, setDrinkTab] = useState(hasDrinkRecents ? 'recent' : 'manual');
@@ -16664,7 +16703,7 @@ function LogSheet({ db, update, meals, target, onAdd, onAddMeal, onAddItems, onC
           <div className="mb-3"><Seg value={aiTab} onChange={setAiTab} options={[{ v: 'describe', l: 'Describe' }, { v: 'label', l: 'Label photo' }, { v: 'menu', l: 'Menu' }]} /></div>
           {aiTab === 'describe' && <DescribeTab db={db} onPick={i => onAdd(mealId, i)} onAddItems={its => onAddItems(mealId, its)} onScan={() => setAiTab('label')} day={day} />}
           {aiTab === 'label' && <PhotoTab db={db} onPick={i => onAdd(mealId, i)} onAddItems={its => onAddItems(mealId, its)} onAskAI={() => setAiTab('describe')} day={day} />}
-          {aiTab === 'menu' && <MenuTab db={db} day={day} mealName={meal.name} planned={planned} onPick={i => onAdd(mealId, i)} onAddItems={(its, replaceIds) => onAddItems(mealId, its, replaceIds)} onScan={() => setAiTab('describe')} />}
+          {aiTab === 'menu' && <MenuTab db={db} day={day} mealName={meal.name} planned={planned} onPick={i => onAdd(mealId, i)} onAddItems={(its, replaceIds) => onAddItems(mealId, its, replaceIds)} onScan={() => setAiTab('describe')} onSettle={onSettle} />}
         </>}
         {mode === 'label' && <PhotoTab db={db} autoLabel={labelNow} onExit={() => setMode('food')} onPick={i => onAdd(mealId, i)} onAddItems={its => onAddItems(mealId, its)} onAskAI={() => setMode('describe')} day={day} />}
         {mode === 'scan' && <PhotoTab db={db} autoScan={scanNow} onPick={i => onAdd(mealId, i)} onAddItems={its => onAddItems(mealId, its)} onAskAI={() => setMode('describe')} day={day} />}
@@ -17222,7 +17261,7 @@ function AiConfirm({ est, photos, onAdd, onAddItems, onCancel, onRefine, busy, r
       <div className="text-[12px] font-semibold mb-1" style={{ color: 'var(--fat-ink)' }}>Calories look high for these macros</div>
       <div className="text-[11px] text-[var(--muted)] leading-snug">The macros only add up to about {atwT} kcal. Tweak an item, or ask the AI to redo it.</div>
     </div>}
-    <Btn kind={kcalHigh ? 'ghost' : 'accent'} className="w-full" disabled={final.kcal <= 0} style={{ opacity: final.kcal <= 0 ? 0.5 : 1 }} onClick={() => { if (final.kcal <= 0) return; try { window.MTRACK && MTRACK('ai_logged', { mode: itemised ? 'items' : (single ? 'single' : 'meal'), items: logItems.length, refined: refineCount || 0, question: answered || 'none', confidence: conf, edited: edited }); } catch (_) {} const remember = items.filter(it => E.aiGramsOk(it.grams, it.kcal) > 0 && (+it.kcal) > 0).map(it => ({ name: it.name, grams: +it.grams, kcal: +it.kcal, protein: +it.protein || 0, carbs: +it.carbs || 0, fat: +it.fat || 0, fiber: +it.fiber || 0, nq: E.edStamp(it.kcal, it.grams) })); if (itemised) { onAddItems(logItems); return; } if (single) { const g = E.aiGramsOk(only.grams, only.kcal); onAdd(g > 0 ? { name: name || only.name || 'Food', source: 'ai_estimate', qtyLabel: fmtCount(g) + ' g', macros: final, unit: 'g', amount: g, unitNoun: 'g', rememberItems: remember, nq: nq, fiberUnknown: fiberUnknown } : { name: name || only.name || 'Food', source: 'ai_estimate', qtyLabel: '1 portion', macros: final, rememberItems: remember, nq: nq, fiberUnknown: fiberUnknown }); } else { onAdd({ name: name || 'Meal', source: 'ai_estimate', qtyLabel: qtyLabel, macros: final, rememberItems: remember, nq: nq, fiberUnknown: fiberUnknown }); } }}>{kcalHigh ? ((verb || 'Log') + ' ' + final.kcal + ' kcal anyway') : (itemised ? ('Log ' + logItems.length + ' items · ' + final.kcal + ' kcal') : ((verb || 'Add') + ' ' + final.kcal + ' kcal' + wasSuffix))}</Btn>
+    <Btn kind={kcalHigh ? 'ghost' : 'accent'} className="w-full" disabled={final.kcal <= 0} style={{ opacity: final.kcal <= 0 ? 0.5 : 1 }} onClick={() => { if (final.kcal <= 0) return; try { window.MTRACK && MTRACK('ai_logged', { mode: itemised ? 'items' : (single ? 'single' : 'meal'), items: logItems.length, refined: refineCount || 0, question: answered || 'none', confidence: conf, edited: edited }); } catch (_) {} const remember = items.filter(it => E.aiGramsOk(it.grams, it.kcal) > 0 && (+it.kcal) > 0).map(it => ({ name: it.name, grams: +it.grams, kcal: +it.kcal, protein: +it.protein || 0, carbs: +it.carbs || 0, fat: +it.fat || 0, fiber: +it.fiber || 0, nq: E.edStamp(it.kcal, it.grams) })); if (itemised) { onAddItems(logItems); return; } if (single) { const g = E.aiGramsOk(only.grams, only.kcal); onAdd(g > 0 ? { name: name || only.name || 'Food', source: 'ai_estimate', qtyLabel: fmtCount(g) + ' g', macros: final, unit: 'g', amount: g, unitNoun: 'g', rememberItems: remember, nq: nq, fiberUnknown: fiberUnknown, plate: final, portion: 1 } : { name: name || only.name || 'Food', source: 'ai_estimate', qtyLabel: '1 portion', macros: final, rememberItems: remember, nq: nq, fiberUnknown: fiberUnknown, plate: final, portion: 1 }); } else { onAdd({ name: name || 'Meal', source: 'ai_estimate', qtyLabel: qtyLabel, macros: final, rememberItems: remember, nq: nq, fiberUnknown: fiberUnknown, plate: { kcal: Math.round(base.kcal), protein: base.protein, carbs: base.carbs, fat: base.fat, fiber: base.fiber }, portion: p }); } }}>{kcalHigh ? ((verb || 'Log') + ' ' + final.kcal + ' kcal anyway') : (itemised ? ('Log ' + logItems.length + ' items · ' + final.kcal + ' kcal') : ((verb || 'Add') + ' ' + final.kcal + ' kcal' + wasSuffix))}</Btn>
     {canItemise && <button onClick={() => setAsOne(v => !v)} className="w-full text-[12px] text-[var(--muted)] mt-1 min-h-[44px] underline">{asOne ? 'Log each item separately instead' : 'Log as one meal entry instead'}</button>}
   </div>);
 }
@@ -17351,7 +17390,7 @@ function DescribeTab({ db, onPick, onAddItems, onScan, onBack, initialFiles, day
    there reconsidering. So when the meal you are logging into already has something in it, this
    offers to treat it as provisional: the remaining budget is worked out as though it were not there,
    and choosing a dish swaps it out in one action, with one undo. */
-function MenuTab({ db, day, mealName, planned, onPick, onAddItems, onScan }) {
+function MenuTab({ db, day, mealName, planned, onPick, onAddItems, onScan, onSettle }) {
   const MAX_FILES = 4;
   const SHOWN = 3;
   const [swap, setSwap] = useState(true);   // a planned meal is provisional by default, see above
@@ -17387,6 +17426,15 @@ function MenuTab({ db, day, mealName, planned, onPick, onAddItems, onScan }) {
   const [streamed, setStreamed] = useState(0);  // dishes that have arrived so far, while streaming
   const [q, setQ] = useState('');               // what they are looking for
   const [ftype, setFtype] = useState('');       // which kind of food they fancy, '' for all
+  const [dish, setDish] = useState('');         // "I know what I'm having": one dish, no shortlist
+  const [pickCtx, setPickCtx] = useState(null); // what the menu said about the dish being confirmed
+  /* Your plates, from every menu forecast you have settled with a photo. Read once per diary. The
+     UK food tables are wanted for the one-dish route's hints the moment the tab opens, as on the
+     Estimate tab, not fetched in a race with the request. */
+  const memory = useMemo(() => E.platesMemory(db.log_entries), [db.log_entries]);
+  useEffect(() => { loadGenericFoods().catch(() => {}); }, []);
+  // A dish already picked off a menu for this meal and not yet settled: the food is probably here.
+  const pending = (planned || []).filter(e => E.isMenuForecast(e));
 
   /* A LINK IS A LINK WHEREVER IT WAS TYPED. This started out only reading the paste box, and that
      was wrong in the way that only shows up once someone uses it: "Where are you eating?" is the
@@ -17460,10 +17508,14 @@ function MenuTab({ db, day, mealName, planned, onPick, onAddItems, onScan }) {
   const linkPlace = linkUrl ? (got.place || MenuIdeas.placeFromUrl(linkUrl)) : '';
   const typedPlace = placeIsLink ? '' : place.trim();
   const askedPlace = typedPlace || linkPlace;
-  const canRun = imgs.length > 0 || !!menuTextAll || !!got.pdf || !!askedPlace;
+  const oneDish = dish.trim();
+  const canRun = imgs.length > 0 || !!menuTextAll || !!got.pdf || !!askedPlace || !!oneDish;
 
   async function run() {
     if (!canRun) { setErr('Photograph the menu, or tell me where you are eating.'); return; }
+    // They already know what they are having, so a shortlist would be an answer to a question they
+    // did not ask. Price the one dish, reading it off the menu photos when there are any.
+    if (oneDish) { await priceOne({ name: oneDish }, '', imgs.filter(f => !f.pdf).map(f => f.file)); return; }
     setErr('');
     // Tapping Read the menu before the link has come back is normal - it is the first thing on the
     // screen. Rather than disable the button or drop the menu we were seconds from having, wait for
@@ -17500,16 +17552,23 @@ function MenuTab({ db, day, mealName, planned, onPick, onAddItems, onScan }) {
            the model still could not read enough of it, the prompt has it say so in `note`, which is
            rendered directly above. */
         const sentMenu = !!(text || files.length);
+        /* Your own plates go in over the forecast: a dish you photographed here before is ranked on
+           what actually arrived, and labelled as yours (Engine.platesMemory). */
+        const where = typedPlace || g.place || out.place || linkPlace;
+        const dishes = MenuIdeas.applyMemory(out.dishes, n => E.plateFor(memory, where, n));
         // The menu itself is kept alongside the ranked answer, because the shortlist is not the
         // menu and someone who does not fancy any of the six needs to be able to see the rest.
-        setRes(Object.assign({}, out, { menuRead: out.menuRead || sentMenu, sourceMenu: text || '' }));
+        setRes(Object.assign({}, out, { dishes: dishes, place: out.place || where, menuRead: out.menuRead || sentMenu, sourceMenu: text || '' }));
         setAll(false); setView(rem ? 'fit' : 'protein'); setErr('');
       }
     } catch (e) { setErr(aiErrorText(e, 'Could not read that menu. Try again.')); }
     setBusy('');
   }
 
-  function choose(s) { setPicked(s); setEst(MenuIdeas.toEstimate(s)); setRefineCount(0); setVer(v => v + 1); }
+  function choose(s) {
+    setPicked(s); setEst(MenuIdeas.toEstimate(s)); setRefineCount(0); setVer(v => v + 1);
+    setPickCtx(MenuIdeas.contextFor(s, { place: (res && res.place) || askedPlace }));
+  }
 
   /* ---- the rest of the menu, priced only when someone actually wants it ------------------------
      Pricing forty dishes up front would be a minute of waiting and a bill to match, for a screen
@@ -17520,21 +17579,26 @@ function MenuTab({ db, day, mealName, planned, onPick, onAddItems, onScan }) {
      The reply lands in exactly the shape the confirm screen already takes, so a dish picked out of
      the browse list is indistinguishable from one picked off the shortlist from here on: same review,
      same portion controls, same UK food-tables check, same logging. */
-  async function priceOne(item, section) {
+  async function priceOne(item, section, files) {
     setBusy('one');
     setErr('');
     try {
-      const where = place.trim() || (res && res.place) || linkPlace;
+      const where = typedPlace || (res && res.place) || linkPlace;
+      const words = [item.name, item.description].filter(Boolean).join(' ');
+      const withMenu = (files || []).length > 0;
       const prompt = 'Estimate the macros for ONE dish as a restaurant would serve it (eaten in England).'
-        + '\nThe dish, exactly as their menu lists it: "' + item.name + '"'
+        + '\nThe dish, ' + (item.description || section || item.price ? 'exactly as their menu lists it' : 'as they named it') + ': "' + item.name + '"'
+        + (withMenu ? '\nPhotos of the menu are attached. Find this dish on it and use its description: what it comes with and how it is cooked.' : '')
         + (item.description ? '\nThe menu\'s own description: "' + item.description + '"' : '')
         + (section ? '\nIt is under "' + section + '" on the menu, which tells you the course and so the likely portion.' : '')
         + (item.price ? '\nIts menu price is ' + item.price + ', which is a clue to the size.' : '')
         + (where ? '\nThe restaurant: ' + where + '. If that is a UK chain, use its published nutrition.' : '')
         + '\nAssume the dish comes as described, including anything the description says it is served with.'
-        + ' Name it as the menu names it. Respond ONLY with the JSON.';
-      const est = await claudeVision([], prompt, { model: AI_MODEL, maxTokens: 2500, cacheText: AI_PROMPT });
+        + ' Name it as the menu names it. Respond ONLY with the JSON.'
+        + personalFoodHint(db) + personalNumbersHint(db, words) + cofidRefHint(words);
+      const est = await claudeVision(files || [], prompt, { model: AI_MODEL, maxTokens: 2500, cacheText: AI_PROMPT, maxImg: MENU_IMG_MAX });
       setPicked({ name: item.name });
+      setPickCtx(MenuIdeas.contextFor({ name: item.name, description: item.description, price: item.price, kcal_low: est && est.kcal_low, kcal_high: est && est.kcal_high }, { place: where, section: section }));
       setEst(est);
       setRefineCount(0);
       setVer(v => v + 1);
@@ -17579,9 +17643,9 @@ function MenuTab({ db, day, mealName, planned, onPick, onAddItems, onScan }) {
   if (est) return (<div className="fade-in">
     <AiConfirm key={ver} est={est} db={db} busy={busy === 'refine'} refineCount={refineCount} onRefine={refine} preferOne
       verb={hasPlan && swap ? 'Swap in' : 'Add'}
-      onAdd={it => onPick(Object.assign({}, it, { replaceIds: replacing }))}
+      onAdd={it => onPick(Object.assign({}, it, { replaceIds: replacing, estCtx: pickCtx }))}
       onAddItems={its => onAddItems(its, replacing)}
-      onCancel={() => { setEst(null); setPicked(null); }} dayRest={day && day.rest} dayTarget={day && day.target} />
+      onCancel={() => { setEst(null); setPicked(null); setPickCtx(null); }} dayRest={day && day.rest} dayTarget={day && day.target} />
     {err && <div className="text-[12px] mt-3" style={{ color: 'var(--fat-ink)' }}>{err}</div>}
   </div>);
   if (busy) return <DinoLoader label={busy === 'refine' ? 'Re-working it out' : busy === 'link' ? 'Fetching their menu' : busy === 'one' ? 'Working out that dish'
@@ -17642,9 +17706,12 @@ function MenuTab({ db, day, mealName, planned, onPick, onAddItems, onScan }) {
               {/* Measured or reasoned, said once per dish and never louder than the dish's own name.
                   It is the most useful thing we can tell someone about a number they are about to act
                   on, and it is the difference between a tool and a guess with a nice font. */}
-              <span className="pf text-[11px] uppercase shrink-0" style={{ color: s.published ? 'var(--good-ink)' : 'var(--muted)', letterSpacing: '0.1em' }}>{s.published ? 'Published' : 'Estimate'}</span>
+              <span className="pf text-[11px] uppercase shrink-0" style={{ color: (s.mine || s.published) ? 'var(--good-ink)' : 'var(--muted)', letterSpacing: '0.1em' }}>{s.mine ? 'Yours' : s.published ? 'Published' : 'Estimate'}</span>
             </div>
             {s.description && <div className="text-[12px] leading-snug mt-0.5" style={{ color: 'var(--muted)' }}>{s.description}</div>}
+            {/* Your photo of it last time beats the forecast, and the forecast it replaced is said
+                once so the swap is never silent (DESIGN.md Page rules §3). */}
+            {s.mine && <div className="tnum text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>From your photo of it last time. The menu says {s.mine.forecast_kcal} kcal.</div>}
             <div className="tnum text-[12.5px] mt-1.5">
               <span className="font-bold" style={{ color: 'var(--text)' }}>{s.kcal}</span> <span style={{ color: 'var(--muted)' }}>kcal</span>
               {' · '}<span style={{ color: PRO_T }}>{Math.round(s.protein_g)}g P</span>
@@ -17753,7 +17820,7 @@ function MenuTab({ db, day, mealName, planned, onPick, onAddItems, onScan }) {
       </div>)}
 
       <div className="text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-        Pick one to check the numbers and log it. When the food turns up, open it in your diary and tap Update with a photo to settle it properly.
+        Pick one to check the numbers and log it. When the food comes, snap it and I will settle the numbers from the plate.
       </div>
       {err && <div className="text-[12px] mt-3 fade-in" style={{ color: 'var(--fat-ink)' }}>{err}</div>}
     </div>);
@@ -17790,6 +17857,15 @@ function MenuTab({ db, day, mealName, planned, onPick, onAddItems, onScan }) {
 
   // ---- the ask: photograph the menu, name the place, go ----
   return (<div>
+    {/* The food is probably here. One row, above everything else, because settling the dish already
+        picked is far likelier to be why they came back than reading the menu again. */}
+    {onSettle && pending.length > 0 && <button onClick={() => onSettle(pending[0].id)} className="w-full flex items-center gap-3 p-3 mb-3 text-left" style={{ border: '2px solid var(--border)', background: 'var(--surface2)', minHeight: 56 }}>
+      <span style={{ color: 'var(--link)' }}><Icon.cam width="24" height="24" className="shrink-0" /></span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13.5px] font-semibold leading-snug" style={{ color: 'var(--text)' }}>{pending[0].name} here? Snap it</span>
+        <span className="block text-[11px] leading-snug mt-0.5" style={{ color: 'var(--muted)' }}>The photo settles the {Math.round((pending[0].computed_macros || {}).kcal || 0)} kcal the menu forecast.</span>
+      </span>
+    </button>}
     <div className="text-[12px] mb-3 leading-snug" style={{ color: 'var(--muted)' }}>Eating out? Show me the menu and I will price what is on it. Nothing is logged until you pick something and confirm it.</div>
     {swapBar}
     {rem && <SheetBox className="p-3 mb-4">
@@ -17833,6 +17909,12 @@ function MenuTab({ db, day, mealName, planned, onPick, onAddItems, onScan }) {
       {placeIsLink && linkNote}
     </div>
 
+    {/* For when the decision is already made. Filled in, the button prices this one dish instead of
+        ranking the menu, reading it off the menu photos when there are any. */}
+    <Field label="Know what you're having?">
+      <TextInput value={dish} onChange={e => setDish(e.target.value)} placeholder="e.g. chicken katsu curry" />
+    </Field>
+
     {!noteOpen && <button onClick={() => setNoteOpen(true)} className="hit text-[12px] mb-4 block" style={{ color: 'var(--link)' }}>+ Add a note</button>}
     {noteOpen && <div className="mb-4 fade-in">
       <Field label="Anything else?" hint="Allergies, what you fancy, whether a pudding is happening.">
@@ -17840,7 +17922,7 @@ function MenuTab({ db, day, mealName, planned, onPick, onAddItems, onScan }) {
       </Field>
     </div>}
 
-    <Btn kind="accent" className="w-full" disabled={!canRun} style={{ opacity: canRun ? 1 : 0.5 }} onClick={run}>Read the menu</Btn>
+    <Btn kind="accent" className="w-full" disabled={!canRun} style={{ opacity: canRun ? 1 : 0.5 }} onClick={run}>{oneDish ? 'Price this dish' : 'Read the menu'}</Btn>
     {onScan && <div className="flex items-center justify-between gap-2 p-3 mt-4" style={{ border: '2px solid var(--border)', background: 'var(--surface2)' }}>
       <div className="text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>Already eaten it? A photo is more accurate.</div>
       <button onClick={onScan} className="hit text-[12px] font-semibold shrink-0 px-3" style={{ color: 'var(--link)' }}>Estimate it</button>
@@ -17871,7 +17953,7 @@ function MenuTab({ db, day, mealName, planned, onPick, onAddItems, onScan }) {
    quantity and the identity, the old figures survive only where a photo cannot see (the oil in the
    sauce, the drink out of frame). Itemising is off here on purpose: one entry cannot become five
    without becoming a different thing than the one you were updating. */
-function PhotoUpdateSheet({ db, entry, onSave, onClose }) {
+function PhotoUpdateSheet({ db, entry, onSave, onClose, autoCam }) {
   // `Sheet` arms the back layer for us.
   const MAX_PHOTOS = 3;
   const [imgs, setImgs] = useState([]);
@@ -17879,33 +17961,35 @@ function PhotoUpdateSheet({ db, entry, onSave, onClose }) {
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const [result, setResult] = useState(null); const [ver, setVer] = useState(0);
   const [refineCount, setRefineCount] = useState(0); const [answered, setAnswered] = useState('');
-  const [cam, setCam] = useState(false);
+  // Opened from "Snap it when it comes", the camera IS the next step, so it opens straight away.
+  const [cam, setCam] = useState(!!autoCam);
   function addImgs(list) { const arr = Array.from(list || []).map(f => ({ id: Store.uid(), file: f, url: URL.createObjectURL(f) })); setImgs(x => x.concat(arr).slice(0, MAX_PHOTOS)); }
   function remImg(id) { setImgs(x => x.filter(f => f.id !== id)); }
+  /* A dish picked off a menu (design-plans/47). Its menu context changes the prompt, and the FIRST
+     photo of it is free: it is the second half of one meal, and charging a free account twice for
+     one dinner was the reason to stop half way. The proxy holds the real rule (one free settle per
+     entry, capped at the monthly allowance); `settleId` is how it knows which entry. */
+  const fromMenu = E.settleKind(entry) !== 'plain';
+  const freeSettle = E.isMenuForecast(entry);
+  const settleId = freeSettle ? entry.id : '';
   // Same as the Estimate tab: the UK food tables are wanted the moment someone taps the button, not
   // fetched in a race with the request.
   useEffect(() => { loadGenericFoods().catch(() => {}); }, []);
   const before = entry.computed_macros || {};
   const brief = E.priorEstimateBrief(entry);
-  const words = ((entry.name || '') + ' ' + note).trim();
-  const shot = imgs.length === 1 ? 'The attached photo shows the real food and settles this' : 'The attached photos show the real food and settle this';
-  const ctx = () => 'Context: food or drink consumed in England. This is a RE-ESTIMATE of something already in the user\'s food diary.'
-    + ' They logged it earlier, before eating, as a plan or a guess, and have now photographed what actually turned up.'
-    + (brief ? ' What their diary currently says: ' + brief : '')
-    + ' ' + shot + ': work out the portion and the components from the photo rather than from those figures.'
-    + ' Treat what they logged as what they EXPECTED rather than as a measurement, and correct it wherever the photo disagrees, downwards as readily as upwards.'
-    + ' Where the photo genuinely cannot show something they clearly had (oil or butter in a sauce, a drink out of frame, a side they have already finished), keep it.'
-    + ' Keep the name they gave it unless the photo shows a different dish.'
-    + (note.trim() ? ' They add: "' + note.trim() + '"' : '')
-    + ' If a UK chain is named (e.g. Nando\'s, Wagamama, Pret, Greggs, Wetherspoons), anchor to that chain\'s PUBLISHED nutrition for the named item(s), adjusting for size and add-ons.'
+  // The menu's description rides into the word matching too, so the UK food tables and their own
+  // corrected foods can match the parts it names ("halloumi", "sweet potato fries"), not only the name.
+  const words = E.settleWords(entry, note);
+  // The wording lives in the engine, where it is tested: see Engine.settlePrompt.
+  const ctx = () => E.settlePrompt(entry, { photos: imgs.length, note: note })
     + personalFoodHint(db) + personalNumbersHint(db, words) + cofidRefHint(words);
   async function run() {
     if (!imgs.length) { setErr('Add a photo of what you actually had.'); return; }
     setBusy(true); setErr('');
     try {
-      const est = await claudeVision(imgs.map(i => i.file), ctx(), { model: AI_MODEL, maxTokens: 3000, maxImg: 768, cacheText: AI_PROMPT });
+      const est = await claudeVision(imgs.map(i => i.file), ctx(), { model: AI_MODEL, maxTokens: 3000, maxImg: 768, cacheText: AI_PROMPT, settle: settleId });
       setResult(est); setVer(v => v + 1);
-      try { window.MTRACK && MTRACK('photo_update', { outcome: 'estimated', photos: imgs.length, noted: !!note.trim(), was: Math.round(+before.kcal || 0) }); } catch (_) {}
+      try { window.MTRACK && MTRACK('photo_update', { outcome: 'estimated', photos: imgs.length, noted: !!note.trim(), was: Math.round(+before.kcal || 0), from: fromMenu ? 'menu' : 'other', kind: E.settleKind(entry) }); } catch (_) {}
     } catch (e) { setErr(aiErrorText(e, 'The update didn’t come back. Try again.')); }
     setBusy(false);
   }
@@ -17914,8 +17998,11 @@ function PhotoUpdateSheet({ db, entry, onSave, onClose }) {
     if (via === 'question') setAnswered('used');
     setBusy(true); setErr('');
     try {
+      const c = fromMenu ? entry.est_ctx : null;
       const prompt = 'Revise this meal estimate (consumed in England, re-estimated from the attached photo of the real food). Previous estimate JSON: ' + JSON.stringify(result)
         + (brief ? '\nWhat the user had originally logged, before the photo: ' + brief : '')
+        + (c && c.description ? '\nThe menu' + (c.place ? ' at ' + c.place : '') + ' describes it as: "' + c.description + '"' : '')
+        + (c && c.published ? '\nThe original figure was the chain\'s published nutrition: keep to it except where the photo or their correction shows a difference.' : '')
         + (note.trim() ? '\nTheir note: "' + note.trim() + '"' : '')
         + '\nThe user says: "' + correction + '". Return the SAME JSON structure, adjusted. Keep totals equal to the sum of items and stay calibrated: change only what their correction actually implies, and do not drift the other components up or down to compensate. Keep any weights the user explicitly stated fixed at their stated grams (user_specified true) unless they now change them. Set "question" to "" and "question_options" to [] in your reply: you get one question per estimate, and it has already been asked. Respond ONLY with the JSON.';
       const est = await claudeVision(imgs.map(i => i.file), prompt, { model: AI_MODEL, maxTokens: 3000, maxImg: 768 });
@@ -17924,8 +18011,8 @@ function PhotoUpdateSheet({ db, entry, onSave, onClose }) {
     setBusy(false);
   }
   if (cam) return <MealCamera onFiles={fs => { addImgs(fs); setCam(false); }} onClose={() => setCam(false)}
-    title="Photograph what you actually had" subtitle="It replaces the estimate already in your diary"
-    frameHint="Fit the whole plate in the frame, then tap to capture." />;
+    title={fromMenu ? 'Photograph it as it arrived' : 'Photograph what you actually had'} subtitle="It replaces the estimate already in your diary"
+    frameHint={fromMenu ? 'Get the whole plate and your knife and fork in. For a bowl, add a second shot from the side.' : 'Fit the whole plate in the frame, then tap to capture.'} />;
   return (
     <Sheet title="Update with a photo" onClose={onClose} wide z={60}>
       <div>
@@ -17945,13 +18032,17 @@ function PhotoUpdateSheet({ db, entry, onSave, onClose }) {
             <div className="text-[11px] text-[var(--muted)] mb-0.5">Currently logged{entry.qty_label ? ' · ' + entry.qty_label : ''}</div>
             <div className="tnum text-[13px]"><span className="font-bold" style={{ color: 'var(--text2)' }}>{Math.round(+before.kcal || 0)} kcal</span> · <span style={{ color: PRO_T }}>{Math.round(+before.protein || 0)}g P</span> · <span style={{ color: CARB_T }}>{Math.round(+before.carbs || 0)}g C</span> · <span style={{ color: FAT_T }}>{Math.round(+before.fat || 0)}g F</span></div>
           </div>
-          <div className="text-[12px] text-[var(--muted)] mb-3 leading-snug">You logged this before you ate it. Snap the real thing and the AI re-does the estimate, replacing this entry rather than adding another.</div>
+          <div className="text-[12px] text-[var(--muted)] mb-3 leading-snug">{fromMenu
+            ? ('You picked this off the menu' + (entry.est_ctx.place ? ' at ' + entry.est_ctx.place : '') + '. Snap it as it arrived: the menu says what is in it, the photo says how much.')
+            : 'You logged this before you ate it. Snap the real thing and the AI re-does the estimate, replacing this entry rather than adding another.'}</div>
           {imgs.length < MAX_PHOTOS && <button onClick={() => setCam(true)} className="w-full flex items-center justify-center gap-2 mb-3 pixel-btn py-3 text-[13px] font-medium" style={{ background: 'var(--surface3)', color: 'var(--text)' }}><Icon.cam width="24" height="24" /> {imgs.length ? 'Add another photo' : 'Take or upload a photo'}</button>}
           {imgs.length > 0 && <div className="flex gap-2 flex-wrap mb-3">{imgs.map(i => (<div key={i.id} className="relative"><img src={i.url} alt="" className="w-16 h-16 object-cover border border-[var(--hairline)]" /><button onClick={() => remImg(i.id)} className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-black/80 border border-[var(--hairline)] text-white text-xs leading-none" aria-label="Remove photo"><Icon.close width="16" /></button></div>))}</div>}
           <textarea value={note} onChange={e => setNote(e.target.value)} rows={2} className={inputCls + ' resize-y leading-relaxed'} placeholder="Anything different from the plan? e.g. bigger than I expected, came with chips" />
           {/* This is a full AI estimate and it is billed like one. Saying so before the tap, rather
               than letting the paywall say it after, is the difference between a price and a shock. */}
-          {window.MISPREMIUM !== true && <div className="text-[11px] text-[var(--muted)] mt-2 leading-snug">Re-estimating uses one of your free AI logs.</div>}
+          {window.MISPREMIUM !== true && <div className="text-[11px] text-[var(--muted)] mt-2 leading-snug">{freeSettle
+            ? 'Free: the first photo of a menu pick does not use one of your AI logs.'
+            : 'Re-estimating uses one of your free AI logs.'}</div>}
           {/* Live rather than disabled, matching the Estimate tab it is a sibling of: that one takes
               the tap and says what is missing. A greyed slab with no explanation beside it is the
               one thing on this screen that cannot tell you why it will not work. */}
@@ -21884,6 +21975,19 @@ function demoStateBuild() {
     mk(D(6), 'm_1', 'Eggs on wholemeal toast', 240), mk(D(6), 'm_2', 'Chicken salad wrap', 250),
     mk(D(6), 'm_3', 'Cottage pie (ready meal)', 450), mk(D(6), 'm_s', 'Apple', 180),
   ];
+  /* `?demo&menu` previews eating out (design-plans/47): tonight's dinner picked off a menu and not yet
+     photographed, and the same dish settled from a photo at the same place a fortnight ago, so the
+     forecast row, the Menu tab's "here? Snap it" and "Yours" on a menu result can all be reviewed. */
+  if (new URLSearchParams(window.location.search).has('menu')) {
+    const ctx = (over) => Object.assign({ v: 1, kind: 'menu', place: 'Dishoom', dish: 'Chicken ruby', description: 'Tikka chicken in a rich, buttery tomato curry. With steamed rice.',
+      section: 'Grills and curries', price: '£15.90', published: false, kcal_low: 690, kcal_high: 1010, tweak: '', forecast: { kcal: 850, protein: 52, carbs: 78, fat: 34 }, at: Date.now() }, over || {});
+    const ruby = (dateISO, m, extra) => Object.assign({ id: Store.uid(), date: dateISO, meal_id: 'm_3', ref_type: 'food', name: 'Chicken ruby', source: 'ai_estimate',
+      qty_label: '1 portion', computed_macros: m, nq: null }, extra || {});
+    s.log_entries.push(ruby(today, { kcal: 850, protein: 52, carbs: 78, fat: 34, fiber: 4 }, { est_ctx: ctx() }));
+    const then = Date.now() - 14 * 864e5;
+    s.log_entries.push(ruby(D(14), { kcal: 960, protein: 55, carbs: 82, fat: 42, fiber: 4 }, { photo_updated_at: then,
+      est_ctx: ctx({ at: then, settled: { at: then, eaten: 1, plate: { kcal: 960, protein: 55, carbs: 82, fat: 42, fiber: 4 } } }) }));
+  }
   s.weight_entries = [[14, 84.6], [12, 84.4], [10, 84.1], [8, 83.9], [6, 83.6], [4, 83.5], [2, 83.2], [0, 83.0]]
     .map(([ago, w]) => ({ id: Store.uid(), date: shiftISO(today, -ago), scale_weight: w }));
   s.last_checkin = shiftISO(today, -7);   // a full cycle ago, so the demo can actually run a check-in
@@ -24254,6 +24358,12 @@ function App() {
   const [recovering, setRecovering] = useState(false);
   const [showWelcome, setShowWelcome] = useState(false);
   const [adding, setAdding] = useState(null);
+  /* The settle sheet, at the app root so the toast after a menu pick and the Menu tab can open it
+     as well as the diary (design-plans/47). Held by id and read back from the diary, so it always
+     settles the entry as it stands now. */
+  const [settle, setSettle] = useState(null); // { id, cam }
+  const openSettle = (id, cam) => { setAdding(null); setSettle({ id: id, cam: !!cam }); };
+  const settleEntry = settle ? (db.log_entries || []).find(e => e.id === settle.id) : null;
   const [talking, setTalking] = useState(false);   // the buddy conversation, opened from the Today dock
   const [fresh, setFresh] = useState(false);
   const [checkingIn, setCheckingIn] = useState(false); // true = fresh check-in, 'review' = reopen the pending proposal
@@ -24912,7 +25022,10 @@ function App() {
       const fibPending = E.needsFibre({ fiberUnknown: item.fiberUnknown, kcal: macros.kcal, carbs: macros.carbs, is_alcohol: item.is_alcohol });
       // serving_g rides along so the edit sheet can offer the grams/portions toggle later. Without
       // it the two units cannot be converted, and editing was stuck with whatever unit you logged in.
-      d.log_entries.push({ id: entryId, date, meal_id: mealId, ref_type: item.is_alcohol ? 'alcohol' : 'food', name: item.name, source: item.source, is_alcohol: !!item.is_alcohol, alcohol_split: item.alcohol_split, qty_label: item.qtyLabel || '', amount: item.amount, unit: item.unit, unit_noun: item.unitNoun, serving_g: +item.savedServingG || undefined, serving_label: item.savedServingLabel || undefined, computed_macros: macros, nq: nq, fiber_pending: fibPending || undefined, fiber_est: item.fiberEst || undefined, sort_order: d.log_entries.length });
+      d.log_entries.push({ id: entryId, date, meal_id: mealId, ref_type: item.is_alcohol ? 'alcohol' : 'food', name: item.name, source: item.source, is_alcohol: !!item.is_alcohol, alcohol_split: item.alcohol_split, qty_label: item.qtyLabel || '', amount: item.amount, unit: item.unit, unit_noun: item.unitNoun, serving_g: +item.savedServingG || undefined, serving_label: item.savedServingLabel || undefined, computed_macros: macros, nq: nq, fiber_pending: fibPending || undefined, fiber_est: item.fiberEst || undefined, sort_order: d.log_entries.length,
+        // What the menu said about a dish picked off it (MenuIdeas.contextFor), with the figure as
+        // actually logged as its forecast, so a photo of the plate can settle it later.
+        est_ctx: item.estCtx ? Object.assign({}, item.estCtx, { forecast: { kcal: Math.round(macros.kcal), protein: Math.round(macros.protein), carbs: Math.round(macros.carbs), fat: Math.round(macros.fat) }, at: Date.now() }) : undefined });
       // A saved food keeps the best record we have ever had for it: a fresh one replaces it, but
       // re-logging from a path that carries none must not wipe it.
       if (food) { food.macros = macros; food.last_qty = item.qtyLabel || food.last_qty; if (item.nq) food.nq = item.nq; food.updated_at = Date.now(); }
@@ -24945,7 +25058,12 @@ function App() {
       tombstone(d, [entryId]); d.log_entries = d.log_entries.filter(x => x.id !== entryId);
       if (swapped.length) { untombstone(d, swapIds); swapped.forEach(e => d.log_entries.push(JSON.parse(JSON.stringify(e)))); }
     });
-    showToast(swapped.length ? ('Swapped in ' + item.name) : ('Added ' + item.name), 'Undo', undo, 'Adjust', () => setAdjusting(entryId));
+    /* A dish picked off a menu is a forecast, and the moment it is logged is the one moment the
+       person is certainly looking at the app. So the toast says what to do when the food comes, and
+       its second action is the plate step itself, for when it already has. It stays in the diary as
+       a forecast with a camera on its row either way, so ignoring this costs nothing. */
+    if (item.estCtx && item.source === 'ai_estimate') showToast((swapped.length ? 'Swapped in ' : 'Added ') + item.name + '. Snap it when it comes', 'Undo', undo, 'Snap the plate', () => openSettle(entryId, true));
+    else showToast(swapped.length ? ('Swapped in ' + item.name) : ('Added ' + item.name), 'Undo', undo, 'Adjust', () => setAdjusting(entryId));
   }
   /* One diary entry PER item, with each item also becoming a reusable, gram-scalable smart food.
      Shared by the recipe "log itemised" path and by AI meal estimates, because both turn one
@@ -25219,7 +25337,9 @@ function App() {
           onSaveWeight={(kg) => { update(d => { d.weight_entries = d.weight_entries || []; const ex = d.weight_entries.find(x => x.date === tday); if (ex) ex.scale_weight = +kg.toFixed(2); else d.weight_entries.push({ id: Store.uid(), date: tday, scale_weight: +kg.toFixed(2) }); recomputeTrend(d); }); showToast('Logged ' + fmtWeight(kg, db.profile.weight_unit) + '. Nice one.'); }}
           onOpenScreen={(view) => { setTalking(false); if (view === 'checkin') { setView('goals'); setCheckingIn(true); } else if (view === 'weigh') { setView('dashboard'); setWeighing(true); } else if (view === 'play') { setDexOpen(true); } else setView(view); }} />
       ); })()}
-      {adding && <LogSheet db={db} update={update} meals={mealsForDay(db, adding.date)} target={adding} onAdd={(mealId, item) => addEntry(adding.date, mealId, item)} onAddMeal={(mealId, items) => addMeal(adding.date, mealId, items)} onAddItems={(mealId, items, replaceIds) => addEstimateItems(adding.date, mealId, items, replaceIds)} onClose={() => setAdding(null)} isPremium={isPremium} aiCalls={aiCalls} />}
+      {adding && <LogSheet db={db} update={update} meals={mealsForDay(db, adding.date)} target={adding} onAdd={(mealId, item) => addEntry(adding.date, mealId, item)} onAddMeal={(mealId, items) => addMeal(adding.date, mealId, items)} onAddItems={(mealId, items, replaceIds) => addEstimateItems(adding.date, mealId, items, replaceIds)} onClose={() => setAdding(null)} onSettle={(id) => openSettle(id, true)} isPremium={isPremium} aiCalls={aiCalls} />}
+      {settleEntry && <PhotoUpdateSheet db={db} entry={settleEntry} autoCam={settle.cam} onClose={() => setSettle(null)}
+        onSave={(item) => { setSettle(null); savePhotoUpdateWithUndo(update, showToast, settleEntry, item); }} />}
       {checkingIn && <CheckInModal db={db} update={update} onClose={() => setCheckingIn(false)} resume={checkingIn === 'review' ? db.pending_adjustment : null} isPremium={isPremium} />}
       {/* One quick weigh sheet for the whole app: the buddy's ask, the Progress button and the
           ?action=weigh shortcut all land here rather than each growing their own entry point. */}

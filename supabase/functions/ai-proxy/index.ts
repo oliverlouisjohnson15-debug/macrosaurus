@@ -200,6 +200,14 @@ Deno.serve(async (req) => {
   // AFTER the monthly free allowance is exhausted), so we can decrement the pool after a good call.
   let usedBonus = false;
   let tasteClaimed = false;
+  /* A MENU FORECAST SETTLED BY ITS PLATE (design-plans/47). A dish picked off a menu is logged before
+     it arrives, and the photo of the plate that settles it is the second half of the same meal, so
+     the first settle of each entry does not spend a free AI log. The client names the entry in
+     `settle`; the claim is one row per entry in free_settles, so the same entry is never free twice,
+     and the rows are capped per month at the free allowance, so a modified client that invents ids
+     gets at most that many extra calls. Only a meal estimate on the first hop qualifies. */
+  const settleId = typeof payload?.settle === 'string' ? payload.settle.trim().slice(0, 64) : '';
+  let settleClaimed = false;
   if (!isOwner) {
     const [{ data: usage }, { data: limit }, { data: cfg }, { data: sub }, { data: rewards }, { data: trial }] = await Promise.all([
       admin.from('ai_usage').select('spend_usd, calls').eq('user_id', userId).eq('period', period).maybeSingle(),
@@ -234,8 +242,19 @@ Deno.serve(async (req) => {
             .select('feature');
           tasteClaimed = Array.isArray(claimed) && claimed.length > 0;
         }
+        if (!tasteClaimed && settleId && feature === 'meal' && hop === 0) {
+          const settleCap = Number(cfg?.free_ai_monthly ?? FALLBACK_FREE_MONTHLY);
+          const { count } = await admin.from('free_settles').select('settle_id', { count: 'exact', head: true })
+            .eq('user_id', userId).eq('period', period);
+          if ((count ?? 0) < settleCap) {
+            const { data: claimed } = await admin.from('free_settles')
+              .upsert({ user_id: userId, settle_id: settleId, period }, { onConflict: 'user_id,settle_id', ignoreDuplicates: true })
+              .select('settle_id');
+            settleClaimed = Array.isArray(claimed) && claimed.length > 0;
+          }
+        }
       }
-      if (!isPremium && !tasteClaimed) {
+      if (!isPremium && !tasteClaimed && !settleClaimed) {
         if (feature === 'bodyfat') {
           return json({ error: {
             type: 'premium_required', feature: 'bodyfat',
@@ -341,6 +360,10 @@ Deno.serve(async (req) => {
   const releaseTaste = async () => {
     try { await admin.from('premium_tastes').delete().eq('user_id', userId).eq('feature', feature); } catch (_) { /* non-fatal */ }
   };
+  // A free settle that produced no answer is handed back too, so they can try the photo again.
+  const releaseSettle = async () => {
+    try { await admin.from('free_settles').delete().eq('user_id', userId).eq('settle_id', settleId); } catch (_) { /* non-fatal */ }
+  };
   // Forward to Anthropic with the SERVER key.
   let aRes: Response;
   try {
@@ -351,6 +374,7 @@ Deno.serve(async (req) => {
     });
   } catch (e) {
     if (tasteClaimed) await releaseTaste();
+    if (settleClaimed) await releaseSettle();
     return json({ error: { message: 'Upstream AI request failed: ' + (e as Error).message } }, 502);
   }
 
@@ -367,8 +391,9 @@ Deno.serve(async (req) => {
       const price = PRICES[model];
       const c = inTok * price.in + outTok * price.out;
       if (tasteClaimed && !acc) await releaseTaste();
+      if (settleClaimed && !acc) await releaseSettle();
       try {
-        if (hop === 0 && !tasteClaimed) await admin.rpc('add_ai_usage', { p_user: userId, p_period: period, p_cost: c });
+        if (hop === 0 && !tasteClaimed && !settleClaimed) await admin.rpc('add_ai_usage', { p_user: userId, p_period: period, p_cost: c });
         else await admin.rpc('add_ai_spend', { p_user: userId, p_period: period, p_cost: c });
         if (c > 0) await admin.rpc('add_ai_usage_model', { p_user: userId, p_period: period, p_model: model, p_cost: c });
         if (usedBonus) await admin.rpc('consume_referral_bonus', { p_user: userId });
@@ -416,6 +441,7 @@ Deno.serve(async (req) => {
   const data = await aRes.json();
   // A taste that did not produce an answer is handed back, so a failed call does not use it up.
   if (tasteClaimed && !aRes.ok) await releaseTaste();
+  if (settleClaimed && !aRes.ok) await releaseSettle();
 
   // Record real cost + call count from token usage for EVERYONE, owner included.
   let cost = 0;
@@ -431,7 +457,7 @@ Deno.serve(async (req) => {
     // without lying to a free user about what they have left.
     try {
       // A free taste records its spend but does not use up one of the free monthly logs.
-      if (hop === 0 && !tasteClaimed) await admin.rpc('add_ai_usage', { p_user: userId, p_period: period, p_cost: cost });
+      if (hop === 0 && !tasteClaimed && !settleClaimed) await admin.rpc('add_ai_usage', { p_user: userId, p_period: period, p_cost: cost });
       else await admin.rpc('add_ai_spend', { p_user: userId, p_period: period, p_cost: cost });
     } catch (_) { /* non-fatal */ }
     if (cost > 0) {
