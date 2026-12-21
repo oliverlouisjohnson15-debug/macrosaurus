@@ -726,6 +726,7 @@ input[type="range"] { min-height: 44px; accent-color: var(--accent); }
 .ms-vshadow { position: absolute; left: calc(50% - 63px); bottom: 30px; width: 40px; height: 6px; transform: translateX(-50%); border-radius: 50%; background: var(--terra-ink); opacity: .35; }
 .ms-valley .ms-emote { left: calc(50% - 63px + 22px); bottom: auto; top: 10px; }
 .ms-valley + .ms-dbox { margin-top: 16px; }
+.ms-tabbox .ms-dbox { margin-top: 0; }
 /* THE LIVING VALLEY (design-plans/48). The band keeps the art's 160x90 shape at every width; the
    day and dusk drawings swap on the clock or the dark theme, and Chompers stands on the grid point
    the box's tail points at. */

@@ -14894,6 +14894,64 @@ function isGameAsk(m) {
   const acts = [m.primary && m.primary.act, m.secondary && m.secondary.act].concat((m.choices || []).map(c => c && c.act));
   return acts.some(a => a === 'fight' || a === 'shop' || a === 'forage_send' || a === 'forage_claim') || m.kind === 'forage';
 }
+/* What you usually have in a meal slot, most likely first: the same weekday 1 to 4 weeks back, then
+   yesterday, then the days before. Each is the whole slot as it was logged, priced in kcal. */
+function mealOptions(db, date, mealId, word) {
+  const ents = db.log_entries || [];
+  const group = (d) => ents.filter(e => e.date === d && e.meal_id === mealId && !e.is_alcohol);
+  const opts = []; const seen = new Set();
+  const add = (d, sub) => {
+    const g = group(d); if (!g.length) return;
+    const key = g.map(e => (e.name || '').toLowerCase()).sort().join('|'); if (seen.has(key)) return; seen.add(key);
+    const names = g.map(e => e.name).filter(Boolean);
+    const label = names.length <= 2 ? names.join(' and ') : names.slice(0, 2).join(', ') + ' and ' + (names.length - 2) + ' more';
+    opts.push({ label, sub, kcal: Math.round(g.reduce((t, e) => t + (+((e.computed_macros || {}).kcal) || 0), 0)), entries: g });
+  };
+  const dow = DOW_FULL[new Date(date + 'T00:00:00').getDay()];
+  for (let k = 1; k <= 4 && opts.length < 1; k++) add(shiftISO(date, -7 * k), 'Your usual ' + dow + ' ' + String(word || 'meal').toLowerCase());
+  add(shiftISO(date, -1), 'Yesterday');
+  for (let k = 2; k <= 6 && opts.length < 2; k++) add(shiftISO(date, -k), DOW_FULL[new Date(shiftISO(date, -k) + 'T00:00:00').getDay()]);
+  return opts.slice(0, 2);
+}
+/* FOOD'S QUESTION (design 48, note 05). On the day you're viewing, the first meal slot still empty
+   whose time has come, with last week's version of it one tap away. Never for a future day. */
+function slotAsk(db, date, meals, today, now) {
+  if (date > today) return null;
+  const skip = (((db.profile || {}).slotAskSkip || {})[date]) || [];
+  const h = now.getHours() + now.getMinutes() / 60;
+  const ents = db.log_entries || [];
+  for (const m of meals || []) {
+    if (skip.indexOf(m.id) >= 0) continue;
+    if (ents.some(e => e.date === date && e.meal_id === m.id)) continue;
+    const w = MEAL_WINDOWS.find(x => x[0] === (m.name || '').toLowerCase());
+    if (date === today && w && h < w[1]) continue;   // not its time yet
+    const opts = mealOptions(db, date, m.id, m.name);
+    if (!opts.length) continue;
+    return { mealId: m.id, mealName: m.name, options: opts,
+      text: (m.name || 'This meal') + (date === today ? ' is empty.' : ' was left empty.') + ' The same as before?' };
+  }
+  return null;
+}
+/* THE BOX ON A TAB (design 48, note 05): who, one line, the answers with the likely one first and
+   priced, then the type, talk or snap row. Home's box stands in the valley; a tab's sits under its
+   hero with a small Chompers beside the name. */
+function TabBox({ db, text, items, placeholder, onTalk, onSnap, children }) {
+  const buddy = db.buddy || {};
+  const name = buddy.hatched === false ? 'Your egg' : (buddy.name || 'Chompers');
+  if (!text && !(items && items.length) && !children && !onTalk) return null;   // nothing to say, nowhere to type
+  return (<section className="ms-dlg ms-tabbox mb-5">
+    <div className="ms-dbox">
+      <div className="flex items-center gap-2 mb-1.5 min-h-[18px]">
+        <span className="shrink-0" style={{ lineHeight: 0 }} aria-hidden="true"><BuddyAvatar buddy={buddy} px={1.1} /></span>
+        <span className="num text-[13px]" style={{ color: 'var(--link)' }}>{name}</span>
+      </div>
+      {text && <div data-voice data-buddy className="text-[15px] leading-snug">{text}</div>}
+      {items && <Menu items={items} />}
+      {children}
+      {onTalk && <BoxInput placeholder={placeholder} onTalk={onTalk} onSnap={onSnap} />}
+    </div>
+  </section>);
+}
 /* THE MEAL THAT'S DUE (design 48, note 04). At a usual mealtime with that slot still empty today,
    Chompers asks one question, and the likely answer is one tap: what you had in that slot on this
    weekday recently, then what you had yesterday. Each answer is priced in kcal. "Not yet" is a full
@@ -14907,19 +14965,7 @@ function mealAsk(db, today, now) {
   const ents = db.log_entries || [];
   if (ents.some(e => e.date === today && e.meal_id === meal.id)) return null;
   if ((((db.profile || {}).mealAskSkip || {})[today] || []).indexOf(meal.id) >= 0) return null;
-  const group = (d) => ents.filter(e => e.date === d && e.meal_id === meal.id && !e.is_alcohol);
-  const opts = []; const seen = new Set();
-  const add = (d, sub) => {
-    const g = group(d); if (!g.length) return;
-    const key = g.map(e => (e.name || '').toLowerCase()).sort().join('|'); if (seen.has(key)) return; seen.add(key);
-    const names = g.map(e => e.name).filter(Boolean);
-    const label = names.length <= 2 ? names.join(' and ') : names.slice(0, 2).join(', ') + ' and ' + (names.length - 2) + ' more';
-    opts.push({ label, sub, kcal: Math.round(g.reduce((t, e) => t + (+((e.computed_macros || {}).kcal) || 0), 0)), entries: g });
-  };
-  const dow = DOW_FULL[new Date(today + 'T00:00:00').getDay()];
-  for (let k = 1; k <= 4 && opts.length < 1; k++) add(shiftISO(today, -7 * k), 'Your usual ' + dow + ' ' + w[0]);
-  add(shiftISO(today, -1), 'Yesterday');
-  for (let k = 2; k <= 6 && opts.length < 2; k++) add(shiftISO(today, -k), DOW_FULL[new Date(shiftISO(today, -k) + 'T00:00:00').getDay()]);
+  const opts = mealOptions(db, today, meal.id, w[0]);
   const nm = w[0].charAt(0).toUpperCase() + w[0].slice(1);
   return {
     kind: 'meal', mealId: meal.id, mealName: nm, options: opts.slice(0, 2),
@@ -15679,7 +15725,7 @@ function fmtDayWord(iso, from) {
   if (iso > shiftISO(from, -7)) return new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long' });
   return fmtShortDay(iso);
 }
-function FoodLog({ db, update, openLog, showToast, onSwitch }) {
+function FoodLog({ db, update, openLog, showToast, onSwitch, onTalk }) {
   const today = Store.todayISO();
   const [date, setDate] = useState(today);
   const [menu, setMenu] = useState(null);
@@ -16115,6 +16161,23 @@ function FoodLog({ db, update, openLog, showToast, onSwitch }) {
         </div>;
       })()}
 
+      {(() => {
+        /* Chompers' box on Food (design 48, note 05): the first empty slot whose time has come, with
+           what you usually have there one tap away and priced. "Not today" is a full answer. */
+        const ask = slotAsk(db, date, meals, today, new Date());
+        const fill = (opt) => {
+          const ids = opt.entries.map(() => Store.uid());
+          update(d => { d.log_entries = d.log_entries || []; opt.entries.forEach((e, k) => d.log_entries.push(E.copyableEntry(e, { id: ids[k], date, meal_id: ask.mealId, sort_order: d.log_entries.length }))); });
+          buddyReact('eat');
+          showToast && showToast('Logged ' + String(ask.mealName).toLowerCase() + ', ' + opt.kcal.toLocaleString('en-GB') + ' kcal.', 'Undo',
+            () => update(d => { d.log_entries = (d.log_entries || []).filter(e => ids.indexOf(e.id) < 0); }));
+        };
+        const items = ask ? ask.options.map((o, k) => ({ key: 'o' + k, label: o.label, sub: o.kcal.toLocaleString('en-GB') + ' kcal', onClick: () => fill(o) }))
+          .concat([{ key: 'skip', label: 'Not today', onClick: () => update(d => { d.profile = d.profile || {}; d.profile.slotAskSkip = Object.assign({}, d.profile.slotAskSkip, { [date]: (((d.profile.slotAskSkip || {})[date]) || []).concat([ask.mealId]) }); }) }]) : null;
+        return <TabBox db={db} text={ask ? ask.text : null} items={items}
+          placeholder="Add food, or fix a line by saying it"
+          onTalk={onTalk} onSnap={() => openLog({ date, mealId: (ask && ask.mealId) || meals[0].id, scan: true })} />;
+      })()}
       </div>
 
       <div className="min-w-0">
@@ -18774,7 +18837,7 @@ function GoalCard({ active, onClick, title, sub, glyph }) {
   );
 }
 
-function Goals({ db, update, showToast, onCheckIn, onWeigh, onOpenSetting, onBack, backLabel }) {
+function Goals({ db, update, showToast, onCheckIn, onWeigh, onOpenSetting, onBack, backLabel, onTalk }) {
   const p = db.profile; const unit = p.weight_unit;
   const base = currentTargets(db);
   const today = Store.todayISO();
@@ -18811,6 +18874,17 @@ function Goals({ db, update, showToast, onCheckIn, onWeigh, onOpenSetting, onBac
 
       {/* THE ANSWER AND THE EVIDENCE, in one hero. */}
       <ProgressHero db={db} />
+      {/* CHOMPERS' BOX ON PROGRESS (design 48, note 05): the check-in as a question when it is due,
+          else this morning's weigh-in, else just the type, talk or snap row. */}
+      {(() => {
+        const ciDue = !db.paused && base && st.due;
+        const weighAsk = !ciDue && !todays && onWeigh && new Date().getHours() < 12;
+        const text = ciDue ? 'Your week is in. Check in and I\u2019ll read the trend and tune your plan.'
+          : weighAsk ? 'Weigh in this morning? It feeds the trend, not the verdict.' : null;
+        const items = ciDue ? [{ key: 'ci', label: 'Check in now', sub: 'about a minute', onClick: onCheckIn }]
+          : weighAsk ? [{ key: 'w', label: 'Weigh in', onClick: onWeigh }] : null;
+        return <TabBox db={db} text={text} items={items} placeholder="Ask how it's going" onTalk={onTalk} />;
+      })()}
       <IntakeChart db={db} />
 
       {/* WHAT THE PLAN IS SET TO, on the page that says how it is going. Each row opens the same
@@ -25607,9 +25681,9 @@ function App() {
         </div>
       </div>}
       {view === 'dashboard' && <Dashboard db={db} update={update} onCheckIn={() => setCheckingIn(true)} onReview={() => setCheckingIn('review')} onWeigh={(k) => setWeighing(k === 'resume' ? 'resume' : true)} setView={setView} onQuickAdd={(opt) => setAdding({ date: Store.todayISO(), mealId: meals[0].id, alc: opt === true, scan: !!(opt && opt.scan), describe: !!(opt && opt.describe) })} showToast={showToast} onOpenRecipe={(id) => { setOpenRecipeId(id); setView('recipes'); }} onOpenFridge={() => { setOpenFridge(true); setView('recipes'); }} onOpenPlay={() => setDexOpen(true)} onTalk={() => setTalking(true)} isPremium={isPremium} aiCalls={aiCalls} premWeek={week} />}
-      {view === 'foodlog' && <FoodLog db={db} update={update} openLog={setAdding} showToast={showToast} onSwitch={(v) => setView(v === 'recipes' ? 'recipes' : 'foodlog')} />}
+      {view === 'foodlog' && <FoodLog db={db} update={update} openLog={setAdding} showToast={showToast} onTalk={() => setTalking(true)} onSwitch={(v) => setView(v === 'recipes' ? 'recipes' : 'foodlog')} />}
       {view === 'recipes' && <Recipes onSwitch={(v) => setView(v === 'recipes' ? 'recipes' : 'foodlog')} db={db} update={update} showToast={showToast} importUrl={recipeImport} onConsumeImport={() => setRecipeImport(null)} openRecipeId={openRecipeId} onConsumeOpen={() => setOpenRecipeId(null)} openFridge={openFridge} onConsumeFridge={() => setOpenFridge(false)} onLogRecipe={(mealId, recipe, mode, portion) => logRecipeServing(Store.todayISO(), mealId, recipe, mode, portion)} onLogOn={(date, recipe, portion) => logRecipeServing(date, mealsForDay(db, date)[0].id, recipe, 'single', portion)} onSaveMeal={saveRecipeAsMeal} isPremium={isPremium} />}
-      {view === 'train' && <TrainTab db={db} update={update} showToast={showToast} isPremium={isPremium}
+      {view === 'train' && <TrainTab db={db} update={update} showToast={showToast} isPremium={isPremium} onTalk={() => setTalking(true)}
         onFocusMode={(on) => {
           focusModeRef.current = on;
           setFocusMode(on);
@@ -25621,7 +25695,7 @@ function App() {
         onUpgrade={(feature) => { setPaywall({ reason: feature || 'training' }); window.MTRACK && MTRACK('paywall_view', { reason: feature || 'training' }); }} />}
       {/* Progress is a tab (35-reset), so it is a root with no way back - except when You opened it,
           where Back returns there. */}
-      {view === 'goals' && <Goals onBack={goalsFrom === 'more' ? () => setView('more') : undefined} backLabel="You" db={db} update={update} showToast={showToast} onCheckIn={() => setCheckingIn(true)} onWeigh={() => setWeighing(true)} onOpenSetting={(key) => { setSettingFrom('goals'); setSettingScreen(key); setView('more'); }} />}
+      {view === 'goals' && <Goals onTalk={() => setTalking(true)} onBack={goalsFrom === 'more' ? () => setView('more') : undefined} backLabel="You" db={db} update={update} showToast={showToast} onCheckIn={() => setCheckingIn(true)} onWeigh={() => setWeighing(true)} onOpenSetting={(key) => { setSettingFrom('goals'); setSettingScreen(key); setView('more'); }} />}
       {view === 'more' && <More onOpenProgress={() => setView('goals')} db={db} update={update} onSignOut={signOut} onReset={resetAll} onFreshReset={freshStart} onDeleteAccount={deleteAccount} onFreshStart={() => setFresh(true)} email={session.user.email} isAdmin={isAdmin} onOpenAdmin={() => setView('admin')} sub={sub} isPremium={isPremium} aiCalls={aiCalls} week={week} onUpgrade={(source) => openPremium(source || 'menu', week.inWeek ? 'week_ending' : week.offerEnds ? 'offer' : 'manual')} onManage={openPortal} rewards={rewards} showToast={showToast} initialScreen={settingScreen} onConsumeInitial={() => setSettingScreen(null)}
         backTo={settingFrom} onReturn={() => { setSettingFrom(null); try { window.scrollTo(0, 0); } catch (_) {} _setView('goals'); }} />}
       {view === 'admin' && isAdmin && <AdminPanel onBack={() => setView('more')} adminEmail={session.user.email} update={update} />}

@@ -9,7 +9,7 @@
  * the code that reads it AT MODULE SCOPE. Nothing here does, but that is the rule.
  * ------------------------------------------------------------------------------------- */
 // ---- the tab ----------------------------------------------------------------------------------
-function TrainTab({ db, update, showToast, isPremium, onUpgrade, onFocusMode }) {
+function TrainTab({ db, update, showToast, isPremium, onUpgrade, onFocusMode, onTalk }) {
   // Which screen you are on is component state, and this component is unmounted every time you look
   // at another tab - `{view === 'train' && <TrainTab/>}` in app.jsx - and again on every reload. A
   // live session is the one screen in the app that owns the phone for an hour, and it was the one
@@ -147,7 +147,7 @@ function TrainTab({ db, update, showToast, isPremium, onUpgrade, onFocusMode }) 
   if (screen.name === 'preview') {
     const blk = screen.blockId ? t.blocks.filter(b => b.id === screen.blockId)[0] : null;
     const sess = blk ? (blk.sessions || []).filter(s => s.id === screen.sessionId)[0] : null;
-    if (!sess) return page(<TrainHome db={db} update={update} showToast={showToast} isPremium={isPremium} onUpgrade={onUpgrade}
+    if (!sess) return page(<TrainHome db={db} update={update} showToast={showToast} isPremium={isPremium} onUpgrade={onUpgrade} onTalk={onTalk}
       block={block} onOpen={previewSession} onResume={startSession} onFreeform={startFreeform} go={go}
     onStartProgramme={startProgramme} onCustomiseProgramme={customiseProgramme} />);
     return page(<SessionPreview db={db} update={update} showToast={showToast} session={sess} block={blk}
@@ -228,7 +228,7 @@ function TrainTab({ db, update, showToast, isPremium, onUpgrade, onFocusMode }) 
       return page(<KitStep db={db} update={update} showToast={showToast} block={blk} fresh
         onBack={() => go('home')} onNext={() => go('schedule', { blockId: blk.id, fresh: true, kitSeen: true })} />);
     }
-    if (!blk) return page(<TrainHome db={db} update={update} showToast={showToast} isPremium={isPremium} onUpgrade={onUpgrade}
+    if (!blk) return page(<TrainHome db={db} update={update} showToast={showToast} isPremium={isPremium} onUpgrade={onUpgrade} onTalk={onTalk}
       block={block} onOpen={previewSession} onResume={startSession} onFreeform={startFreeform} go={go}
     onStartProgramme={startProgramme} onCustomiseProgramme={customiseProgramme} />);
     return page(<ScheduleDays db={db} update={update} showToast={showToast}
@@ -252,7 +252,7 @@ function TrainTab({ db, update, showToast, isPremium, onUpgrade, onFocusMode }) 
   // The character sheet is no longer a Train destination. It answered nothing anyone opens this tab
   // to ask, and reaching it meant a menu inside a menu inside a menu. `StatSheet` itself is left
   // standing for the Play side, which is where a character sheet belongs.
-  return page(<TrainHome db={db} update={update} showToast={showToast} isPremium={isPremium} onUpgrade={onUpgrade}
+  return page(<TrainHome db={db} update={update} showToast={showToast} isPremium={isPremium} onUpgrade={onUpgrade} onTalk={onTalk}
     block={block} onOpen={previewSession} onResume={startSession} onFreeform={startFreeform} go={go}
     onStartProgramme={startProgramme} onCustomiseProgramme={customiseProgramme} />);
 }
@@ -694,7 +694,7 @@ function MergeDaysSheet({ block, week, logs, custom, today, restSec, initial, on
   );
 }
 
-function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen, onResume, onFreeform, go, onStartProgramme, onCustomiseProgramme }) {
+function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block, onOpen, onResume, onFreeform, go, onStartProgramme, onCustomiseProgramme }) {
   const t = tdb(db);
   const today = Store.todayISO();
   const units = t.prefs.units;
@@ -863,6 +863,33 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, block, onOpen,
             </div>
           </BuddySays>
         );
+      })()}
+
+      {/* CHOMPERS' BOX ON TRAIN (design 48, note 05): today's one decision. A session whose day has
+          passed this week, still unlogged, gets "do it today?" with the move one tap away and Undo;
+          otherwise the coach's line when there is one; otherwise just the type, talk or snap row.
+          Not while the gym question above is asking: one box per screen. */}
+      {!seeds.length && !resume && typeof TabBox === 'function' && (() => {
+        const late = block && prog && !blockDone && !viewingAhead && !live
+          ? thisWeek.filter(x => !x.log && x.session.dayOfWeek < todayDow && restDays.indexOf(todayDow) < 0)[0] : null;
+        const nm = late ? late.session.name.split(' - ')[0] : null;
+        const ta = late ? null : Game.trainingAsk(Training.trainingSummary(db.training, today), new Date().getHours());
+        const line = late ? nm + ' was ' + WEEKDAYS_FULL[late.session.dayOfWeek] + '. Do it today instead?'
+          : !ta ? null
+          : ta.kind === 'week_done' ? 'Week ' + ta.week + ' of ' + ta.weeks + ' done, every session of it.'
+          : ta.kind === 'trained_today' ? 'Session in. ' + (ta.sessionsLast7 >= 3 ? ta.sessionsLast7 + ' this week.' : 'Protein next.')
+          : ta.kind === 'block_finished' ? '"' + ta.name + '" is finished. See what moved before you build the next one.'
+          : ta.kind === 'lapsed' ? ta.days + ' days since your last session. The block is where you left it.'
+          : ta.kind === 'stalled' ? ta.lift + ' hasn\u2019t moved in a month. Swapping the exercise usually helps more than pushing.'
+          : null;
+        const items = late ? [
+          { key: 'move', label: 'Move ' + nm + ' to today', sub: 'about ' + sessionMins(late.session.exercises, t.prefs.restSec) + ' min', onClick: () => moveSessionDay(late.session.id, String(todayDow)) },
+          { key: 'keep', label: 'Leave it on ' + WEEKDAYS_FULL[late.session.dayOfWeek], onClick: () => trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { lateAsked: (tr.prefs.lateAsked || []).concat([today + ':' + late.session.id]) }); }) },
+        ] : null;
+        const asked = late && (t.prefs.lateAsked || []).indexOf(today + ':' + late.session.id) >= 0;
+        return <TabBox db={db} text={asked ? null : line} items={asked ? null : items}
+          placeholder="Log a session, or ask anything"
+          onTalk={onTalk} />;
       })()}
 
       {/* A session left open, on the screens where nothing else says so. Same shape as the draft

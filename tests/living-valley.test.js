@@ -114,3 +114,30 @@ test('the proxy counts free reads by the day, and falls back to the month before
   const sql = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'supabase', 'migrations', '20261221120000_free_ai_daily.sql'), 'utf8');
   assert.ok(/free_ai_daily integer not null default 3/.test(sql));
 });
+
+// ---- The box on Food, Train and Progress (design 48, note 05) ----
+test("Food's box offers the empty slot's usual meal, priced, and never for a future day", () => {
+  const A = app();
+  const today = '2026-12-21';   // a Monday
+  const meals = [{ id: 'm_1', name: 'Breakfast' }, { id: 'm_2', name: 'Lunch' }, { id: 'm_3', name: 'Dinner' }];
+  const e = (date, meal_id, name, kcal) => ({ id: date + meal_id + name, date, meal_id, name, computed_macros: { kcal } });
+  const db = { log_entries: [e(today, 'm_1', 'Porridge', 400), e('2026-12-14', 'm_2', 'Soup', 300), e('2026-12-14', 'm_2', 'Roll', 200), e('2026-12-20', 'm_2', 'Wrap', 450)] };
+  const ask = A.slotAsk(db, today, meals, today, new Date('2026-12-21T13:00:00'));
+  assert.strictEqual(ask.mealId, 'm_2');
+  assert.strictEqual(ask.options[0].kcal, 500, 'last Monday first, priced');
+  assert.strictEqual(ask.options[0].sub, 'Your usual Monday lunch');
+  assert.strictEqual(ask.options[1].sub, 'Yesterday');
+  assert.strictEqual(A.slotAsk(db, today, meals, today, new Date('2026-12-21T09:00:00')), null, 'lunch is not due at 9');
+  assert.strictEqual(A.slotAsk(db, '2026-12-22', meals, today, new Date('2026-12-21T13:00:00')), null, 'never ahead of time');
+  const skipped = Object.assign({}, db, { profile: { slotAskSkip: { [today]: ['m_2'] } } });
+  assert.strictEqual(A.slotAsk(skipped, today, meals, today, new Date('2026-12-21T13:00:00')), null, '"Not today" is a full answer');
+});
+
+test('a tab box draws who, the line, the answers and the input, and nothing when it has none', () => {
+  const A = app();
+  const db = { buddy: { name: 'Chompers', hatched: true, stage: 2 } };
+  const r = render(A.TabBox, { db, text: 'Lunch is empty.', items: [{ label: 'Soup and roll', sub: '500 kcal', onClick() {} }], placeholder: 'Add food', onTalk() {} });
+  assert.ok(r.has('Chompers') && r.has('Lunch is empty.') && r.has('500 kcal') && r.has('Add food'));
+  assert.ok(r.html.includes('aria-label="Talk"'));
+  assert.strictEqual(render(A.TabBox, { db }).html, '');
+});
