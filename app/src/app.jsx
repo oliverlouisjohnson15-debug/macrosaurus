@@ -14125,8 +14125,8 @@ function NameBuddyModal({ db, update, buddy, onClose }) {
   // `Sheet` arms the back layer for us.
   const b = db.buddy || {};
   const isRename = !!b.name;
-  const amber = Game.amberBalance(db.amber_ledger);
-  const canAfford = !isRename || amber >= RENAME_COST;
+  // Free since design 48: Amber is off the screen, so a name is no longer something you pay for.
+  const canAfford = true;
   const [name, setName] = useState(b.name || '');
   function save() {
     const nm = name.trim().slice(0, 16); if (!nm) return;
@@ -14134,7 +14134,6 @@ function NameBuddyModal({ db, update, buddy, onClose }) {
     if (isRename && !canAfford) return;
     update(d => {
       d.buddy = d.buddy || { stage: 0 }; d.buddy.name = nm;
-      if (isRename) { d.amber_ledger = d.amber_ledger || []; d.amber_ledger.push({ id: Store.uid(), date: Store.todayISO(), delta: -RENAME_COST, reason: 'rename' }); }
     });
     onClose();
   }
@@ -14142,12 +14141,12 @@ function NameBuddyModal({ db, update, buddy, onClose }) {
     <Sheet title={isRename ? 'Rename your buddy' : 'Name your buddy'} onClose={onClose} z={80}>
       <SheetBox className="p-4 flex flex-col items-center text-center gap-2">
         <BuddyAvatar buddy={b} px={3} />
-        <span className="text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>{isRename ? 'Costs ' + RENAME_COST + ' Amber (you have ' + amber + ').' : 'Give your buddy a name, it’s yours to raise.'}</span>
+        <span className="text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>{isRename ? 'A new name. Everything else stays.' : 'Give your buddy a name, it’s yours to raise.'}</span>
       </SheetBox>
       <input value={name} onChange={e => setName(e.target.value)} maxLength={16} autoFocus placeholder="Name your buddy"
         className={inputCls + ' text-center'} onKeyDown={e => { if (e.key === 'Enter') save(); }} />
       <SheetBtn onClick={save} disabled={!name.trim() || !canAfford} style={{ opacity: (name.trim() && canAfford) ? 1 : 0.5 }}>
-        {isRename ? (canAfford ? 'Rename · ' + RENAME_COST + ' Amber' : 'Not enough Amber') : 'Hatch'}
+        {isRename ? 'Rename' : 'Hatch'}
       </SheetBtn>
     </Sheet>
   );
@@ -15169,7 +15168,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
       d.amber_ledger.push({ id: key, date: today, delta: comeback.amber, reason: 'Welcome back' });
       d.buddy = d.buddy || { stage: 0 }; d.buddy.wokeISO = today;
     });
-    if (showToast) showToast(((db.buddy && db.buddy.name) || 'Your buddy') + ' woke up the moment you came back · +' + comeback.amber + ' Amber', 'Shop', () => onOpenPlay && onOpenPlay());
+    if (showToast) showToast(((db.buddy && db.buddy.name) || 'Your buddy') + ' woke up the moment you came back.');
   }, [comeback && comeback.lapsedDays, today]);
   const freezeAvail = freezeReady(frozenSet, today);
   const newFrozenKey = streakInfo.newFrozen.join(',');
@@ -22715,7 +22714,7 @@ function Sidebar({ view, setView, onAdd, onOpenPlay, onPremium, week }) {
   const tabs = NAV_ITEMS.filter(([k]) => k !== 'more');
   return (
     <div className="hidden lg:flex fixed left-0 top-0 bottom-0 w-56 flex-col bg-[#0F0F12] border-r-[3px] border-[var(--hairline)] p-4 z-40">
-      <button onClick={onOpenPlay} aria-label="Open Play" className="px-1 py-3 mb-3 text-left"><div className="flex items-center gap-2.5"><PixelEgg size={22} color="var(--good)" /><span className="pf text-[13px]">MACROSAURUS</span></div><div className="flex gap-1 mt-2 ml-8">{[PRO, CARB, FAT, 'var(--accent)'].map((c, i) => <span key={i} className="w-2.5 h-2.5" style={{ background: c }} />)}</div></button>
+      <button onClick={onOpenPlay} aria-label="Open your buddy" className="px-1 py-3 mb-3 text-left"><div className="flex items-center gap-2.5"><PixelEgg size={22} color="var(--good)" /><span className="pf text-[13px]">MACROSAURUS</span></div><div className="flex gap-1 mt-2 ml-8">{[PRO, CARB, FAT, 'var(--accent)'].map((c, i) => <span key={i} className="w-2.5 h-2.5" style={{ background: c }} />)}</div></button>
       <button onClick={onAdd} className="pixel-btn flex items-center justify-center gap-2 bg-white text-black py-3 font-bold mb-4"><Icon.plus width="24" height="24" /> Log food</button>
       <div className="flex flex-col gap-2">{tabs.map(([k, l, Ic]) => <button key={k} onClick={() => setView(k)} className={`pixel-box flex items-center gap-3 px-3 py-2.5 text-sm ${navActive(view, k) ? 'bg-white text-black font-bold' : 'bg-[#1E1E22] text-[var(--muted)]'}`}><Ic width="24" height="24" /> {l}</button>)}
         <button onClick={onOpenPlay} className="pixel-box flex items-center gap-3 px-3 py-2.5 text-sm bg-[#1E1E22] text-[var(--muted)]"><PixelEgg size={20} color="var(--good)" /> PLAY</button>
@@ -22854,7 +22853,7 @@ function BarBuddy({ buddy, phase, away, onOpenPlay }) {
     return cleanup;
   }, [inBar, away, decision.mode, queue[0], rest && rest.endsAt, rest && rest.seconds]);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
-  const label = egg ? 'Your egg. Open Play' : name + '. Open Play';
+  const label = egg ? 'Your egg. Open its profile' : name + '. Open profile';
   const sp = egg ? { palette: s.palette, anim: 'move' } : resolveSprite(s.palette, s.species, pose.anim);
   const jumpSp = egg ? null : resolveSprite(s.palette, s.species, 'jump');
   return (
@@ -22864,7 +22863,7 @@ function BarBuddy({ buddy, phase, away, onOpenPlay }) {
       </button>}
       {!egg && phase === 'toBar' && <div className="ms-rise" aria-hidden="true"><SpriteSheet palette={jumpSp.palette} species={s.species} group="base" anim={jumpSp.anim} px={2} fps={9} /></div>}
       {!egg && phase === 'toScene' && <div className="ms-drop" aria-hidden="true"><SpriteSheet palette={jumpSp.palette} species={s.species} group="base" anim={jumpSp.anim} px={2} fps={9} /></div>}
-      {inBar && away && <button onClick={onOpenPlay} aria-label={name + ' is out foraging. Open Play'} className="ms-prints-btn">
+      {inBar && away && <button onClick={onOpenPlay} aria-label={name + ' is out foraging. Open profile'} className="ms-prints-btn">
         <svg className="vl-prints" viewBox="0 0 60 6" preserveAspectRatio="none" aria-hidden="true" style={{ position: 'absolute', left: 10, bottom: 6, width: 'calc(100% - 20px)', height: 18, shapeRendering: 'crispEdges' }}><path fill="var(--header-text)" d="M0 3h2v2h-2zM10 1h2v2h-2zM20 3h2v2h-2zM30 1h2v2h-2zM40 3h2v2h-2zM50 1h2v2h-2z" /></svg>
       </button>}
       {inBar && !away && <>

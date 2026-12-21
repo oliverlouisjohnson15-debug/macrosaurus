@@ -89,7 +89,7 @@ Rules:
 
 | Component | What it is | Replaces |
 |---|---|---|
-| `AppBar` (root) | 52px purple bar. The green-spotted egg logo (44px target) sits at the left with the context beside it (date, block name, "Food", "Progress"). Chompers walks the empty lane and opens Play when tapped. The gear opens You. Before hatching, the egg wobbles in the lane instead | `MobileHeader`'s wordmark, the "PLAY ›" chip, the streak chip |
+| `AppBar` (root) | 52px purple bar. The green-spotted egg logo (44px target) sits at the left with the context beside it (date, block name, "Food", "Progress"). Chompers walks the empty lane and opens Chompers' profile when tapped. The gear opens You. Before hatching, the egg wobbles in the lane instead | `MobileHeader`'s wordmark, the "PLAY ›" chip, the streak chip |
 | `AppBar` (sub) | Back arrow, a 17px title, and one optional action (icon or gold text) | `SubHeader`, `PageBar`, floating "‹ Back" links |
 | `TabBar` | Today · Food · **+** · Train · Progress. 11px Plex labels; the active tab gets `--bar-on` plus a pixel ▶ before its label. The + is the gold A button, raised | the 9px Silkscreen tab labels |
 | `Hero` | The one window per screen | `Panel`, `hero-card`, `pixel-box` blocks |
@@ -129,6 +129,24 @@ outline weight follows pixelarticons (MIT) so either can fill a gap. It is rende
 One primary job. One hero. At most 3 secondary sections of at most 4 rows, then "All …". At most one
 buddy prompt. At most one sentence of help at rest. No card inside a card. Every control is 44×44
 or larger. Each number appears once per screen. Today and Food both lead with *left*; the Food diary shows eaten as secondary text (36-after-reset/01). See `design-plans/35-reset/01-direction.md` §2.
+
+## Chompers' box and the valley (design 48)
+
+Added 2026-12-21 with design-plans/48 (notes 04–08).
+
+- **One box on every tab root**, under the hero (`TabBox`; on Home, `BuddyLine` in the living
+  valley). In order: who, one line (two at most), the answers with the likely one first and priced,
+  then the type, talk or snap row (`BoxInput`). It asks only what's due: Home the weigh-in or the
+  meal in its window, Food the first empty slot, Train a session whose day has passed, Progress the
+  check-in. With nothing due it is the line and the input. "Not today" is a full answer. Anything
+  that counts gets Undo.
+- **Local first.** The box tries your own foods, saved meals and words (`Talk.localMatch`) before
+  the model. Those are free; the free plan has 3 AI reads a day (`FREE_AI_DAILY`).
+- **The valley is the streak.** Water is days logged in the last 7 (dry, trickle, pool, stream,
+  river); plants and neighbours are all-time days (7, 30, 90). A rest (pause or diet break) holds
+  it. No streak counts, freezes, bond hearts, Amber, shop or fight on screen.
+- **Growth is total active days** (stages at 1, 7, 30, 90, 180) and never shrinks. It lives in
+  Chompers' profile with the field notes, outfits (opened by active days) and Words I know.
 
 ## Page rules
 
