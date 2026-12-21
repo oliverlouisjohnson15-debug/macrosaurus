@@ -12,7 +12,10 @@ const { chromium } = require('playwright');
   const p = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2,
     colorScheme: flags.includes('dark') ? 'dark' : 'light' });
   p.on('pageerror', e => console.log('PAGE ERROR', e.message));
-  await p.goto('file://' + file + '?demo', { waitUntil: 'load' });
+  // SHOT_TIME pins the page clock (an ISO time), for mealtime and night states.
+  if (process.env.SHOT_TIME) await p.clock.install({ time: new Date(process.env.SHOT_TIME) });
+  // SHOT_URL serves the build over http (e.g. python3 -m http.server), so /sprites/ paths load.
+  await p.goto((process.env.SHOT_URL || ('file://' + file)) + '?demo' + (process.env.SHOT_QS || ''), { waitUntil: 'load' });
   await p.waitForTimeout(2500);
   const click = (rx) => p.evaluate(s => {
     const r = new RegExp(s);

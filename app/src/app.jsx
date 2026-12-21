@@ -10966,10 +10966,10 @@ function readinessFor(db, dateISO) { return Game.readinessScore(readinessInputsF
 const BUDDY_STAGES = [
   { min: 0, name: 'Dozing Egg', art: 'egg', colors: crC('#EAD9A0', '#C77D3A') },
   { min: 1, name: 'Hatchling', art: 'hatch', colors: crC('#7FD46B', '#3f8e2f') },
-  { min: 3, name: 'Younglin', art: 'saur', colors: crC('#5fb84f', '#3a8030') },
-  { min: 7, name: 'Saurling', art: 'saur', colors: crC('#2FB0A0', '#1e7a70') },
-  { min: 14, name: 'Veloci', art: 'raptor', colors: crC('#B06BE0', '#7a3fb0') },
-  { min: 30, name: 'Rexosaur', art: 'rex', colors: crC('#6B5FC0', '#3a3170') },
+  { min: 7, name: 'Younglin', art: 'saur', colors: crC('#5fb84f', '#3a8030') },
+  { min: 30, name: 'Saurling', art: 'saur', colors: crC('#2FB0A0', '#1e7a70') },
+  { min: 90, name: 'Veloci', art: 'raptor', colors: crC('#B06BE0', '#7a3fb0') },
+  { min: 180, name: 'Rexosaur', art: 'rex', colors: crC('#6B5FC0', '#3a3170') },
 ];
 // Streak maths lives in the pure, unit-tested game module. A day counts as ACTIVE if it has food
 // logs OR a weigh-in OR a logged training session (see trainedDates), and a monthly "streak freeze"
@@ -11864,7 +11864,7 @@ function MacrodexModal({ db, update, streak, onClose, onOpenFight, onOpenName, o
   const [view, setView] = useState('buddy'); // Buddy | Battle | Shop: one sub-view at a time so the hub isn't one long stack
   const amber = Game.amberBalance(db.amber_ledger);
   // Buddy profile for the Buddy tab (same derivation the Today companion uses).
-  const bp = buddyProfile(db, streak, Game.buddyView((db.buddy && db.buddy.stage) || 0, streak), buddyLevel(db));
+  const bp = buddyProfile(db, streak, Game.growthView((db.buddy && db.buddy.stage) || 0, activeDatesSet(db).size), buddyLevel(db));
   const freezeReady = Game.freezeReady(new Set((db.freezes && db.freezes.frozen) || []), today);
   // Buy a cosmetic with Amber: spend appends a negative ledger entry (merge-safe), the cosmetic lands
   // in buddy.cosmetics (owned once) and is worn straight away, so the purchase is visible immediately
@@ -14441,6 +14441,112 @@ function useBarRest() {
    night), dunes, the ground band with its strata and a buried fossil, then the set dressing: saguaro,
    bone, the nest the buddy hatched from, ground tufts in the macro colours, a lizard, and after dark
    a campfire and fireflies. `away` draws footprints trailing off the right edge instead of a buddy. */
+const VALLEY_ART = {"FERN":["..L.....L..",".LGL...LGL.","L..GL.LG..L","..L.GGG.L..",".LGGGGGGGL.","L..GDGDG..L","...D.D.D...","....DDD...."],"HORSE":["..L....","..G..L.","..D..G.",".LG..D.",".GG..G.",".DG.LG.",".GD.GD.",".GG.GG.","LDG.DG.","GGD.GGL","GDGDGDG"],"CYCAD":[".......L.......","..L....G....L..","...LG..G..GL...","L...GG.G.GG...L",".LGG.GGGGG.GGL.","...GGGDGDGGG...",".LG..DGGGD..GL.","L...D..T..D...L",".......Tt......","......tTt......","......TtT......","......tTt......","......TtT......",".....tTtTt.....","....DLGGGLD...."],"BUSH":["...GGLGG...",".GGLGGRGLG.","GLGRrGGLGGG","GGGGLGRrGRG",".GRrGGGGLG.","..DGGDGGD..","...D.D.D..."],"GINKGO":["........LLLL........",".....LLLGGGGLL......","...LLGGGGHGGGGLL....","..LGGGGHGGGGGGGGL...",".LGGHGGGGGGGHGGGGL..",".LGGGGGGDGGGGGGGGGL.","LGGGGDGGGGGGGDGGGGGL","LGGHGGGGGGHGGGGGGGGL",".LGGGGGDGGGGGGDGGGL.","..DGGGGGGGGDGGGGGD..","...DDGGDGGGGGGDDD...",".....DDDTDDTDDD.....","........TtT.........","........TtT.........","........tTt.........","........TtT.........",".......TtTtT........","......TT.T.TT......."],"TUFT":["L.L.L","GLGLG"],"DRAGON":["ww.ww.",".BBBBB","ww.ww."],"PTERO":["PP.........PP",".PPP.....PPP.","...PPP.PPP...",".....PPPP....","......P.PP..."],"ROCKS":["......ss..........","....ssSSs.........","...sSSSSSs..sss....","..sSSSKSSSssSSSs...",".sSSSSSSSSSSSSSSs..","sSSSSSSSSSSSSSSSSs.","SSSSSSSSSSSSSSSSSSS"],"CACTUS":["..GG..","..GG.G","G.GG.G","G.GGGG","GGGG..","..GG..","..GG..","..GG.."],"EGG":["....KKKK....","..KKeeeeKK..",".KeeeGGeeeK.",".KeeGGGeeeK.","KeeeeGeeeeeK","KeeeeeeeGGeK","KeGGeeeeGGeK","KeGGGeeeeefK","KeeGeeeeeeeK","KeeeeeeGGefK",".KfeeeeeefK.","..KffeeffK..","...KKKKKK..."],"SHELL":["K..K....K..K","KeKeK..KeKeK","KeeeeKKeeeeK","KfeeeeeeeefK",".KffeeeeffK.","..KKKKKKKK.."]};
+const VALLEY_PAL = {"K":"#241f2e","D":"#1F6153","G":"#2E7D6B","L":"#5aa386","H":"#9ccfb4","T":"#6e4f12","t":"#a0782e","R":"#C7472F","r":"#e8705a","B":"#3D6FB4","b":"#6f9ad6","w":"#d6e5f7","S":"#8f849f","s":"#c4bccf","P":"#8a7f99","y":"#FFD05E","g":"#bcdccb","c":"#2E7D6B","e":"#fffdf7","f":"#e5dccb"};
+const VALLEY_NIGHTPAL = {"K":"#241f2e","D":"#1a3f37","G":"#2a5e51","L":"#3f7a66","H":"#5b8f7c","T":"#4a3510","t":"#6e5420","R":"#C7472F","r":"#e8705a","B":"#3D6FB4","b":"#6f9ad6","w":"#d6e5f7","S":"#8f849f","s":"#c4bccf","P":"#8a7f99","y":"#FFD05E","g":"#bcdccb","c":"#2E7D6B","e":"#fffdf7","f":"#e5dccb"};
+const VALLEY_ITEMS = [[["CACTUS",130,74]],[["CACTUS",130,74],["FERN",46,62],["FERN",6,64],["TUFT",30,70]],[["CACTUS",136,62],["FERN",46,62],["FERN",6,64],["HORSE",72,66],["HORSE",122,70],["CYCAD",58,62],["CYCAD",92,64],["BUSH",140,86],["TUFT",30,70],["TUFT",110,82]],[["GINKGO",138,60],["CYCAD",58,62],["CYCAD",92,64],["CYCAD",2,86],["FERN",46,62],["FERN",6,64],["FERN",80,88],["HORSE",72,64],["HORSE",122,70],["HORSE",150,72],["BUSH",140,88],["BUSH",24,88],["TUFT",30,70],["TUFT",110,84]]];
+/* THE LIVING VALLEY (design-plans/48, notes 07 and 08). One 160x90 pixel grid, the same grid as the
+   24px dino sprites, drawn as an SVG string from ASCII sprites (VALLEY_ART). Water is this week,
+   green is all time, life follows; Game.valleyState decides the levels and this only draws them.
+   Nothing here is user content, so the string is safe to set as markup. */
+function vGrid(rows, x0, y0, pal) {
+  let out = ''; const W = Math.max.apply(null, rows.map(r => r.length));
+  rows.forEach((r0, j) => {
+    const row = r0.padEnd(W, '.'); let i = 0;
+    while (i < W) {
+      const ch = row[i]; if (ch === '.') { i++; continue; }
+      let k = i; while (k < W && row[k] === ch) k++;
+      out += '<rect x="' + (x0 + i) + '" y="' + (y0 + j) + '" width="' + (k - i) + '" height="1" fill="' + pal[ch] + '"/>';
+      i = k;
+    }
+  });
+  return out;
+}
+function vBackdrop(night) {
+  const [a, b, c] = night ? ['#2b2547', '#332b52', '#3b325d'] : ['#fdf1e7', '#fbe7d6', '#f8dfca'];
+  const v = night ? ['#4b416e', '#574b7c', '#4f4474'] : ['#e0d1dd', '#d3c2d2', '#eadfe6'];
+  let s = '<rect width="160" height="90" fill="' + a + '"/><rect y="34" width="160" height="12" fill="' + b + '"/><rect y="44" width="160" height="12" fill="' + c + '"/>';
+  if (night) {
+    s += '<path fill="#e9e3f5" d="M136 8h3v1h1v1h1v3h-1v1h-1v1h-3v-1h2v-1h1v-3h-1v-1h-2z"/>';
+    [[12, 6], [30, 14], [48, 4], [70, 10], [88, 3], [118, 18], [150, 12], [60, 22], [8, 26]].forEach(p => { s += '<rect x="' + p[0] + '" y="' + p[1] + '" width="1" height="1" fill="#c9c2d4"/>'; });
+  } else s += '<path fill="#F0B429" d="M134 6h4v1h1v1h1v4h-1v1h-1v1h-4v-1h-1v-1h-1v-4h1v-1h1z"/>';
+  s += '<path fill="' + v[2] + '" d="M0 56v-10h8v-2h14v2h6v3h8v7zM124 56v-6h6v-6h18v2h12v10z"/>';
+  s += '<path fill="' + v[0] + '" d="M76 56h56v-2h-3v-3h-3v-4h-3v-4h-3v-4h-2v-4h-2v-4h-2v-3h-8v3h-2v4h-2v4h-2v4h-3v4h-3v4h-3v3h-3z"/>';
+  s += '<path fill="' + v[1] + '" d="M108 56h24v-2h-3v-3h-3v-4h-3v-4h-3v-4h-2v-4h-2v-4h-2v-3h-4z"/>';
+  s += '<path fill="#C7472F" d="M98 28h8v1h-8z"/><path fill="' + (night ? '#6b6080' : '#d9cbd6') + '" d="M100 24h2v1h1v2h-1v-1h-2z"/>';
+  return s;
+}
+function vGround(green, night) {
+  let s = '<rect y="56" width="160" height="34" fill="' + (night ? '#bdb196' : '#efe6d2') + '"/><rect y="56" width="160" height="1" fill="#5b5060"/>';
+  if (green === 0) {
+    [[40, 64], [70, 72], [104, 66], [130, 78], [58, 82], [92, 84], [20, 80], [140, 68]].forEach(p => { s += '<path fill="#d9c7a3" d="M' + p[0] + ' ' + p[1] + 'h3v1h2v1h-3v-1h-2z"/>'; });
+  } else {
+    const g1 = night ? '#8f9c7e' : '#d4e6cf';
+    if (green >= 1) s += '<path fill="' + g1 + '" d="M4 57h54v3h2v4h-4v3h-6v2h-32v-2h-6v-3h-6v-3h-2z"/>';
+    if (green >= 2) s += '<path fill="' + g1 + '" d="M44 60h20v2h24v2h24v2h26v2h22v12h-8v2h-24v2h-30v-2h-28v-2h-14v-4h-10v-4h-6v-4h-6z"/>';
+    if (green >= 3) s += '<path fill="' + g1 + '" d="M0 57h160v29h-12v-2h-30v2h-40v-2h-36v2h-42z"/>';
+    [[14, 61], [30, 60], [52, 62], [66, 68], [88, 70], [112, 67], [140, 72], [120, 80], [96, 82], [20, 84]].slice(0, 3 + 3 * green)
+      .forEach(p => { s += '<rect x="' + p[0] + '" y="' + p[1] + '" width="2" height="1" fill="' + (night ? '#7d8a6c' : '#b9d6b0') + '"/>'; });
+  }
+  return s + '<rect y="86" width="160" height="4" fill="' + (night ? '#a89c82' : '#e6dac2') + '"/>';
+}
+function vWater(level, bed, night) {
+  const [b, B, w] = night ? ['#55618f', '#3b4472', '#8a94bf'] : ['#6f9ad6', '#3D6FB4', '#d6e5f7'];
+  let s = vGrid(VALLEY_ART.ROCKS, 2, 53, VALLEY_PAL);
+  if (bed) s += '<path fill="#e2d4b8" d="M50 68h30v2h24v2h26v2h30v3h-32v-2h-26v-2h-24v-2h-28z"/>';
+  if (level < 0) s += '<path fill="#d9c7a3" d="M16 60h12v2h-12zM28 61h8v1h-8z"/><path fill="#cbb791" d="M18 60h6v1h-6z"/>';
+  if (level === 0) s += '<path fill="' + b + '" d="M14 60h14v1h2v2h-2v1h-14v-1h-2v-2h2z"/><path fill="' + b + '" d="M30 62h10v1h6v1h-6v-1h-10z"/><path fill="' + B + '" d="M15 64h12v1h-12z"/><rect x="17" y="61" width="4" height="1" fill="' + w + '"/>';
+  if (level >= 1) s += '<path fill="' + b + '" d="M14 60h30v2h4v4h-4v2h-26v-2h-4z"/><path fill="' + B + '" d="M18 67h24v1h-24z"/><path fill="' + w + '" d="M20 62h6v1h-6zM34 64h5v1h-5z"/>';
+  if (level >= 2) s += '<path fill="' + b + '" d="M46 63h10v2h24v2h24v2h26v2h30v6h-32v-2h-26v-2h-24v-2h-24v-2h-8z"/><path fill="' + B + '" d="M80 70h24v1h-24zM104 72h26v1h-26zM130 76h30v1h-30z"/><path fill="' + w + '" d="M60 66h5v1h-5zM90 68h6v1h-6zM118 71h5v1h-5zM146 73h6v1h-6z"/>';
+  if (level >= 3) s += '<path fill="' + b + '" d="M44 60h12v2h24v2h24v2h26v2h30v12h-34v-2h-26v-2h-24v-2h-24v-4h-8z"/><path fill="' + w + '" d="M60 64h5v1h-5zM90 66h6v1h-6zM118 69h5v1h-5zM146 72h6v1h-6zM100 72h4v1h-4zM136 76h6v1h-6z"/>';
+  return s;
+}
+// The whole scene as one SVG string. `v` is a Game.valleyState; `egg` draws the egg by the spring
+// (before hatching) and `shell` its cracked cup (the day it hatched).
+function livingValleySvg(v, night, opts) {
+  const o = opts || {}; const pal = night ? VALLEY_NIGHTPAL : VALLEY_PAL;
+  const green = Math.max(0, Math.min(3, v.green | 0));
+  const bed = green >= 2 && v.water < 2;
+  let s = vBackdrop(night) + vGround(green, night) + vWater(v.water, bed, night);
+  VALLEY_ITEMS[green].slice().sort((a, b) => a[2] - b[2]).forEach(([n, x, y]) => { const sp = VALLEY_ART[n]; s += vGrid(sp, x, y - sp.length, pal); });
+  if (!night && v.dragonflies >= 1) s += vGrid(VALLEY_ART.DRAGON, 30, 50, pal);
+  if (!night && v.dragonflies >= 2) s += vGrid(VALLEY_ART.DRAGON, 96, 58, pal);
+  if (!night && v.pteros) s += vGrid(VALLEY_ART.PTERO, 40, 12, pal) + vGrid(VALLEY_ART.PTERO, 62, 20, pal);
+  if (green >= 2) [12, 44, 70, 98, 150].forEach(x => { s += vGrid(VALLEY_ART.TUFT, x, 86, pal); });
+  if (night) [[50, 52], [66, 58], [84, 50], [100, 60], [126, 54], [36, 46]].forEach(p => { s += '<rect x="' + p[0] + '" y="' + p[1] + '" width="1" height="1" fill="#FFD05E"/>'; });
+  if (o.egg) s += vGrid(VALLEY_ART.EGG, 26, 59, VALLEY_PAL);
+  if (o.shell) s += vGrid(VALLEY_ART.SHELL, 26, 66, VALLEY_PAL);
+  return s;
+}
+
+function LivingValleyArt({ v, egg, shell, night }) {
+  const key = [v.water, v.green, v.dragonflies, v.pteros ? 1 : 0, egg ? 1 : 0, shell ? 1 : 0].join('.');
+  const day = useMemo(() => livingValleySvg(v, false, { egg, shell }), [key]);
+  const dusk = useMemo(() => livingValleySvg(v, true, { egg, shell }), [key]);
+  return (<>
+    <svg className="lv-art lv-dusk" viewBox="0 0 160 90" preserveAspectRatio="xMidYMax slice" aria-hidden="true" dangerouslySetInnerHTML={{ __html: dusk }} />
+    {!night && <svg className="lv-art lv-day" viewBox="0 0 160 90" preserveAspectRatio="xMidYMax slice" aria-hidden="true" dangerouslySetInnerHTML={{ __html: day }} />}
+  </>);
+}
+// A neighbour in the valley (Vita at 30 days, Mort at 90): a looping idle strip placed on the same
+// 160x90 grid as the scene, so it stands where the art says it does at any width.
+function ValleyNeighbour({ species, x, y, flip }) {
+  const frames = spriteFrames('base', 'idle');
+  return (<div aria-hidden="true" className="absolute" style={{ left: (x / 160 * 100) + '%', top: ((y - 23) / 90 * 100) + '%', width: '15%', aspectRatio: '1', overflow: 'hidden', transform: flip ? 'scaleX(-1)' : null, lineHeight: 0 }}>
+    <img src={'/sprites/female/' + species + '/base/idle.png'} alt="" draggable="false" style={{ height: '100%', width: 'auto', maxWidth: 'none', imageRendering: 'pixelated', animation: 'sprite-play ' + (frames * 0.3) + 's steps(' + frames + ') infinite' }} />
+  </div>);
+}
+// Where the valley stands for this account: water from the last seven days of food logged, green
+// from every day ever logged. A diet break or a pause rests it, holding the water at its best level
+// of the last fortnight, so a skipped day while resting costs nothing.
+function valleyOf(db, today) {
+  const logged = new Set((db.log_entries || []).map(e => e.date));
+  const weekEnding = (end) => { let n = 0; for (let i = 0; i < 7; i++) if (logged.has(shiftISO(end, -i))) n++; return n; };
+  const resting = !!db.paused || (typeof dietBreakActive === 'function' && dietBreakActive(db, today));
+  let held = null;
+  if (resting) { held = 0; for (let k = 0; k < 14; k++) held = Math.max(held, weekEnding(shiftISO(today, -k))); }
+  return Game.valleyState({ daysLast7: weekEnding(today), daysTotal: logged.size, resting, heldWeek: held });
+}
 function ValleyScene({ nest, away, skin }) {
   const v = skin ? { '--terra-sky': skin.top, '--terra-haze-1': skin.bottom, '--terra-haze-2': skin.bottom,
     '--terra-pale': skin.ground, '--terra-ground': skin.ground, '--terra-ink': skin.line, '--terra-strata': skin.line, '--terra-faint': skin.line } : null;
@@ -14552,9 +14658,10 @@ function ValleyBuddy({ buddy, asleep, px = 3 }) {
    in a small scene (a ground line, two dunes, a cactus) with an emote over its head, and a wide window
    below carries a pixel tail pointing at it, its name in the pixel face, one line, and either a ▶ menu
    of answers or a blinking ▼. `sprite` is any node (BuddyAvatar, an egg); tapping it calls onSpeaker. */
-function Dialogue({ name, mood, emote = '!', sprite, onSpeaker, speakerLabel, onDismiss, children, text, className = '', scene, away, nest, skin, prop, crest }) {
+function Dialogue({ name, mood, emote = '!', sprite, onSpeaker, speakerLabel, onDismiss, children, text, className = '', scene, away, nest, skin, prop, crest, living }) {
   const hasControls = React.Children.toArray(children).filter(Boolean).length > 0;
-  const valley = scene === 'valley';
+  const lv = scene === 'living' && living;
+  const valley = scene === 'valley' || !!lv;
   const night = useNight();
   const dinoRef = useRef(null);
   // The valley owns "the buddy is on this page" (see BUDDY_SPOT): true while it is mounted, false once
@@ -14576,7 +14683,15 @@ function Dialogue({ name, mood, emote = '!', sprite, onSpeaker, speakerLabel, on
     : <span ref={dinoRef} className={valley ? 'ms-vspeaker' : 'ms-speaker'}>{sprite}</span>;
   return (
     <section className={'ms-dlg ' + className}>
-      {valley ? (
+      {lv ? (
+        <div className={'ms-valley lv-band' + (night ? ' vl-is-night' : '')} data-water={lv.v.water} data-green={lv.v.green}>
+          <LivingValleyArt v={lv.v} egg={lv.egg} shell={lv.shell} night={night} />
+          {lv.v.vita && <ValleyNeighbour species="vita" x={104} y={66} flip />}
+          {lv.v.pteros && <ValleyNeighbour species="mort" x={132} y={86} flip />}
+          {!away && React.cloneElement(speaker, { style: { left: (lv.x / 160 * 100) + '%', bottom: 'calc(' + ((90 - lv.y) / 90 * 100) + '% - 33px)' } })}
+          {emote && !away && <span className="ms-emote" aria-hidden="true" style={{ left: 'calc(' + (lv.x / 160 * 100) + '% + 22px)' }}>{emote}</span>}
+        </div>
+      ) : valley ? (
         <div className={'ms-valley' + (night ? ' vl-is-night' : '')}>
           <ValleyScene nest={nest} away={away} skin={skin} />
           {prop && <div className="absolute" style={{ left: (prop.at * 100) + '%', bottom: 33, transform: 'translateX(-50%)', opacity: 0.9, lineHeight: 0 }}><Sprite art={prop.art} colors={prop.colors} px={prop.px} /></div>}
@@ -14627,7 +14742,7 @@ function Menu({ items, className = '' }) {
 }
 /* THE BUDDY'S LINE on Today, in the dialogue pattern. Answers (choices, the primary and secondary
    buttons, the egg's hatch list) are one ▶ menu; the inline weigh-in stays the inline weigh-in. */
-function BuddyLine({ db, buddy, bp, onOpenPlay, tasks, msg, away, dueCheckin }) {
+function BuddyLine({ db, buddy, bp, onOpenPlay, tasks, msg, away, dueCheckin, onTalk, onSnap, placeholder }) {
   const asleep = bp.mood === 'asleep' || buddy.asleep;
   const mood = MOOD_META[bp.mood] || MOOD_META.content;
   const incubating = !!(db.buddy && db.buddy.hatched === false);
@@ -14640,23 +14755,86 @@ function BuddyLine({ db, buddy, bp, onOpenPlay, tasks, msg, away, dueCheckin }) 
   const items = incubating && tasks
     ? tasks.map(t => ({ key: t.k, label: t.label, done: t.done, onClick: t.done ? undefined : t.go }))
     : msg ? [].concat(
-        (msg.choices || []).map(c => c && { label: c.label, onClick: answered(c.onClick, 'nod') }),
+        (msg.choices || []).map(c => c && { label: c.label, sub: c.sub, onClick: answered(c.onClick, 'nod') }),
         msg.primary && msg.primary.onClick ? [{ label: msg.primary.label, onClick: answered(msg.primary.onClick, 'nod') }] : [],
         msg.secondary && msg.secondary.onClick ? [{ label: msg.secondary.label, onClick: answered(msg.secondary.onClick, 'shake') }] : []) : [];
-  const text = incubating ? (tasks ? '…the egg wobbles. ' + (tDone ? tDone + ' of ' + tasks.length + ' done.' : 'Log your first meal and it will start to hatch.') : '…the egg wobbles.') : msg ? msg.text : null;
+  // Design 48: with nothing due, the box still opens with a line, so the place you log is always here.
+  const text = incubating ? (tasks ? '…the egg wobbles. ' + (tDone ? tDone + ' of ' + tasks.length + ' done.' : 'Log your first meal and it will start to hatch.') : '…the egg wobbles.')
+    : msg ? msg.text : (onTalk ? 'Tell me what you ate, or ask me anything.' : null);
   if (text == null) return null;
-  const vEq = equippedCosmetics(db.buddy);
+  const v = valleyOf(db, Store.todayISO());
   return (
-    <Dialogue className="mb-6" name={who} crest={window.MPAIDPREMIUM === true && !incubating} emote={incubating ? '?' : asleep ? 'z' : '!'}
-      mood={incubating ? null : away ? 'foraging' : mood.label.toLowerCase()}
-      scene="valley" away={away} nest={!incubating} skin={vEq.scene ? sceneArt(vEq.scene) : null} prop={vEq.prop ? PROP_ART[vEq.prop] : null}
-      sprite={<ValleyBuddy buddy={db.buddy} px={3} asleep={asleep} />} onSpeaker={onOpenPlay} speakerLabel="Open Buddy and Play"
+    <Dialogue className="mb-6" name={who} crest={window.MPAIDPREMIUM === true && !incubating} emote={incubating ? '?' : asleep ? 'z' : null}
+      mood={incubating ? null : mood.label.toLowerCase()}
+      scene="living" living={{ v, x: 46, y: 71 }}
+      sprite={<ValleyBuddy buddy={db.buddy} px={3} asleep={asleep} />} onSpeaker={onOpenPlay} speakerLabel={'Open ' + who}
       onDismiss={msg && msg.dismiss && !incubating ? msg.dismiss : null} text={text}>
       {msg && !incubating && msg.meter && <div className="mt-2"><PipMeter value={msg.meter.pct} target={100} color={msg.meter.color} small overIsFine /></div>}
       {msg && !incubating && msg.weigh && <WeighInline unit={msg.weigh.unit} seedKg={msg.weigh.seedKg} onSave={answered(msg.weigh.onSave, 'nod')} />}
       {items.length > 0 && <Menu items={items} />}
+      {onTalk && <BoxInput placeholder={placeholder} onTalk={onTalk} onSnap={onSnap} />}
     </Dialogue>
   );
+}
+/* THE BOX'S FOOT (design 48). Type, talk or snap, always in the same place under Chompers' line.
+   Typing and talking open the conversation, which logs from a sentence; the camera opens the photo
+   log. The placeholder says what this tab's box can take. */
+function BoxInput({ placeholder, onTalk, onSnap }) {
+  return (<div className="ms-boxinput">
+    <button type="button" className="ms-boxtype" onClick={onTalk}>{placeholder || 'Type it, say it, or snap it'}</button>
+    <button type="button" onClick={onTalk} aria-label="Talk"><Icon.mic width="24" height="24" /></button>
+    {onSnap && <button type="button" onClick={onSnap} aria-label="Snap a photo"><Icon.photo width="24" height="24" /></button>}
+  </div>);
+}
+/* The fight, the shop and foraging left the screen in design 48. An ask from the old ladder that
+   would send you to one of them is not shown. */
+function isGameAsk(m) {
+  const acts = [m.primary && m.primary.act, m.secondary && m.secondary.act].concat((m.choices || []).map(c => c && c.act));
+  return acts.some(a => a === 'fight' || a === 'shop' || a === 'forage_send' || a === 'forage_claim') || m.kind === 'forage';
+}
+/* THE MEAL THAT'S DUE (design 48, note 04). At a usual mealtime with that slot still empty today,
+   Chompers asks one question, and the likely answer is one tap: what you had in that slot on this
+   weekday recently, then what you had yesterday. Each answer is priced in kcal. "Not yet" is a full
+   answer and the question does not come back for that meal today. Mealtimes are breakfast 06:00 to
+   10:30, lunch 11:30 to 14:30 and dinner 17:30 to 21:00. */
+const MEAL_WINDOWS = [['breakfast', 6, 10.5], ['lunch', 11.5, 14.5], ['dinner', 17.5, 21]];
+function mealAsk(db, today, now) {
+  const h = now.getHours() + now.getMinutes() / 60;
+  const w = MEAL_WINDOWS.find(x => h >= x[1] && h < x[2]); if (!w) return null;
+  const meal = (db.meals || []).find(x => (x.name || '').toLowerCase() === w[0]); if (!meal) return null;
+  const ents = db.log_entries || [];
+  if (ents.some(e => e.date === today && e.meal_id === meal.id)) return null;
+  if ((((db.profile || {}).mealAskSkip || {})[today] || []).indexOf(meal.id) >= 0) return null;
+  const group = (d) => ents.filter(e => e.date === d && e.meal_id === meal.id && !e.is_alcohol);
+  const opts = []; const seen = new Set();
+  const add = (d, sub) => {
+    const g = group(d); if (!g.length) return;
+    const key = g.map(e => (e.name || '').toLowerCase()).sort().join('|'); if (seen.has(key)) return; seen.add(key);
+    const names = g.map(e => e.name).filter(Boolean);
+    const label = names.length <= 2 ? names.join(' and ') : names.slice(0, 2).join(', ') + ' and ' + (names.length - 2) + ' more';
+    opts.push({ label, sub, kcal: Math.round(g.reduce((t, e) => t + (+((e.computed_macros || {}).kcal) || 0), 0)), entries: g });
+  };
+  const dow = DOW_FULL[new Date(today + 'T00:00:00').getDay()];
+  for (let k = 1; k <= 4 && opts.length < 1; k++) add(shiftISO(today, -7 * k), 'Your usual ' + dow + ' ' + w[0]);
+  add(shiftISO(today, -1), 'Yesterday');
+  for (let k = 2; k <= 6 && opts.length < 2; k++) add(shiftISO(today, -k), DOW_FULL[new Date(shiftISO(today, -k) + 'T00:00:00').getDay()]);
+  const nm = w[0].charAt(0).toUpperCase() + w[0].slice(1);
+  return {
+    kind: 'meal', mealId: meal.id, mealName: nm, options: opts.slice(0, 2),
+    text: opts.length ? nm + ' time. What did you have?' : nm + ' time. What did you have? Tell me below, or snap it.',
+    choices: opts.slice(0, 2).map((o, i) => ({ label: o.label, sub: o.kcal.toLocaleString('en-GB') + ' kcal', act: 'meal_' + i })),
+    secondary: { label: 'Not yet', act: 'meal_skip' },
+  };
+}
+/* Your valley, as one row of Today (design 48): how much water this week, which day of logging it
+   is, and the way into Chompers' profile and its field notes. It replaces the old streak. */
+function ValleyRow({ db, today, onOpen }) {
+  const v = valleyOf(db, today);
+  if (!v.total) return null;
+  const sub = (v.water >= 0 ? v.waterName.charAt(0).toUpperCase() + v.waterName.slice(1) + ' running' : 'The spring is dry')
+    + (v.resting ? ' · resting' : '') + (v.nextGreen ? ' · ' + (v.nextGreen === 7 ? 'ferns' : v.nextGreen === 30 ? 'cycads' : 'a grove') + ' at day ' + v.nextGreen : '');
+  return <Row icon={<Icon.plant width="24" />} title={'Your valley · day ' + v.total} sub={sub} fig={v.week} unit="of 7 days"
+    onClick={onOpen} openLabel="Open your valley" />;
 }
 /* The next training session in one line, for Today's Training row. Null with no running block. */
 function trainNextSummary(db) {
@@ -14769,8 +14947,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
     if (!(db.log_entries || []).some(e => e.date === today)) return;
     if ((db.amber_ledger || []).some(e => e.id === key)) return;
     update(d => { d.amber_ledger = d.amber_ledger || []; if (d.amber_ledger.some(e => e.id === key)) return; d.amber_ledger.push({ id: key, date: today, delta: Game.AMBER_REWARDS.dailyLog, reason: 'Logged today' }); });
-    buddyReact('cheer');
-    if (showToast) showToast(((db.buddy && db.buddy.name) || 'Your buddy') + ' found ' + Game.AMBER_REWARDS.dailyLog + ' Amber for today’s log', 'Shop', () => onOpenPlay && onOpenPlay());
+    buddyReact('cheer');   // design 48: Amber is off the screen, so the first log of the day is cheered, not paid
   }, [db.log_entries, today]);
   /* THE ARRIVAL. Once a day, the buddy notices you turning up, and what it does depends on when you
      came and how you slept: a stretch first thing, a yawn after a bad night, a wave the rest of the
@@ -14856,7 +15033,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
     // Say it out loud. The freeze has always rescued the streak silently, which meant the single most
     // forgiving thing the app does was the one thing nobody knew about. A rescue nobody notices is
     // not a reward. Only fires for a date not already forgiven, so a re-render cannot re-announce it.
-    if (fresh.length && showToast) showToast('Streak freeze used · your ' + streak + '-day streak is safe');
+    void fresh;   // design 48: the streak is off the screen, so a freeze is no longer announced
   }, [newFrozenKey]);
   // Per-user catch seeding: mint a stable random salt once, so daily rolls differ between users.
   useEffect(() => {
@@ -14869,7 +15046,9 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
   const buddyHw = (db.buddy && db.buddy.stage) || 0;
   // `cameBackToday` keeps it awake for the rest of the comeback day, including the renders after the
   // grant lands, so the wake does not flicker back to a nap while the streak is still only 1.
-  const buddy = Game.buddyView(buddyHw, streak, !!comeback || cameBackToday);
+  // Design 48: growth follows total active days and never shrinks or naps after a gap.
+  const activeTotal = activeSet.size;
+  const buddy = Game.growthView(buddyHw, activeTotal);
   const buddyLvl = useMemo(() => buddyLevel(db), [db.log_entries]);
   const bp = buddyProfile(db, streak, buddy, buddyLvl);
   // Hatch trigger: a brand-new account's egg hatches once the core onboarding STAPLES are done - the
@@ -14922,7 +15101,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
       d.records = d.records || { longestStreak: 0 };
       if (streak > (d.records.longestStreak || 0)) d.records.longestStreak = streak;
     });
-  }, [streak]);
+  }, [streak, activeTotal]);
   // Seed the buddy's identity once: hatch date, personality, and the species it's raised from.
   // Additive and idempotent, so returning accounts get an individual without losing anything.
   useEffect(() => {
@@ -15038,8 +15217,13 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
       const f = Insight.pick(insightInput(db, today), { today });
       return f ? insightMessage(f, isPremium) : null;
     })() : null;
-    const m = dq && dq.has('rest') ? { kind: 'say', text: buddyRest(db, today, streak, buddy.asleep) }
-      : demoInsight || demoForage || buddyLine(db, today, streak, buddy.asleep);
+    let m0 = dq && dq.has('rest') ? { kind: 'say', text: buddyRest(db, today, streak, buddy.asleep) }
+      : demoInsight || buddyLine(db, today, streak, buddy.asleep);
+    // Design 48: the fight, the shop and foraging are off the screen, so their asks never lead.
+    if (m0 && isGameAsk(m0)) m0 = null;
+    // The meal that's due outranks everything but a weigh-in or the check-in: it is the habit.
+    const meal = mealAsk(db, today, new Date());
+    const m = meal && !(m0 && (m0.weigh || m0.kind === 'checkin')) ? meal : m0;
     if (!m) return null;
     const ackLesson = key => update(d => { d.profile = d.profile || {}; const ls = d.profile.lessonState || { seen: [], lastAck: null }; if ((ls.seen || []).indexOf(key) < 0) ls.seen = (ls.seen || []).concat([key]); ls.lastAck = today; d.profile.lessonState = ls; });
     const ackRead = () => update(d => { d.profile = d.profile || {}; d.profile.readAckDate = today; });
@@ -15092,6 +15276,17 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
         // The weekly weigh day, picked from the buddy's day row. Storing it is what lets the ask
         // arrive on the right morning instead of every morning.
         : a.indexOf('weighday_') === 0 ? () => { const dayIdx = +a.slice(9); update(d => { d.profile = d.profile || {}; d.profile.weighDay = dayIdx; }); showToast && showToast('Weigh-in day set to ' + DOW_FULL[dayIdx] + '. I’ll ask that morning, and you can change it in Settings, Check-ins & weigh-ins.'); }
+        : a === 'meal_skip' ? () => update(d => { d.profile = d.profile || {}; d.profile.mealAskSkip = Object.assign({}, d.profile.mealAskSkip, { [today]: (((d.profile.mealAskSkip || {})[today]) || []).concat([m.mealId]) }); })
+        : a.indexOf('meal_') === 0 ? () => {
+            const opt = m.options[+a.slice(5)]; if (!opt) return;
+            const ids = opt.entries.map(() => Store.uid());
+            update(d => { d.log_entries = d.log_entries || []; opt.entries.forEach((e, i) => d.log_entries.push(E.copyableEntry(e, { id: ids[i], date: today, meal_id: m.mealId, sort_order: d.log_entries.length }))); });
+            buddyReact('eat');
+            const v = valleyOf(Object.assign({}, db, { log_entries: (db.log_entries || []).concat([{ date: today }]) }), today);
+            const first = !(db.log_entries || []).some(e => e.date === today);
+            showToast && showToast((first ? 'Logged. ' + (v.water >= 0 ? 'That\u2019s ' + v.week + (v.week === 1 ? ' day' : ' days') + ' this week, so ' + v.waterName + ' runs.' : '') : 'Logged ' + m.mealName.toLowerCase() + ', ' + opt.kcal + ' kcal.').trim(),
+              'Undo', () => update(d => { d.log_entries = (d.log_entries || []).filter(e => ids.indexOf(e.id) < 0); }));
+          }
         : a === 'log' ? () => onQuickAdd(false)
         : a === 'cook' ? () => { snoozeKey(btn.key); setView('recipes'); }
         : a === 'cook_fridge' ? () => { snoozeKey(btn.key); onOpenFridge(); }
@@ -15117,7 +15312,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
         : a === 'insight_train' ? () => { ackInsight(); setView('train'); }
         : a === 'insight_checkin' ? () => { ackInsight(); onCheckIn(); }
         : null;
-      return { label: btn.label, onClick };
+      return { label: btn.label, sub: btn.sub, onClick };
     };
     // Dismissing (×) a raised item. The weekly recap is acked for the week; everything else snoozes by
     // its key for its cooldown.
@@ -15196,7 +15391,8 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
           plan: <TodayHero et={et} tot={tot} entries={entriesOn(db, Store.todayISO())} onLog={() => onQuickAdd(false)} onDetails={() => setDetailOpen(true)} footer={<>{phaseRow}{adjRow}{doneRow}</>} />,
           buddy: (<>
             <BuddyLine db={db} buddy={buddy} bp={bp} onOpenPlay={onOpenPlay} tasks={eggIncubating ? hatchTasks : null} msg={msg}
-              away={forageNow.status === 'away'} dueCheckin={due && !msgChecksIn} />
+              away={false} dueCheckin={due && !msgChecksIn}
+              onTalk={onTalk} onSnap={() => onQuickAdd({ scan: true })} />
             {/* ONE THING ASKING. The first of these that applies is the only one drawn, as a row. The
                 quieter ones wait while the buddy is already asking something of its own. */}
             <PromptSlot candidates={[
@@ -15224,6 +15420,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
             ]} />
           </>),
           recovery: (<Section menu title="Today">
+            <ValleyRow db={db} today={today} onOpen={onOpenPlay} />
             <Row icon={<Icon.dumbbell width="24" />} title="Training" onClick={() => setView('train')}
               sub={!tn ? 'Set up a training block' : tn.done ? tn.name + ' is finished' : tn.weekDone ? 'This week is done' : (tn.live ? 'In progress · ' : '') + tn.session + (tn.day ? ' · ' + tn.day : '')}
               fig={tn && tn.left ? tn.left : null} unit={tn && tn.left ? 'left' : null}
@@ -25280,7 +25477,7 @@ function App() {
   // App-level streak so the Play hub (Macrodex) can open from the header/sidebar, not just the dashboard.
   const _today = Store.todayISO();
   const appStreak = computeStreak(activeDatesSet(db), new Set((db.freezes && db.freezes.frozen) || []), _today, new Set(plannedActiveDates(db))).streak;
-  const appBuddy = Game.buddyView((db.buddy && db.buddy.stage) || 0, appStreak);
+  const appBuddy = Game.growthView((db.buddy && db.buddy.stage) || 0, activeDatesSet(db).size);
   return (
     <div className="lg:pl-56">
       <Sidebar view={view} setView={setView} onAdd={() => setAdding({ date: Store.todayISO(), mealId: meals[0].id })} onOpenPlay={() => setDexOpen(true)} week={week} onPremium={paidPremium || !subKnown ? null : week.inWeek ? () => setWeekSheet('status') : () => openPremium('sidebar')} />
