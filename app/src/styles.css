@@ -744,23 +744,14 @@ input[type="range"] { min-height: 44px; accent-color: var(--accent); }
 .ms-boxinput > input.ms-boxtype { flex: 1; min-width: 0; height: 44px; background: transparent; border: 0; outline: 0; font-size: 16px; color: var(--text); }
 .ms-boxinput > input.ms-boxtype::placeholder { color: var(--muted); }
 .ms-boxinput:focus-within { box-shadow: 0 0 0 2px var(--link); }
-/* THE TALK, INSIDE THE BOX (design 48, R4Home and R7Home). What you said sits as a pale chip on the
-   right; what Chompers read comes back as lines, each priced in pixel figures; then one outlined
-   button to log it and quiet links beside it; once it counts, a ticked note with Undo. */
-.ms-btalk { display: flex; flex-direction: column; gap: 8px; }
-.ms-bsaid { align-self: flex-end; max-width: 85%; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; padding: 8px 12px; background: var(--sunk); font-size: 15px; line-height: 1.35; }
-.ms-bsaid img { width: 120px; height: 90px; object-fit: cover; display: block; box-shadow: 0 0 0 2px var(--border); }
-.ms-bline { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 0; border-bottom: 1px solid var(--hairline); }
-.ms-bline:first-child { border-top: 1px solid var(--hairline); }
-.ms-bline-t { display: block; font-size: 15px; font-weight: 600; line-height: 1.3; }
-.ms-bline-d { display: block; font-size: 13px; color: var(--muted); line-height: 1.3; margin-top: 1px; }
-.ms-bacts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 10px; }
-.ms-bbtn { min-height: 44px; padding: 0 16px; font-size: 15px; font-weight: 700; color: var(--text); background: var(--card);
-  box-shadow: 0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border); }
-.ms-bbtn:active { background: var(--sunk); transform: translateY(1px); }
-.ms-blink { min-height: 44px; padding: 0 2px; font-size: 14px; font-weight: 600; color: var(--link); }
-.ms-bdone { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; padding: 0 4px 0 12px; background: var(--sunk); font-size: 14px; font-weight: 600; color: var(--good-ink); }
-.ms-bdone .ms-blink { flex-shrink: 0; }
+/* THE TALK, INSIDE THE BOX (design 48, round 10). Built from the app's own parts: what you said as a
+   quiet quote, Chompers' line, the read as diary Rows priced in pixel figures, the meal as a Seg and
+   the gold A button to log it. Logged, the talk closes and the app's Undo bar takes over. */
+.ms-btalk { display: flex; flex-direction: column; gap: 10px; }
+.ms-bsaid { display: flex; align-items: center; gap: 10px; padding-left: 10px; border-left: 3px solid var(--hairline-strong); font-size: 14px; line-height: 1.35; color: var(--muted); }
+.ms-bsaid img { width: 56px; height: 56px; object-fit: cover; flex: none; display: block; }
+.ms-btalk-rows { border-top: 1px solid var(--hairline); }
+.ms-btalk + .ms-boxinput { margin-top: 18px; }
 /* The day in the valley's sky (R7Home), and the macros as a strip under the band. */
 .lv-hud { position: absolute; left: 14px; top: 10px; z-index: 2; }
 .lv-hudbtn { display: flex; flex-direction: column; align-items: flex-start; text-align: left; min-height: 44px; padding: 4px 6px; margin: -4px -6px; }

@@ -108,11 +108,11 @@ function useBoxTalk({ db, placeholder, date }) {
       if (local) {
         const mealWord = local.mealId ? mealName(local.mealId) : '';
         const r = await runTool(local.kind === 'saved_meal' ? 'log_saved_meal' : 'log_known_food', { name: local.name, grams: local.grams, meal: mealWord });
-        if (!r.isError) { patch({ busy: false, reply: 'One of yours, so that one\u2019s free.' }); return; }
+        if (!r.isError) { patch({ busy: false, reply: 'One of yours, so it\u2019s free.' }); return; }
       }
       if (file || boxRoute(q) !== 'question') {
         await estimate(q, file, null);
-        patch({ busy: false, reply: file ? 'Here\u2019s what I can see.' : 'Here\u2019s my read.' });
+        patch({ busy: false, reply: (file ? 'Here\u2019s what I can see.' : 'Here\u2019s my read.') + ' Check it before it counts.' });
         return;
       }
       const reply = await buddyChatReply(db, [{ role: 'user', text: q }], runTool);
@@ -145,105 +145,86 @@ function useBoxTalk({ db, placeholder, date }) {
     setListening(true); try { r.start(); } catch (_) { setListening(false); }
   }
 
-  // ---- logging a card, with Undo ----
-  function logged(i, label, ids) {
-    patch(t => ({ cards: t.cards.map((c, j) => j === i ? Object.assign({}, c, { done: label, undoIds: ids }) : c) }));
-    buddyReact('eat');
-  }
+  // ---- logging a card ----
+  // Once something counts, the talk closes and the box goes back to its own question; the app's Undo
+  // bar says what was logged and can take it back. The same bar every other log in the app uses.
   // The entries a write added are found after the fact, so this never needs App's ids: the day's
   // entries before the write, against the day's entries once the write has rendered.
   const dayIds = () => ((ctx && ctx.dbRef && ctx.dbRef.current) || db).log_entries.filter(e => e.date === day).map(e => e.id);
-  function commit(i, write, label) {
+  function commit(write, label) {
     const before = new Set(dayIds());
     write();
-    setTimeout(() => logged(i, label, dayIds().filter(id => !before.has(id))), 60);
-  }
-  function undo(i) {
-    const c = talk && talk.cards[i]; if (!c) return;
-    const ids = c.undoIds || [];
-    if (ids.length && ctx && ctx.update) ctx.update(d => { d.log_entries = (d.log_entries || []).filter(e => ids.indexOf(e.id) < 0); });
-    patch(t => ({ cards: t.cards.map((x, j) => j === i ? Object.assign({}, x, { done: null, undoIds: null }) : x) }));
+    buddyReact('eat');
+    close();
+    setTimeout(() => {
+      const ids = dayIds().filter(id => !before.has(id));
+      if (ctx && ctx.showToast) ctx.showToast(label + '.', ids.length ? 'Undo' : undefined,
+        ids.length ? () => ctx.update(d => { d.log_entries = (d.log_entries || []).filter(e => ids.indexOf(e.id) < 0); }) : undefined);
+    }, 60);
   }
   const estLines = (est) => (est.items && est.items.length ? est.items : [{ name: est.name, grams: est.grams, kcal: est.kcal, protein_g: est.protein_g, carbs_g: est.carbs_g, fat_g: est.fat_g, fiber_g: est.fiber_g }])
     .filter(it => (+it.kcal) > 0);
+  const kc = (n) => Math.round(+n || 0).toLocaleString('en-GB');
   function logCard(i) {
     const c = talk.cards[i]; if (!c || !ctx) return;
     const mid = c.mealId;
+    const said = 'Added to ' + mealName(mid).toLowerCase() + ', ';
     if (c.kind === 'estimate') {
       const items = estLines(c.est).map(it => ({ name: it.name || 'Food', grams: Math.round(+it.grams || 0), nq: E.edStamp(+it.kcal, +it.grams || 0), fiberUnknown: it.fiber_g == null,
         macros: { kcal: Math.round(+it.kcal), protein: +(+it.protein_g || 0).toFixed(1), carbs: +(+it.carbs_g || 0).toFixed(1), fat: +(+it.fat_g || 0).toFixed(1), fiber: +(+it.fiber_g || 0).toFixed(1) } }));
-      const kcal = items.reduce((t, x) => t + x.macros.kcal, 0);
-      commit(i, () => ctx.addEstimateItems(day, mid, items), 'Logged ' + mealName(mid).toLowerCase() + ', ' + kcal.toLocaleString('en-GB') + ' kcal');
+      commit(() => ctx.addEstimateItems(day, mid, items), said + kc(items.reduce((t, x) => t + x.macros.kcal, 0)) + ' kcal');
     } else if (c.kind === 'food') {
-      commit(i, () => ctx.addEntry(day, mid, { name: c.name, source: 'buddy', qtyLabel: c.grams + ' g', amount: c.grams, unit: 'g', unitNoun: 'g', macros: c.macros }),
-        'Logged ' + mealName(mid).toLowerCase() + ', ' + Math.round(c.macros.kcal).toLocaleString('en-GB') + ' kcal');
+      commit(() => ctx.addEntry(day, mid, { name: c.name, source: 'buddy', qtyLabel: c.grams + ' g', amount: c.grams, unit: 'g', unitNoun: 'g', macros: c.macros }), said + kc(c.macros.kcal) + ' kcal');
     } else if (c.kind === 'meal') {
-      commit(i, () => ctx.addMeal(day, mid, c.items), 'Logged ' + mealName(mid).toLowerCase() + ', ' + Math.round(c.macros.kcal).toLocaleString('en-GB') + ' kcal');
+      commit(() => ctx.addMeal(day, mid, c.items), said + kc(c.macros.kcal) + ' kcal');
     } else if (c.kind === 'weight') {
-      ctx.saveWeight && ctx.saveWeight(c.kg);
-      patch(t => ({ cards: t.cards.map((x, j) => j === i ? Object.assign({}, x, { done: 'Weigh-in saved, ' + fmtWeight(c.kg, db.profile.weight_unit) }) : x) }));
-      buddyReact('nod');
+      ctx.saveWeight && ctx.saveWeight(c.kg);   // it says so in the Undo bar's place
+      buddyReact('nod'); close();
     }
   }
-  function nextMeal(i) {
-    // Tapping the meal name moves the log to the next meal of the day.
-    patch(t => ({ cards: t.cards.map((c, j) => {
-      if (j !== i) return c;
-      const at = dayMeals.findIndex(m => m.id === c.mealId);
-      return Object.assign({}, c, { mealId: dayMeals[(at + 1) % dayMeals.length].id });
-    }) }));
-  }
+  const setMeal = (i, id) => patch(t => ({ cards: t.cards.map((c, j) => j === i ? Object.assign({}, c, { mealId: id }) : c) }));
+  function close() { setTalk(null); setFixing(null); }
 
   // ---- drawing it ----
-  const fig = (n) => <span className="num text-[13px] tnum shrink-0">{Math.round(n).toLocaleString('en-GB')}</span>;
-  const Line = ({ title, sub, kcal }) => (<div className="ms-bline">
-    <span className="min-w-0 flex-1"><span className="ms-bline-t">{title}</span>{sub && <span className="ms-bline-d">{sub}</span>}</span>
-    {kcal != null && fig(kcal)}
-  </div>);
+  // Every line is the app's own Row, priced the way the diary prices a food: a pixel figure and "kcal".
+  const fig = (n) => kc(n);
   function cardView(c, i) {
-    if (c.done) return (<div key={i} className="ms-bdone">
-      <span className="flex items-center gap-2 min-w-0"><Icon.check width="16" /><span className="truncate">{c.done}</span></span>
-      {c.undoIds && c.undoIds.length > 0 && <button onClick={() => undo(i)} className="ms-blink">Undo</button>}
+    if (c.kind === 'weight') return (<div key={i}>
+      <div className="ms-rows ms-btalk-rows"><Row icon={<Icon.scale width="24" />} title={fmtWeight(c.kg, db.profile.weight_unit)} sub="Today's weigh-in" /></div>
+      <SheetBtn onClick={() => logCard(i)} className="mt-3">Save weigh-in</SheetBtn>
     </div>);
-    let lines = null, total = 0, verb = 'Log as ' + mealName(c.mealId).toLowerCase();
+    let rows = null, total = 0;
     if (c.kind === 'estimate') {
       const its = estLines(c.est); total = its.reduce((t, x) => t + (+x.kcal || 0), 0);
-      lines = its.map((it, k) => <Line key={k} title={it.name || 'Food'} sub={[it.grams ? 'about ' + Math.round(+it.grams) + ' g' : null, it.assumption || null].filter(Boolean).join(' \u00b7 ')} kcal={+it.kcal} />);
+      rows = its.map((it, k) => <Row key={k} title={it.name || 'Food'} sub={[it.grams ? 'about ' + Math.round(+it.grams) + ' g' : null, it.assumption || null].filter(Boolean).join(' \u00b7 ') || null} fig={fig(it.kcal)} unit="kcal" />);
     } else if (c.kind === 'food') {
-      total = c.macros.kcal; lines = <Line title={c.name} sub={c.grams + ' g \u00b7 from your foods'} kcal={c.macros.kcal} />;
+      total = c.macros.kcal; rows = <Row title={c.name} sub={c.grams + ' g \u00b7 one of your foods'} fig={fig(c.macros.kcal)} unit="kcal" />;
     } else if (c.kind === 'meal') {
-      total = c.macros.kcal; lines = (c.items || []).map((it, k) => <Line key={k} title={it.name} sub={it.qtyLabel || null} kcal={+((it.macros || {}).kcal) || 0} />);
-    } else if (c.kind === 'weight') {
-      return (<div key={i}>
-        <Line title={fmtWeight(c.kg, db.profile.weight_unit)} sub="Today's weigh-in" />
-        <div className="ms-bacts"><button onClick={() => logCard(i)} className="ms-bbtn">Save weigh-in</button>
-          <button onClick={() => patch(t => ({ cards: t.cards.filter((_, j) => j !== i) }))} className="ms-blink">Not now</button></div>
-      </div>);
+      total = c.macros.kcal; rows = (c.items || []).map((it, k) => <Row key={k} title={it.name} sub={it.qtyLabel || null} fig={fig((it.macros || {}).kcal)} unit="kcal" />);
     }
     return (<div key={i}>
-      {lines}
-      <div className="ms-bacts">
-        <button onClick={() => logCard(i)} className="ms-bbtn">{verb} · {Math.round(total).toLocaleString('en-GB')}</button>
-        {c.kind === 'estimate' && <button onClick={() => setFixing(i)} className="ms-blink">Fix a line</button>}
-        {dayMeals.length > 1 && <button onClick={() => nextMeal(i)} className="ms-blink" aria-label="Log it to a different meal">Not {mealName(c.mealId).toLowerCase()}?</button>}
-      </div>
+      <div className="ms-rows ms-btalk-rows">{rows}</div>
+      {dayMeals.length > 1 && <div className="mt-3"><Seg value={c.mealId} onChange={(id) => setMeal(i, id)}
+        options={dayMeals.slice(0, 4).map(m => ({ v: m.id, l: m.name }))} /></div>}
+      <SheetBtn onClick={() => logCard(i)} className="mt-3">{'Add to ' + mealName(c.mealId).toLowerCase() + ' \u00b7 ' + kc(total) + ' kcal'}</SheetBtn>
+      {c.kind === 'estimate' && <button onClick={() => setFixing(i)} className="hit w-full text-[14px] mt-1" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Change amounts or foods</button>}
     </div>);
   }
   const fixCard = fixing != null && talk && talk.cards[fixing];
-  const view = talk && (<div className="ms-btalk">
-    {(talk.q || talk.pic) && <div className="ms-bsaid">
-      {talk.pic && <img src={talk.pic} alt="" />}
-      {talk.q && <span>{talk.q}</span>}
-    </div>}
+  const said = talk && (talk.q || talk.pic) && (<div className="ms-bsaid">
+    {talk.pic && <img src={talk.pic} alt="Your photo" />}
+    {talk.q && <span className="min-w-0"><span className="sr-only">You said: </span>{'\u201c' + talk.q + '\u201d'}</span>}
+  </div>);
+  const view = talk && (<div className="ms-btalk" aria-live="polite">
+    {said}
     {talk.busy && <div className="text-[15px] leading-snug" data-voice>Reading it<span className="dino-dot">.</span><span className="dino-dot">.</span><span className="dino-dot">.</span></div>}
-    {talk.reply && <div data-voice data-buddy className="text-[15px] leading-snug mb-1">{talk.reply}</div>}
+    {talk.reply && <div data-voice data-buddy className="text-[15px] leading-snug">{talk.reply}</div>}
     {(talk.cards || []).map(cardView)}
-    {talk.err && <div className="text-[13px] leading-snug mt-1" style={{ color: 'var(--danger-ink)' }}>{talk.err}</div>}
-    {!talk.busy && <div className="flex justify-end -mt-2 -mb-2"><button onClick={() => { setTalk(null); setFixing(null); }} className="ms-blink">Done</button></div>}
-    {fixCard && fixCard.kind === 'estimate' && <Sheet title="Fix a line" onClose={() => setFixing(null)} z={85}>
+    {talk.err && <div className="text-[14px] leading-snug" style={{ color: 'var(--danger-ink)' }}>{talk.err}</div>}
+    {fixCard && fixCard.kind === 'estimate' && <Sheet title="Change amounts or foods" onClose={() => setFixing(null)} z={85}>
       <AiConfirm est={fixCard.est} photos={fixCard.photos || []} db={db}
-        onAdd={(item) => { const i = fixing; setFixing(null); commit(i, () => ctx.addEntry(day, fixCard.mealId, item), 'Logged ' + mealName(fixCard.mealId).toLowerCase() + ', ' + Math.round(item.macros.kcal) + ' kcal'); }}
-        onAddItems={(items) => { const i = fixing; setFixing(null); commit(i, () => ctx.addEstimateItems(day, fixCard.mealId, items), 'Logged ' + mealName(fixCard.mealId).toLowerCase() + ', ' + items.reduce((t, x) => t + x.macros.kcal, 0) + ' kcal'); }}
+        onAdd={(item) => commit(() => ctx.addEntry(day, fixCard.mealId, item), 'Added to ' + mealName(fixCard.mealId).toLowerCase() + ', ' + kc(item.macros.kcal) + ' kcal')}
+        onAddItems={(items) => commit(() => ctx.addEstimateItems(day, fixCard.mealId, items), 'Added to ' + mealName(fixCard.mealId).toLowerCase() + ', ' + kc(items.reduce((t, x) => t + x.macros.kcal, 0)) + ' kcal')}
         onCancel={() => setFixing(null)} />
     </Sheet>}
   </div>);
@@ -256,7 +237,7 @@ function useBoxTalk({ db, placeholder, date }) {
     <button type="button" onClick={() => fileRef.current && fileRef.current.click()} aria-label="Snap a photo"><Icon.photo width="24" height="24" /></button>
     <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) send(draft, f); }} />
   </form>);
-  return { active: !!talk, view, input, send };
+  return { active: !!talk, view, input, send, close: talk && !talk.busy ? close : null };
 }
 /* The box's foot on its own, for a box that has nothing else to say (see TabBox). */
 function BoxTalk({ db, placeholder, date, idle }) {

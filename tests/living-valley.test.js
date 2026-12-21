@@ -78,6 +78,15 @@ test('the box matches your own foods before it spends an AI read', () => {
   assert.strictEqual(Talk.localMatch('chicken', CTX), null);
   assert.strictEqual(Talk.localMatch('chicken breast', CTX), null, 'no grams and no serving: ask the model');
   assert.strictEqual(Talk.localMatch('a sandwich and crisps', CTX), null);
+  // Logging the same thing again is the box's commonest job: no amount said means the amount you
+  // logged it at last time.
+  const again = Object.assign({}, CTX, { foods: CTX.foods.concat([{ name: 'Chicken & rice bowl', last_qty: '470 g' }]) });
+  assert.deepStrictEqual(Talk.localMatch('chicken & rice bowl', again), { kind: 'known_food', name: 'Chicken & rice bowl', grams: 470, mealId: null });
+  assert.strictEqual(Talk.localMatch('chicken & rice bowl', Object.assign({}, again, { foods: [{ name: 'Chicken & rice bowl', last_qty: '1 bowl' }] })), null, 'only a gram amount is reused');
+  // ...and a food saved by logging it scales from that amount.
+  const A = app();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(A.macrosFor({ last_qty: '470 g', macros: { kcal: 616, protein: 48, carbs: 70, fat: 13, fiber: 6 } }, 235))), { kcal: 308, protein: 24, carbs: 35, fat: 6.5, fiber: 3 });
+  assert.strictEqual(A.macrosFor({ last_qty: '1 bowl', macros: { kcal: 616 } }, 235), null);
 });
 
 test('outfits open with active days, and owned ones stay owned', () => {
