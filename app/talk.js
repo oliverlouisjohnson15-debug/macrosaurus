@@ -286,7 +286,9 @@
     if (meal) return { kind: 'saved_meal', name: meal.name, mealId: mealId };
     var food = exact(c.foods);
     if (!food) return null;
-    var g = grams || (food.saved_kind === 'serving' && +food.saved_serving_g) || null;
+    // No amount said: the saved serving, else the amount you logged it at last time ("470 g").
+    var last = String(food.last_qty || '').match(/^(\d{1,4}(?:\.\d+)?)\s*g$/);
+    var g = grams || (food.saved_kind === 'serving' && +food.saved_serving_g) || (last && Number(last[1])) || null;
     if (!(g > 0) || g > MAX_GRAMS) return null;
     return { kind: 'known_food', name: food.name, grams: Math.round(g), mealId: mealId };
   }

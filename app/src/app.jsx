@@ -11576,6 +11576,14 @@ function macrosFor(food, grams) {
     const s = grams / 100;
     return { kcal: Math.round(per100.kcal * s), protein: +(per100.protein * s).toFixed(1), carbs: +(per100.carbs * s).toFixed(1), fat: +(per100.fat * s).toFixed(1), fiber: +((per100.fiber || 0) * s).toFixed(1) };
   }
+  // A food saved by logging it carries its macros at the amount you last logged ("470 g"), so it
+  // scales from there. Anything not in grams can't be scaled honestly.
+  const lg = String(food.last_qty || '').match(/^(\d{1,4}(?:\.\d+)?)\s*g$/);
+  const m = food.macros;
+  if (lg && m && +lg[1] > 0) {
+    const s = grams / +lg[1];
+    return { kcal: Math.round((+m.kcal || 0) * s), protein: +((+m.protein || 0) * s).toFixed(1), carbs: +((+m.carbs || 0) * s).toFixed(1), fat: +((+m.fat || 0) * s).toFixed(1), fiber: +((+m.fiber || 0) * s).toFixed(1) };
+  }
   return null;
 }
 /* One proposal, waiting on a tap. The estimate case hands straight over to AiConfirm - the same
@@ -14674,7 +14682,7 @@ function BuddyLine({ db, buddy, bp, onOpenPlay, tasks, msg, away, dueCheckin, on
       mood={incubating ? null : mood.label.toLowerCase()}
       scene="living" living={{ v, x: 46, y: 71 }}
       sprite={<ValleyBuddy buddy={db.buddy} px={3} asleep={asleep} />} onSpeaker={onOpenPlay} speakerLabel={'Open ' + who}
-      onDismiss={msg && msg.dismiss && !incubating && !talk.active ? msg.dismiss : null} text={talk.active ? null : text}
+      onDismiss={talk.active ? talk.close : (msg && msg.dismiss && !incubating ? msg.dismiss : null)} text={talk.active ? null : text}
       when={new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} hud={hud} strip={strip}>
       {talk.active ? talk.view : (<>
         {msg && !incubating && msg.meter && <div className="mt-2"><PipMeter value={msg.meter.pct} target={100} color={msg.meter.color} small overIsFine /></div>}
@@ -14742,6 +14750,7 @@ function TabBox({ db, text, items, placeholder, onTalk, onSnap, children, date }
       <div className="flex items-center gap-2 mb-1.5 min-h-[18px]">
         <span className="shrink-0" style={{ lineHeight: 0 }} aria-hidden="true"><BuddyAvatar buddy={buddy} px={1.1} /></span>
         <span className="num text-[13px]" style={{ color: 'var(--link)' }}>{name}</span>
+        {talk.close && <button onClick={talk.close} aria-label="Close" className="ml-auto -my-3 -mr-3 w-11 h-11 flex items-center justify-center shrink-0" style={{ color: 'var(--muted)' }}><Icon.close width="16" /></button>}
       </div>
       {talk.active ? talk.view : (<>
         {text && <div data-voice data-buddy className="text-[15px] leading-snug">{text}</div>}
@@ -22418,6 +22427,10 @@ function demoStateBuild() {
       data: 'sparse', acceptRateKgPerWeek: 0.25, createdAt: Date.now(), outcome: null,
     }]);
   }
+  // Every food you log is saved for next time, so the demo has its foods too (the box matches them).
+  const seen = new Set();
+  s.foods = (s.foods || []).concat(s.log_entries.slice().reverse().filter(e => /^\d+ g$/.test(e.qty_label || '') && !e.is_alcohol && !seen.has(e.name) && seen.add(e.name))
+    .map(e => ({ id: Store.uid(), name: e.name, source: 'demo', is_alcohol: false, is_favorite: false, last_qty: e.qty_label, macros: e.computed_macros, updated_at: Date.now() })));
   s._rev = Date.now();
   return s;
 }

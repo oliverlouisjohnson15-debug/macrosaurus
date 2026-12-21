@@ -147,11 +147,13 @@ Added 2026-12-21 with design-plans/48 (notes 04–08).
   it. No streak counts, freezes, bond hearts, Amber, shop or fight on screen.
 - **Growth is total active days** (stages at 1, 7, 30, 90, 180) and never shrinks. It lives in
   Chompers' profile with the field notes, outfits (opened by active days) and Words I know.
-- **You talk in the box, never in a chat window** (`app/src/box-talk.jsx`, R4Home, R6Talk, R7Home).
-  The foot is a real text field. What you send shows as a pale chip on the right of the same box. The
-  read comes back as lines with a pixel kcal on the right, then one outlined "Log as lunch · 565",
-  "Fix a line" and "Not lunch?". Once it is logged, a ticked note with Undo. A question gets Chompers'
-  answer as the line. While a talk is open it replaces the box's own question; "Done" brings it back.
+- **You talk in the box, never in a chat window** (`app/src/box-talk.jsx`). It is built from the
+  app's own parts, not chat parts. What you sent is a quiet quote at the top, and Chompers' line is
+  under it. What it read is shown as diary `Row`s with a pixel kcal. The meal is a `Seg`, and the gold
+  A button says what it does ("Add to lunch · 565 kcal"). "Change amounts or foods" opens the full
+  review. Once it's added, the talk closes, the box goes back to its question and the app's Undo bar
+  says what was added. The box's ✕ closes a talk. A food you've logged before matches by name at the
+  amount you last had, for free.
 - **The tab bar's gold button is snap and talk.** A tap opens the photo log. Holding it listens
   ("Chompers is listening", the words as they come); letting go sends them to the box on screen, and
   sliding off cancels.
