@@ -154,6 +154,13 @@ Added 2026-12-21 with design-plans/48 (notes 04–08).
   review. Once it's added, the talk closes, the box goes back to its question and the app's Undo bar
   says what was added. The box's ✕ closes a talk. A food you've logged before matches by name at the
   amount you last had, for free.
+- **Each box has one job and shows how to do it** (round 10, design-plans/48 note 10). Home and Food
+  log food: the field says "What did you eat?", and the next empty meal the way you usually have it
+  is offered as a priced tap. Train and Progress only answer (`mode: 'ask'`): nothing typed there is
+  read as food, and there is no camera. Train has no field until you tap "Ask about your training";
+  a session is logged in the player. A talk shows Read › Check › Add and "Nothing's added until you
+  tap the gold button"; a first-time tip shows one example; every error offers a next step. While
+  the box asks for a number (the weigh-in), the type row hides: one input at a time.
 - **The tab bar's gold button is snap and talk.** A tap opens the photo log. Holding it listens
   ("Chompers is listening", the words as they come); letting go sends them to the box on screen, and
   sliding off cancels.

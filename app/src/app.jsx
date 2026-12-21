@@ -2739,7 +2739,14 @@ function mergeHealthInto(d, health) {
 // the same text into roughly a third more tokens than Sonnet 4.6 did, so budgets carried over from
 // the old model now cut long meals off mid-object; parseModelJSON salvages what it can, but the
 // tail (usually the totals) is lost. These budgets are the ceiling, not the expected spend.
+/* `?demo&mockai` only: a fixed read, so the AI path can be seen and screenshotted without an account
+   (tools/shot.cjs). The real app never reads this flag. */
+function mockAi() { try { const q = new URLSearchParams(window.location.search); return q.has('demo') && q.has('mockai'); } catch (_) { return false; } }
+const MOCK_READ = { name: 'Chilli con carne and rice', grams: 520, kcal: 655, protein_g: 38, carbs_g: 78, fat_g: 19, fiber_g: 9,
+  items: [{ name: 'Chilli con carne', grams: 300, kcal: 405, protein_g: 31, carbs_g: 21, fat_g: 18, fiber_g: 7, assumption: 'a home-made bowl' },
+    { name: 'White rice, boiled', grams: 220, kcal: 250, protein_g: 7, carbs_g: 57, fat_g: 1, fiber_g: 2 }] };
 async function claudeVision(files, prompt, opts) {
+  if (mockAi()) { await new Promise(r => setTimeout(r, 400)); return JSON.parse(JSON.stringify(MOCK_READ)); }
   opts = opts || {};
   const model = opts.model || AI_MODEL;
   const maxTokens = opts.maxTokens || 3000;
@@ -3050,6 +3057,7 @@ function buddyChatSystem(db) {
 // thread is ephemeral and per-day, so replaying prior tool traffic would cost tokens on every turn
 // to re-tell the model things its own last reply already says. It can always look again.
 async function buddyChatReply(db, history, runTool) {
+  if (mockAi()) { await new Promise(r => setTimeout(r, 400)); return 'You\u2019re on track: your trend is down 0.4 kg a week, right where your plan wants it.'; }
   const system = buddyChatSystem(db);
   // The API needs a clean user-first, strictly alternating thread. Trimming to a trailing window can
   // land on an assistant turn (an odd-length thread cut by an even window), so drop any leading
@@ -10446,11 +10454,11 @@ function WeighInline({ unit, seedKg, onSave }) {
               <NumInput value={lb} onChange={e => { setLb(e.target.value); setErr(''); }} aria-label="Pounds" />
               <span className="text-[11px] text-[var(--muted)]">lb</span>
             </div>
-          : <div className="flex gap-1.5 items-center flex-1 min-w-0">
+          : <div className="ms-weighfield flex-1 min-w-0">
               <NumInput value={kg} onChange={e => { setKg(e.target.value); setErr(''); }} aria-label="Weight in kilograms" />
-              <span className="text-[11px] text-[var(--muted)]">kg</span>
+              <span className="ms-weighunit">kg</span>
             </div>}
-        <button onClick={save} className="pixel-btn py-2.5 px-3 shrink-0" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}><span className="pf text-[11px]">Save</span></button>
+        <Btn onClick={save} className="shrink-0" style={{ minHeight: 48, height: 48, padding: '0 20px' }}>Save</Btn>
       </div>
       {err && <div className="text-[11px] mt-1.5" style={{ color: 'var(--danger-ink)' }}>{err}</div>}
     </div>
@@ -14419,7 +14427,7 @@ function livingValleySvg(v, night, opts) {
   VALLEY_ITEMS[green].slice().sort((a, b) => a[2] - b[2]).forEach(([n, x, y]) => { const sp = VALLEY_ART[n]; s += vGrid(sp, x, y - sp.length, pal); });
   if (!night && v.dragonflies >= 1) s += vGrid(VALLEY_ART.DRAGON, 30, 50, pal);
   if (!night && v.dragonflies >= 2) s += vGrid(VALLEY_ART.DRAGON, 96, 58, pal);
-  if (!night && v.pteros) s += vGrid(VALLEY_ART.PTERO, 40, 12, pal) + vGrid(VALLEY_ART.PTERO, 62, 20, pal);
+  if (!night && v.pteros) s += vGrid(VALLEY_ART.PTERO, 86, 10, pal) + vGrid(VALLEY_ART.PTERO, 106, 18, pal);
   if (green >= 2) [12, 44, 70, 98, 150].forEach(x => { s += vGrid(VALLEY_ART.TUFT, x, 86, pal); });
   if (night) [[50, 52], [66, 58], [84, 50], [100, 60], [126, 54], [36, 46]].forEach(p => { s += '<rect x="' + p[0] + '" y="' + p[1] + '" width="1" height="1" fill="#FFD05E"/>'; });
   if (o.egg) s += vGrid(VALLEY_ART.EGG, 26, 59, VALLEY_PAL);
@@ -14644,10 +14652,11 @@ function Menu({ items, className = '' }) {
     {list.map((it, i) => (
       <button key={it.key || it.label} role="menuitem" onClick={it.onClick} disabled={it.disabled} className="ms-dmenu-i">
         {i === 0 && !it.done && <span className="ms-dmenu-cur" aria-hidden="true"><Cursor /></span>}
-        <span className="flex-1 min-w-0" style={it.done ? { color: 'var(--muted)', textDecoration: 'line-through' } : null}>{it.label}
-          {it.sub && it.fig != null && <span className="block text-[13px]" style={{ color: 'var(--muted)', fontWeight: 400 }}>{it.sub}</span>}</span>
-        {it.sub && it.fig == null && <span className="text-[13px] shrink-0" style={{ color: 'var(--muted)', fontWeight: 400 }}>{it.sub}</span>}
-        {it.fig != null && <span className="num text-[13px] tnum shrink-0">{it.fig}</span>}
+        {/* A short note ("about a minute") sits at the right; anything longer is a second line. */}
+        <span className="flex-1 min-w-0 py-1.5" style={it.done ? { color: 'var(--muted)', textDecoration: 'line-through' } : null}>{it.label}
+          {it.sub && (it.fig != null || (typeof it.sub === 'string' && it.sub.length > 16)) && <span className="block text-[13px] leading-snug" style={{ color: 'var(--muted)', fontWeight: 400 }}>{it.sub}</span>}</span>
+        {it.sub && it.fig == null && !(typeof it.sub === 'string' && it.sub.length > 16) && <span className="text-[13px] shrink-0" style={{ color: 'var(--muted)', fontWeight: 400 }}>{it.sub}</span>}
+        {it.fig != null && <span className="ms-mline-v shrink-0"><span className="num">{it.fig}</span><span className="ms-mline-u"> kcal</span></span>}
         {it.done && <span className="shrink-0" style={{ color: 'var(--good-ink)' }}><Icon.check width="16" /></span>}
       </button>
     ))}
@@ -14656,7 +14665,7 @@ function Menu({ items, className = '' }) {
 /* THE BUDDY'S LINE on Today, in the dialogue pattern. Answers (choices, the primary and secondary
    buttons, the egg's hatch list) are one ▶ menu; the inline weigh-in stays the inline weigh-in. */
 function BuddyLine({ db, buddy, bp, onOpenPlay, tasks, msg, away, dueCheckin, onTalk, onSnap, placeholder, hud, strip }) {
-  const talk = useBoxTalk({ db, placeholder });
+  const talk = useBoxTalk({ db, placeholder: placeholder || 'What did you eat?', starters: msg ? null : boxStarters(db, Store.todayISO()) });
   const asleep = bp.mood === 'asleep' || buddy.asleep;
   const mood = MOOD_META[bp.mood] || MOOD_META.content;
   const incubating = !!(db.buddy && db.buddy.hatched === false);
@@ -14689,7 +14698,7 @@ function BuddyLine({ db, buddy, bp, onOpenPlay, tasks, msg, away, dueCheckin, on
         {msg && !incubating && msg.weigh && <WeighInline unit={msg.weigh.unit} seedKg={msg.weigh.seedKg} onSave={answered(msg.weigh.onSave, 'nod')} />}
         {items.length > 0 && <Menu items={items} />}
       </>)}
-      {onTalk && talk.input}
+      {onTalk && (talk.active || !(msg && msg.weigh && !incubating)) && talk.input}
     </Dialogue>
   );
 }
@@ -14740,8 +14749,11 @@ function slotAsk(db, date, meals, today, now) {
 /* THE BOX ON A TAB (design 48, note 05): who, one line, the answers with the likely one first and
    priced, then the type, talk or snap row. Home's box stands in the valley; a tab's sits under its
    hero with a small Chompers beside the name. */
-function TabBox({ db, text, items, placeholder, onTalk, onSnap, children, date }) {
-  const talk = useBoxTalk({ db, placeholder, date });
+function TabBox({ db, text, items, placeholder, onTalk, onSnap, children, date, mode, starters, askLabel }) {
+  // `askLabel`: the box has no field until you ask for one (Train): its answers are the taps.
+  const [asking, setAsking] = useState(false);
+  const talk = useBoxTalk({ db, placeholder, date, mode, starters: items && items.length ? null : starters });
+  const open = onTalk && (!askLabel || asking || talk.active);
   const buddy = db.buddy || {};
   const name = buddy.hatched === false ? 'Your egg' : (buddy.name || 'Chompers');
   if (!text && !(items && items.length) && !children && !onTalk) return null;   // nothing to say, nowhere to type
@@ -14757,7 +14769,9 @@ function TabBox({ db, text, items, placeholder, onTalk, onSnap, children, date }
         {items && <Menu items={items} />}
         {children}
       </>)}
-      {onTalk && talk.input}
+      {open && talk.input}
+      {onTalk && askLabel && !open && <button type="button" onClick={() => { setAsking(true); setTimeout(() => { const el = document.querySelector('.ms-tabbox .ms-boxtype'); el && el.focus(); }, 30); }}
+        className="hit text-[14px] mt-2" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>{askLabel}</button>}
     </div>
   </section>);
 }
@@ -15393,7 +15407,9 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
               peek={<RecoveryPeek db={db} />} />
           </Section>),
         };
-        return todayOrder.map(k => BLOCKS[k] ? <div key={k} data-block={k}>{BLOCKS[k]}</div> : null);
+        // The plan's notes (adjusted, done for today) read after the box, never above the valley.
+        const order = todayOrder.filter(k => k !== 'plan'); order.splice(order.indexOf('buddy') + 1, 0, 'plan');
+        return order.map(k => BLOCKS[k] ? <div key={k} data-block={k}>{BLOCKS[k]}</div> : null);
       })()}
       {detailOpen && <TodayDetailSheet db={db} et={et} tot={tot} mode={mode} isPremium={isPremium} override={override} setShift={setShift} remCarbs={remCarbs} remFat={remFat}
         onCarry={() => { setDetailOpen(false); setShowCarry(true); }} onClose={() => setDetailOpen(false)} />}
@@ -15986,8 +16002,8 @@ function FoodLog({ db, update, openLog, showToast, onSwitch, onTalk }) {
         };
         const items = ask ? ask.options.map((o, k) => ({ key: 'o' + k, label: o.label, sub: o.sub, fig: o.kcal.toLocaleString('en-GB'), onClick: () => fill(o) }))
           .concat([{ key: 'skip', label: 'Not today', onClick: () => update(d => { d.profile = d.profile || {}; d.profile.slotAskSkip = Object.assign({}, d.profile.slotAskSkip, { [date]: (((d.profile.slotAskSkip || {})[date]) || []).concat([ask.mealId]) }); }) }]) : null;
-        return <TabBox db={db} text={ask ? ask.text : null} items={items}
-          placeholder="What did you eat?"
+        return <TabBox db={db} text={ask ? ask.text : 'Tell me what you had and I\u2019ll add it to ' + (date === today ? 'today' : 'this day') + '.'} items={items}
+          placeholder="What did you eat?" date={date} starters={date <= today ? boxStarters(db, date) : null}
           onTalk={onTalk} onSnap={() => openLog({ date, mealId: (ask && ask.mealId) || meals[0].id, scan: true })} />;
       })()}
       </div>
@@ -18695,7 +18711,8 @@ function Goals({ db, update, showToast, onCheckIn, onWeigh, onOpenSetting, onBac
           : weighAsk ? 'Weigh in this morning? It feeds the trend, not the verdict.' : null;
         const items = ciDue ? [{ key: 'ci', label: 'Check in now', sub: 'about a minute', onClick: onCheckIn }]
           : weighAsk ? [{ key: 'w', label: 'Weigh in', onClick: onWeigh }] : null;
-        return <TabBox db={db} text={text} items={items} placeholder="Ask how it's going" onTalk={onTalk} />;
+        return <TabBox db={db} text={text} items={items} placeholder="Ask how it's going" onTalk={onTalk} mode="ask"
+          starters={[{ key: 'track', label: 'Am I on track?', text: 'Am I on track?' }, { key: 'why', label: 'Why did my target change?', text: 'Why did my calorie target change?' }]} />;
       })()}
       <IntakeChart db={db} />
 
@@ -25473,6 +25490,7 @@ function App() {
   // Every box logs through these (see box-talk.jsx). There is no chat window any more.
   const saveWeight = (kg) => { const tday = Store.todayISO(); update(d => { d.weight_entries = d.weight_entries || []; const ex = d.weight_entries.find(x => x.date === tday); if (ex) ex.scale_weight = +kg.toFixed(2); else d.weight_entries.push({ id: Store.uid(), date: tday, scale_weight: +kg.toFixed(2) }); recomputeTrend(d); }); showToast('Logged ' + fmtWeight(kg, db.profile.weight_unit) + '. Nice one.'); };
   const boxCtx = { addEntry: (d, m, i) => addEntry(d, m, i), addMeal: (d, m, i) => addMeal(d, m, i), addEstimateItems: (d, m, i) => addEstimateItems(d, m, i), saveWeight, update, dbRef, showToast,
+    openLog: () => setAdding({ date: Store.todayISO(), mealId: suggestMealId(db, meals) || meals[0].id }),
     openScreen: (v) => { if (v === 'checkin') { setView('goals'); setCheckingIn(true); } else if (v === 'weigh') { setView('dashboard'); setWeighing(true); } else if (v === 'play') { setDexOpen(true); } else setView(v); } };
   const focusBox = () => { setTimeout(() => { const el = document.querySelector('.ms-boxtype'); if (el) { el.focus(); try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {} } }, 30); };
   return (

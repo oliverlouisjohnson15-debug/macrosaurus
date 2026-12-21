@@ -29,11 +29,26 @@ function boxRoute(q) {
   if (BOX_WEIGHT.test(t)) return 'weight';
   return BOX_QUESTION.test(t) ? 'question' : 'food';
 }
+/* The first tap a food box offers: the meal that's next, the way you usually have it, priced. Only
+   for a meal that is still empty today. It opens in the box to check, never logs on its own. */
+function boxStarters(db, day) {
+  const meals = mealsForDay(db, day);
+  const mid = suggestMealId(db, meals); const meal = meals.find(m => m.id === mid);
+  if (!meal || (db.log_entries || []).some(e => e.date === day && e.meal_id === mid)) return [];
+  const o = mealOptions(db, day, mid, meal.name)[0];
+  if (!o) return [];
+  return [{ key: 'usual', label: o.label, sub: o.sub, fig: o.kcal.toLocaleString('en-GB'),
+    card: { kind: 'copy', entries: o.entries, kcal: o.kcal, mealId: mid }, reply: 'The same as ' + (o.sub === 'Yesterday' ? 'yesterday' : 'last time') + '?' }];
+}
 function speechCtor() { return typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null; }
 
 /* The box's talk, as a hook: the page keeps its own line and answers while nothing is being said, and
    swaps in `view` while something is. `input` is the type, talk or snap row at the foot. */
-function useBoxTalk({ db, placeholder, date }) {
+/* `mode` is the box's job. 'log' (Home, Food) reads food first; 'ask' (Train, Progress) only answers
+   questions, so a sentence typed there is never turned into food, and it has no camera. `starters`
+   are the taps offered under an empty field: [{ label, fig, text | card | act }]. */
+function useBoxTalk({ db, placeholder, date, mode = 'log', starters }) {
+  const ask = mode === 'ask';
   const ctx = React.useContext(BoxCtx);
   const day = date || Store.todayISO();
   const [talk, setTalk] = useState(null);     // { q, pic, busy, reply, cards, err }
@@ -100,17 +115,19 @@ function useBoxTalk({ db, placeholder, date }) {
     if ((!q && !file) || (talk && talk.busy)) return;
     setDraft(''); setFixing(null);
     setTalk({ q: q || null, pic: file ? URL.createObjectURL(file) : null, busy: true, reply: null, cards: [], err: null });
+    // The first-time tip has done its job once you've said something.
+    if (!(db.profile && db.profile.boxTipSeen) && ctx && ctx.update) ctx.update(d => { d.profile = Object.assign({}, d.profile, { boxTipSeen: true }); });
     try {
       const w = !file && q.match(BOX_WEIGHT);
       if (w) { pushCard({ kind: 'weight', kg: +w[1] }); patch({ busy: false, reply: 'Save it as today\u2019s weigh-in?' }); return; }
       // Local first: free, instant, and the same card the model would have drawn.
-      const local = !file && Talk.localMatch(q, Object.assign(toolCtx(), { words: (db.profile && db.profile.words) || [] }));
+      const local = !ask && !file && Talk.localMatch(q, Object.assign(toolCtx(), { words: (db.profile && db.profile.words) || [] }));
       if (local) {
         const mealWord = local.mealId ? mealName(local.mealId) : '';
         const r = await runTool(local.kind === 'saved_meal' ? 'log_saved_meal' : 'log_known_food', { name: local.name, grams: local.grams, meal: mealWord });
         if (!r.isError) { patch({ busy: false, reply: 'One of yours, so it\u2019s free.' }); return; }
       }
-      if (file || boxRoute(q) !== 'question') {
+      if (!ask && (file || boxRoute(q) !== 'question')) {
         await estimate(q, file, null);
         patch({ busy: false, reply: (file ? 'Here\u2019s what I can see.' : 'Here\u2019s my read.') + ' Check it before it counts.' });
         return;
@@ -118,7 +135,13 @@ function useBoxTalk({ db, placeholder, date }) {
       const reply = await buddyChatReply(db, [{ role: 'user', text: q }], runTool);
       patch({ busy: false, reply });
     } catch (e) {
-      patch({ busy: false, err: aiErrorText(e, 'I couldn\u2019t read that just now.') });
+      // Never a dead end: every failure says what you can do instead.
+      const msg = aiErrorText(e, 'I couldn\u2019t read that just now.');
+      const offline = /reach Macrosaurus|took too long/i.test(msg);
+      patch({ busy: false, err: msg, errActs: [
+        offline ? { label: 'Try again', onClick: () => send(q, file) } : null,
+        !ask && ctx && ctx.openLog ? { label: 'Search foods instead', onClick: () => { close(); ctx.openLog(); } } : null,
+      ].filter(Boolean) });
       setDraft(q);
     }
   }
@@ -177,6 +200,9 @@ function useBoxTalk({ db, placeholder, date }) {
       commit(() => ctx.addEntry(day, mid, { name: c.name, source: 'buddy', qtyLabel: c.grams + ' g', amount: c.grams, unit: 'g', unitNoun: 'g', macros: c.macros }), said + kc(c.macros.kcal) + ' kcal');
     } else if (c.kind === 'meal') {
       commit(() => ctx.addMeal(day, mid, c.items), said + kc(c.macros.kcal) + ' kcal');
+    } else if (c.kind === 'copy') {
+      commit(() => ctx.update(d => { d.log_entries = d.log_entries || []; c.entries.forEach(e => d.log_entries.push(E.copyableEntry(e, { id: Store.uid(), date: day, meal_id: mid, sort_order: d.log_entries.length }))); }),
+        said + kc(c.kcal) + ' kcal');
     } else if (c.kind === 'weight') {
       ctx.saveWeight && ctx.saveWeight(c.kg);   // it says so in the Undo bar's place
       buddyReact('nod'); close();
@@ -199,6 +225,8 @@ function useBoxTalk({ db, placeholder, date }) {
       rows = its.map((it, k) => <Row key={k} title={it.name || 'Food'} sub={[it.grams ? 'about ' + Math.round(+it.grams) + ' g' : null, it.assumption || null].filter(Boolean).join(' \u00b7 ') || null} fig={fig(it.kcal)} unit="kcal" />);
     } else if (c.kind === 'food') {
       total = c.macros.kcal; rows = <Row title={c.name} sub={c.grams + ' g \u00b7 one of your foods'} fig={fig(c.macros.kcal)} unit="kcal" />;
+    } else if (c.kind === 'copy') {
+      total = c.kcal; rows = c.entries.map((e, k) => <Row key={k} title={e.name} sub={e.qty_label || null} fig={fig((e.computed_macros || {}).kcal)} unit="kcal" />);
     } else if (c.kind === 'meal') {
       total = c.macros.kcal; rows = (c.items || []).map((it, k) => <Row key={k} title={it.name} sub={it.qtyLabel || null} fig={fig((it.macros || {}).kcal)} unit="kcal" />);
     }
@@ -215,12 +243,21 @@ function useBoxTalk({ db, placeholder, date }) {
     {talk.pic && <img src={talk.pic} alt="Your photo" />}
     {talk.q && <span className="min-w-0"><span className="sr-only">You said: </span>{'\u201c' + talk.q + '\u201d'}</span>}
   </div>);
+  const loggable = (talk && talk.cards || []).some(c => c.kind !== 'weight');
+  const step = !talk ? 0 : talk.busy ? 1 : loggable ? 2 : 0;
   const view = talk && (<div className="ms-btalk" aria-live="polite">
     {said}
+    {step > 0 && <ol className="ms-bsteps" aria-label={'Step ' + step + ' of 3'}>
+      {['Read', 'Check', 'Add'].map((l, k) => <li key={l} className={k + 1 === step ? 'on' : k + 1 < step ? 'done' : ''}>{k + 1 < step && <Icon.check width="12" />}{l}</li>)}
+    </ol>}
     {talk.busy && <div className="text-[15px] leading-snug" data-voice>Reading it<span className="dino-dot">.</span><span className="dino-dot">.</span><span className="dino-dot">.</span></div>}
     {talk.reply && <div data-voice data-buddy className="text-[15px] leading-snug">{talk.reply}</div>}
     {(talk.cards || []).map(cardView)}
+    {loggable && <div className="text-[13px] text-center" style={{ color: 'var(--muted)' }}>Nothing's added until you tap the gold button.</div>}
     {talk.err && <div className="text-[14px] leading-snug" style={{ color: 'var(--danger-ink)' }}>{talk.err}</div>}
+    {talk.err && talk.errActs && talk.errActs.length > 0 && <div className="flex flex-col gap-2">
+      {talk.errActs.map((x, k) => <SheetBtn key={x.label} tone={k === 0 ? 'accent' : 'ghost'} onClick={x.onClick}>{x.label}</SheetBtn>)}
+    </div>}
     {fixCard && fixCard.kind === 'estimate' && <Sheet title="Change amounts or foods" onClose={() => setFixing(null)} z={85}>
       <AiConfirm est={fixCard.est} photos={fixCard.photos || []} db={db}
         onAdd={(item) => commit(() => ctx.addEntry(day, fixCard.mealId, item), 'Added to ' + mealName(fixCard.mealId).toLowerCase() + ', ' + kc(item.macros.kcal) + ' kcal')}
@@ -234,10 +271,27 @@ function useBoxTalk({ db, placeholder, date }) {
     {draft.trim()
       ? <button type="submit" aria-label="Send"><Icon.arrow_right width="24" height="24" /></button>
       : <button type="button" onClick={toggleMic} aria-label={listening ? 'Stop listening' : 'Talk'} aria-pressed={listening}><Icon.mic width="24" height="24" /></button>}
-    <button type="button" onClick={() => fileRef.current && fileRef.current.click()} aria-label="Snap a photo"><Icon.photo width="24" height="24" /></button>
-    <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) send(draft, f); }} />
+    {!ask && <button type="button" onClick={() => fileRef.current && fileRef.current.click()} aria-label="Snap a photo"><Icon.cam width="24" height="24" /></button>}
+    {!ask && <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) send(draft, f); }} />}
   </form>);
-  return { active: !!talk, view, input, send, close: talk && !talk.busy ? close : null };
+  // Hand-holding under an empty field: the likely taps, then (once) how talking to the box works.
+  const startTap = (st) => {
+    if (st.act) return st.act();
+    if (st.card) { setFixing(null); setTalk({ q: null, pic: null, busy: false, reply: st.reply || null, cards: [st.card], err: null }); return; }
+    if (st.text) send(st.text);
+  };
+  const startList = (starters || []).filter(Boolean);
+  const showStarters = !talk && !draft.trim() && !listening && startList.length > 0;
+  const tip = !ask && !talk && !(db.profile && db.profile.boxTipSeen);
+  const help = (showStarters || tip) && (<div className="ms-bhelp">
+    {showStarters && <div className="ms-starts">{startList.map(st => (
+      <button key={st.key || st.label} type="button" onClick={() => startTap(st)} className="ms-start">
+        <span className="min-w-0"><span className="ms-start-t">{st.label}</span>{st.sub && <span className="ms-start-d">{st.sub}</span>}</span>
+        {st.fig != null && <span className="ms-mline-v"><span className="num">{st.fig}</span><span className="ms-mline-u"> kcal</span></span>}
+      </button>))}</div>}
+    {tip && <div className="text-[13px] leading-snug mt-2" style={{ color: 'var(--muted)' }}>Say it how you'd say it, like “chilli and rice, a big bowl”. Foods you've had before log free.</div>}
+  </div>);
+  return { active: !!talk, view, input: <>{input}{help}</>, send, close: talk && !talk.busy ? close : null };
 }
 /* The box's foot on its own, for a box that has nothing else to say (see TabBox). */
 function BoxTalk({ db, placeholder, date, idle }) {
@@ -284,7 +338,7 @@ function SnapTalkButton({ onSnap, onNoBox, buddy }) {
       onPointerEnter={() => { if (hold) setHold(h => h && Object.assign({}, h, { cancel: false })); }}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSnap(); } }}
       onContextMenu={(e) => e.preventDefault()}>
-      <Icon.photo width="24" height="24" />
+      <Icon.cam width="24" height="24" />
     </button>
     {hold && <div className="ms-listen" role="status" aria-live="polite">
       <div className="ms-dbox">

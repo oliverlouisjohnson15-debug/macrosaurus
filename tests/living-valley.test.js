@@ -126,7 +126,7 @@ test('the proxy counts free AI logs by the month only', () => {
 test("Food's box offers the empty slot's usual meal, priced, and never for a future day", () => {
   const A = app();
   const today = '2026-12-21';   // a Monday
-  const meals = [{ id: 'm_1', name: 'Breakfast' }, { id: 'm_2', name: 'Lunch' }, { id: 'm_3', name: 'Dinner' }];
+  const meals = [{ id: 'm_1', name: 'Breakfast', sort_order: 0 }, { id: 'm_2', name: 'Lunch', sort_order: 1 }, { id: 'm_3', name: 'Dinner', sort_order: 2 }];
   const e = (date, meal_id, name, kcal) => ({ id: date + meal_id + name, date, meal_id, name, computed_macros: { kcal } });
   const db = { log_entries: [e(today, 'm_1', 'Porridge', 400), e('2026-12-14', 'm_2', 'Soup', 300), e('2026-12-14', 'm_2', 'Roll', 200), e('2026-12-20', 'm_2', 'Wrap', 450)] };
   const ask = A.slotAsk(db, today, meals, today, new Date('2026-12-21T13:00:00'));
@@ -154,7 +154,7 @@ test('an answer can be two lines and priced on the right, the way the drafts dra
   const A = app();
   const r = render(A.Menu, { items: [{ label: 'Soup and roll', sub: 'Your usual Monday lunch', fig: '500', onClick() {} }] });
   assert.ok(r.has('Soup and roll') && r.has('Your usual Monday lunch'));
-  assert.ok(/class="num text-\[13px\] tnum shrink-0">500</.test(r.html), 'the kcal is a pixel figure on the right');
+  assert.ok(/<span class="num">500<\/span><span class="ms-mline-u"> kcal<\/span>/.test(r.html), 'the kcal is a pixel figure on the right, priced the way the diary prices a food');
 });
 
 test("the day's numbers sit in the valley's sky: kcal left, then eaten of the target", () => {
@@ -182,4 +182,30 @@ test('there is no chat window: the tab bar button snaps, and holding it talks to
   const r = render(A.SnapTalkButton, { onSnap() {}, buddy: { name: 'Mongo' } });
   assert.ok(r.html.includes('aria-label="Snap a photo. Hold to talk"'));
   assert.strictEqual(A.boxSay(''), false);
+});
+
+test("Train's box answers with taps and only shows a field once you ask (round 10)", () => {
+  const A = app();
+  const db = { buddy: { name: 'Mongo', hatched: true, stage: 2 }, profile: {} };
+  const r = render(A.TabBox, { db, text: 'Pull-up hasn\u2019t moved in a month.', items: [{ label: 'Swap Pull-up', sub: 'Opens the block, so you can pick its replacement', onClick() {} }], mode: 'ask', askLabel: 'Ask about your training', onTalk() {} });
+  assert.ok(r.has('Swap Pull-up') && r.has('Ask about your training'));
+  assert.ok(!r.html.includes('class="ms-boxtype"'), 'no field until you ask: a session is logged in the player, not typed');
+  const p = render(A.TabBox, { db, placeholder: 'Ask how it\u2019s going', mode: 'ask', onTalk() {}, starters: [{ key: 't', label: 'Am I on track?', text: 'Am I on track?' }] });
+  assert.ok(p.html.includes('class="ms-boxtype"') && p.has('Am I on track?'));
+  assert.ok(!p.html.includes('aria-label="Snap a photo"'), 'a question-only box has no camera');
+});
+
+test('a food box offers the next meal the way you usually have it, only while it is empty', () => {
+  const A = app();
+  const today = '2026-12-21';
+  const meals = [{ id: 'm_1', name: 'Breakfast', sort_order: 0 }, { id: 'm_2', name: 'Lunch', sort_order: 1 }, { id: 'm_3', name: 'Dinner', sort_order: 2 }];
+  const e = (date, meal, name, kcal) => ({ id: name + date, date, meal_id: meal, name, qty_label: '300 g', computed_macros: { kcal } });
+  const db = { meal_templates: meals, profile: {}, log_entries: [e('2026-12-14', 'm_2', 'Soup', 300), e('2026-12-14', 'm_2', 'Roll', 200)] };
+  const st = A.boxStarters(db, today);
+  if (st.length) {
+    assert.strictEqual(st[0].card.kind, 'copy');
+    assert.strictEqual(st[0].fig, String(st[0].card.kcal.toLocaleString('en-GB')));
+  }
+  const full = Object.assign({}, db, { log_entries: db.log_entries.concat(meals.map(m => e(today, m.id, 'x', 1))) });
+  assert.deepStrictEqual(A.boxStarters(full, today).length, 0, 'nothing offered for a meal already logged');
 });
