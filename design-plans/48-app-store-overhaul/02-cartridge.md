@@ -29,8 +29,8 @@ world, and an assistant that *acts* (drafts, plans, prices) are the open ground.
    You). The field is "Tell Chompers" (type or hold to talk). **A** is the camera: plate, menu or
    label.
 3. **Chompers acts, you approve.** It drafts your usual meals ("I ate this" / Change), plans dinner
-   around what's left, and prices a choice before you make it ("half a pizza: 145 left; the whole
-   one: −141 a day to Sunday"). A draft is pale until you confirm it (Page rule 3). Every change has
+   around what's left, and prices a choice before you make it (with lunch logged: "half a pizza: 145 left; the whole
+   one: −151 a day to Sunday"). A draft is pale until you confirm it (Page rule 3). Every change has
    an Undo.
 4. **Your day, drawn.** What you've eaten stands in the valley next to the dino. Planned food stands
    there pale. The dino cheers when you log. Day and night follow the clock.
