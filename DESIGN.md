@@ -136,7 +136,7 @@ Added 2026-12-21 with design-plans/48 (notes 04–08).
 
 - **One box on every tab root**, under the hero (`TabBox`; on Home, `BuddyLine` in the living
   valley). In order: who, one line (two at most), the answers with the likely one first and priced,
-  then the type, talk or snap row (`BoxInput`). It asks only what's due: Home the weigh-in or the
+  then the type, talk or snap row (`useBoxTalk`'s input). It asks only what's due: Home the weigh-in or the
   meal in its window, Food the first empty slot, Train a session whose day has passed, Progress the
   check-in. With nothing due it is the line and the input. "Not today" is a full answer. Anything
   that counts gets Undo.
@@ -147,6 +147,16 @@ Added 2026-12-21 with design-plans/48 (notes 04–08).
   it. No streak counts, freezes, bond hearts, Amber, shop or fight on screen.
 - **Growth is total active days** (stages at 1, 7, 30, 90, 180) and never shrinks. It lives in
   Chompers' profile with the field notes, outfits (opened by active days) and Words I know.
+- **You talk in the box, never in a chat window** (`app/src/box-talk.jsx`, R4Home, R6Talk, R7Home).
+  The foot is a real text field. What you send shows as a pale chip on the right of the same box. The
+  read comes back as lines with a pixel kcal on the right, then one outlined "Log as lunch · 565",
+  "Fix a line" and "Not lunch?". Once it is logged, a ticked note with Undo. A question gets Chompers'
+  answer as the line. While a talk is open it replaces the box's own question; "Done" brings it back.
+- **The tab bar's gold button is snap and talk.** A tap opens the photo log. Holding it listens
+  ("Chompers is listening", the words as they come); letting go sends them to the box on screen, and
+  sliding off cancels.
+- **Home (R7Home).** kcal left sits in the valley's sky with "eaten of" under it, the macros are a
+  strip under the band, then the box, then one card with the valley, Next and Recovery.
 
 ## Page rules
 
