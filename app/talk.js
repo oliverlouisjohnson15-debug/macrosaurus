@@ -255,6 +255,42 @@
     }
   }
 
+  /* LOCAL FIRST (design 48, note 08). Before a sentence goes to the model, try it against the
+     user's own words, saved meals and foods. A hit is shown as the same card the model would have
+     put up and costs no AI read; anything else returns null and goes to the model as before.
+     It is deliberately strict: the WHOLE phrase, once the filler is gone, has to name one thing.
+     "chicken" alone never matches "Chicken breast" here, because a wrong free guess is worse than a
+     right paid one. ctx = { meals, foods, savedMeals, words: [{ word, name, kind: 'food'|'meal' }] }. */
+  var FILLER = /^(?:(?:i\s+)?(?:just\s+)?(?:had|ate|have|log(?:ged)?|add|drank)\s+|some\s+|a\s+|an\s+|my\s+|the\s+)+/;
+  function localMatch(text, ctx) {
+    var c = ctx || {};
+    var t = norm(text).replace(/[.!?,]+$/g, '');
+    if (!t || t.length > 80) return null;
+    var mealId = null;
+    var mm = t.match(/\s+(?:for|at|with)\s+(?:my\s+)?(breakfast|lunch|dinner|tea|supper|snacks?)$/);
+    if (mm) { mealId = resolveMeal(mm[1] === 'tea' || mm[1] === 'supper' ? 'dinner' : mm[1].replace(/s$/, ''), c.meals); t = t.slice(0, mm.index); }
+    var grams = null;
+    var gm = t.match(/(?:^|\s)(\d{1,4}(?:\.\d+)?)\s*(?:g|grams?)(?:\s+of)?(?=\s|$)/);
+    if (gm) { grams = Number(gm[1]); t = (t.slice(0, gm.index) + ' ' + t.slice(gm.index + gm[0].length)).trim(); }
+    // A word you taught it is checked before the filler goes, so "the big bowl" stays itself.
+    var raw = t.replace(/^(?:i\s+)?(?:just\s+)?(?:had|ate|have|log(?:ged)?|add|drank)\s+/, '').trim();
+    t = t.replace(FILLER, '').replace(/^(?:usual|regular)\s+/, '').trim();
+    if (!t) return null;
+    var words = c.words || [];
+    for (var w = 0; w < words.length; w++) {
+      var ww = words[w] && norm(words[w].word);
+      if (ww && (ww === raw || ww === t)) { t = norm(words[w].name); break; }
+    }
+    var exact = function (list) { for (var i = 0; i < (list || []).length; i++) if (norm(list[i].name) === t) return list[i]; return null; };
+    var meal = !grams && exact(c.savedMeals);
+    if (meal) return { kind: 'saved_meal', name: meal.name, mealId: mealId };
+    var food = exact(c.foods);
+    if (!food) return null;
+    var g = grams || (food.saved_kind === 'serving' && +food.saved_serving_g) || null;
+    if (!(g > 0) || g > MAX_GRAMS) return null;
+    return { kind: 'known_food', name: food.name, grams: Math.round(g), mealId: mealId };
+  }
+
   var Talk = {
     TOOLS: TOOLS,
     TOOL_NAMES: TOOL_NAMES,
@@ -268,6 +304,7 @@
     search: search,
     nearMatches: nearMatches,
     validate: validate,
+    localMatch: localMatch,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = Talk;

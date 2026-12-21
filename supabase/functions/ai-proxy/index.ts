@@ -4,6 +4,7 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 const OWNER_EMAIL = 'oliverlouisjohnson15@gmail.com'; // exempt from caps/tiers (NOT from usage tracking)
 const FALLBACK_CAP_USD = 1.00;                        // legacy cap if app_config is unavailable
 const FALLBACK_FREE_MONTHLY = 10;                     // free AI actions/month if config unavailable
+const FALLBACK_FREE_DAILY = 3;                        // free AI reads a day (design 48) if config unavailable
 const FALLBACK_PREMIUM_CAP_USD = 3.00;                // premium fair-use ceiling if config unavailable
 const MAX_TOKENS_CEILING = 4096;                      // bound worst-case cost per call
 const MAX_TOOLS = 16;                                 // the buddy's tool belt, with room to grow
@@ -156,6 +157,7 @@ Deno.serve(async (req) => {
 
   const isOwner = email === OWNER_EMAIL;
   const period = new Date().toISOString().slice(0, 7); // YYYY-MM (UTC)
+  const day = new Date().toISOString().slice(0, 10);   // YYYY-MM-DD (UTC), the free reads' day
 
   // Parse + validate the request first (we need the feature to gate body-fat before spending).
   let payload: any;
@@ -208,6 +210,7 @@ Deno.serve(async (req) => {
      gets at most that many extra calls. Only a meal estimate on the first hop qualifies. */
   const settleId = typeof payload?.settle === 'string' ? payload.settle.trim().slice(0, 64) : '';
   let settleClaimed = false;
+  let daily: { calls: number; limit: number } | null = null;   // the day's free reads, see below
   if (!isOwner) {
     const [{ data: usage }, { data: limit }, { data: cfg }, { data: sub }, { data: rewards }, { data: trial }] = await Promise.all([
       admin.from('ai_usage').select('spend_usd, calls').eq('user_id', userId).eq('period', period).maybeSingle(),
@@ -217,6 +220,16 @@ Deno.serve(async (req) => {
       admin.from('user_rewards').select('bonus_ai_remaining').eq('user_id', userId).maybeSingle(),
       admin.from('premium_trials').select('ends_at').eq('user_id', userId).maybeSingle(),
     ]);
+    /* The day's free reads (design 48). Read on their own so a proxy deployed before the
+       20261221 migration still works: with no ai_daily table or free_ai_daily column, `daily` stays
+       null and the monthly gate below applies exactly as it did. */
+    try {
+      const [{ data: d, error: de }, { data: dc, error: dce }] = await Promise.all([
+        admin.from('ai_daily').select('calls').eq('user_id', userId).eq('day', day).maybeSingle(),
+        admin.from('app_config').select('free_ai_daily').eq('id', 1).maybeSingle(),
+      ]);
+      if (!de && !dce) daily = { calls: Number(d?.calls ?? 0), limit: Number(dc?.free_ai_daily ?? FALLBACK_FREE_DAILY) };
+    } catch (_) { daily = null; }
     const bonusPool = Number(rewards?.bonus_ai_remaining ?? 0);
     const spent = Number(usage?.spend_usd ?? 0);
     const calls = Number(usage?.calls ?? 0);
@@ -315,15 +328,19 @@ Deno.serve(async (req) => {
             message: 'Fibre estimates are a Premium feature.',
           } }, 402);
         }
-        const freeLimit = Number(cfg?.free_ai_monthly ?? FALLBACK_FREE_MONTHLY);
-        if (calls >= freeLimit) {
-          // Monthly free allowance spent: fall back to the one-time referral bonus pool if any.
+        // Free reads are counted by the DAY once the daily table exists, else by the month.
+        const freeLimit = daily ? daily.limit : Number(cfg?.free_ai_monthly ?? FALLBACK_FREE_MONTHLY);
+        const used = daily ? daily.calls : calls;
+        if (used >= freeLimit) {
+          // Free allowance spent: fall back to the one-time referral bonus pool if any.
           if (bonusPool > 0) {
             usedBonus = true;
           } else {
             return json({ error: {
-              type: 'free_limit', limit: freeLimit,
-              message: `You've used your ${freeLimit} free AI logs this month. Upgrade to Premium for unlimited AI.`,
+              type: 'free_limit', limit: freeLimit, per: daily ? 'day' : 'month',
+              message: daily
+                ? `That's your ${freeLimit} free AI reads for today. Your own foods still log free, and Premium makes AI unlimited.`
+                : `You've used your ${freeLimit} free AI logs this month. Upgrade to Premium for unlimited AI.`,
             } }, 402);
           }
         }
@@ -394,6 +411,7 @@ Deno.serve(async (req) => {
       if (settleClaimed && !acc) await releaseSettle();
       try {
         if (hop === 0 && !tasteClaimed && !settleClaimed) await admin.rpc('add_ai_usage', { p_user: userId, p_period: period, p_cost: c });
+        if (hop === 0 && !tasteClaimed && !settleClaimed && daily) { try { await admin.rpc('add_ai_daily', { p_user: userId, p_day: day }); } catch (_) { /* non-fatal */ } }
         else await admin.rpc('add_ai_spend', { p_user: userId, p_period: period, p_cost: c });
         if (c > 0) await admin.rpc('add_ai_usage_model', { p_user: userId, p_period: period, p_model: model, p_cost: c });
         if (usedBonus) await admin.rpc('consume_referral_bonus', { p_user: userId });
@@ -458,6 +476,7 @@ Deno.serve(async (req) => {
     try {
       // A free taste records its spend but does not use up one of the free monthly logs.
       if (hop === 0 && !tasteClaimed && !settleClaimed) await admin.rpc('add_ai_usage', { p_user: userId, p_period: period, p_cost: cost });
+      if (hop === 0 && !tasteClaimed && !settleClaimed && daily) { try { await admin.rpc('add_ai_daily', { p_user: userId, p_day: day }); } catch (_) { /* non-fatal */ } }
       else await admin.rpc('add_ai_spend', { p_user: userId, p_period: period, p_cost: cost });
     } catch (_) { /* non-fatal */ }
     if (cost > 0) {

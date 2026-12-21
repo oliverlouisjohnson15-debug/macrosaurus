@@ -129,6 +129,26 @@
     var next = ds.length < 7 ? { day: 7, title: 'Ferns' } : ds.length < 30 ? { day: 30, title: 'Cycads, horsetails and a neighbour' } : ds.length < 90 ? { day: 90, title: 'A grove and pterosaurs' } : null;
     return { notes: out.reverse(), next: next };
   }
+
+  /* OUTFITS WITHOUT A SHOP (design 48, note 08). Amber and the shop are off the screen, so an aura
+     you have not bought comes with time instead: each one opens at a number of active days. Anything
+     already owned stays owned, and Premium's monthly auras stay Premium's. */
+  var OUTFIT_DAYS = { aura_ember: 7, aura_frost: 14, aura_spark: 30, aura_bloom: 45, aura_toxic: 60, aura_static: 90, aura_molten: 120, aura_veil: 180 };
+  function outfitsFor(owned, activeDays, isPremium, monthKey) {
+    var have = owned || [];
+    var out = [];
+    COSMETICS.forEach(function (c) {
+      if (c.kind !== 'aura') return;
+      if (c.gate === 'premium') {
+        if (c.month && monthKey && c.month > monthKey) return;
+        out.push({ id: c.id, name: c.name, desc: c.desc, open: have.indexOf(c.id) >= 0 || !!isPremium, premium: true, at: null });
+        return;
+      }
+      var at = OUTFIT_DAYS[c.id] || 180;
+      out.push({ id: c.id, name: c.name, desc: c.desc, open: have.indexOf(c.id) >= 0 || (activeDays || 0) >= at, premium: false, at: at });
+    });
+    return out.sort(function (a, b) { return (a.premium - b.premium) || ((a.at || 0) - (b.at || 0)); });
+  }
   /* FREE AI READS (design 48, note 08). Logging in the box tries your own foods first, which is
      free; photos and sentences it can't match are AI reads, FREE_AI_DAILY a day on the free plan. */
   var FREE_AI_DAILY = 3;
@@ -1382,6 +1402,8 @@
     greenLevel: greenLevel,
     valleyState: valleyState,
     valleyNotes: valleyNotes,
+    OUTFIT_DAYS: OUTFIT_DAYS,
+    outfitsFor: outfitsFor,
     FREE_AI_DAILY: FREE_AI_DAILY,
     aiReadsLeft: aiReadsLeft,
     stageUp: stageUp,
