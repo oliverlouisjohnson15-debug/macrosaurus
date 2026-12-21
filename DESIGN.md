@@ -141,7 +141,7 @@ Added 2026-12-21 with design-plans/48 (notes 04–08).
   check-in. With nothing due it is the line and the input. "Not today" is a full answer. Anything
   that counts gets Undo.
 - **Local first.** The box tries your own foods, saved meals and words (`Talk.localMatch`) before
-  the model. Those are free; the free plan has 3 AI reads a day (`FREE_AI_DAILY`).
+  the model. Those are free; the free plan keeps 10 AI logs a month (`FREE_AI_MONTHLY`), so Premium stays the way to log by photo freely.
 - **The valley is the streak.** Water is days logged in the last 7 (dry, trickle, pool, stream,
   river); plants and neighbours are all-time days (7, 30, 90). A rest (pause or diet break) holds
   it. No streak counts, freezes, bond hearts, Amber, shop or fight on screen.
