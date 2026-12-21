@@ -167,6 +167,17 @@ test("the day's numbers sit in the valley's sky: kcal left, then eaten of the ta
   assert.ok(over.has('150') && over.has('kcal over'));
 });
 
+test('what moved today\'s target is a quiet line under the number, tapped for why', () => {
+  // Round 11: the "kcal adjusted" card is gone; the same fact sits with the number it explains.
+  const A = app();
+  const et = { eff: { kcal: 2236, protein_g: 160, carbs_g: 220, fat_g: 70 }, base: { kcal: 2625 }, cyc: -389, carry: 0, cycKind: 'normal' };
+  const r = render(A.TodayHud, { et, tot: { kcal: 425 }, onDetails() {}, onWhy() {} });
+  assert.ok(r.has('\u2212389') && r.has('towards your high days'), r.text);
+  assert.ok(r.html.includes('aria-label="Minus 389 kcal, towards your high days. Why?"'));
+  const plain = render(A.TodayHud, { et: Object.assign({}, et, { eff: { kcal: 2625 }, cyc: 0 }), tot: { kcal: 425 }, onDetails() {}, onWhy() {} });
+  assert.ok(!plain.has('Why'), 'no line on an unadjusted day');
+});
+
 test('a weight said to the box is read without the AI, and questions go to Chompers', () => {
   const A = app();
   assert.strictEqual(A.boxRoute('82.4kg'), 'weight');

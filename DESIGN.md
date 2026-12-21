@@ -157,10 +157,18 @@ Added 2026-12-21 with design-plans/48 (notes 04–08).
 - **Each box has one job and shows how to do it** (round 10, design-plans/48 note 10). Home and Food
   log food: the field says "What did you eat?", and the next empty meal the way you usually have it
   is offered as a priced tap. Train and Progress only answer (`mode: 'ask'`): nothing typed there is
-  read as food, and there is no camera. Train has no field until you tap "Ask about your training";
-  a session is logged in the player. A talk shows Read › Check › Add and "Nothing's added until you
-  tap the gold button"; a first-time tip shows one example; every error offers a next step. While
+  read as food, and there is no camera. Train has no box (round 11): asking is "Ask Chompers" in
+  More, and a session is logged in the player. A talk shows Read › Check › Add and "Nothing's added until you
+  tap the gold button"; every error offers a next step. While
   the box asks for a number (the weigh-in), the type row hides: one input at a time.
+- **Each piece gets one home** (round 11, design-plans/48 note 11). Home shows one number, one
+  character and one question. Anything that explains the number is a quiet line under it in the
+  valley (the day's adjustment, "Day closed · Reopen"); tap for why. Anything that asks you something
+  is Chompers' question in the box, one at a time: weigh-in, then the check-in on its day, then the
+  meal that's due, then "Done for today?" after 19:00. Places to go are rows in one hairline card;
+  only the talk box gets the 2 px window. Train has no box: Chompers' note is a line inside the
+  session card with its answers as text buttons, and "Ask Chompers" is a row in More. The bar's
+  Premium pill shows only while something is time-limited.
 - **The tab bar's gold button is snap and talk.** A tap opens the photo log. Holding it listens
   ("Chompers is listening", the words as they come); letting go sends them to the box on screen, and
   sliding off cancels.

@@ -282,14 +282,14 @@ function useBoxTalk({ db, placeholder, date, mode = 'log', starters }) {
   };
   const startList = (starters || []).filter(Boolean);
   const showStarters = !talk && !draft.trim() && !listening && startList.length > 0;
-  const tip = !ask && !talk && !(db.profile && db.profile.boxTipSeen);
-  const help = (showStarters || tip) && (<div className="ms-bhelp">
+  // Round 11: no tip paragraph under the field. The placeholder says what to type, and the starters
+  // (when there are any) show it by example.
+  const help = showStarters && (<div className="ms-bhelp">
     {showStarters && <div className="ms-starts">{startList.map(st => (
       <button key={st.key || st.label} type="button" onClick={() => startTap(st)} className="ms-start">
         <span className="min-w-0"><span className="ms-start-t">{st.label}</span>{st.sub && <span className="ms-start-d">{st.sub}</span>}</span>
         {st.fig != null && <span className="ms-mline-v"><span className="num">{st.fig}</span><span className="ms-mline-u"> kcal</span></span>}
       </button>))}</div>}
-    {tip && <div className="text-[13px] leading-snug mt-2" style={{ color: 'var(--muted)' }}>Say it how you'd say it, like “chilli and rice, a big bowl”. Foods you've had before log free.</div>}
   </div>);
   return { active: !!talk, view, input: <>{input}{help}</>, send, close: talk && !talk.busy ? close : null };
 }

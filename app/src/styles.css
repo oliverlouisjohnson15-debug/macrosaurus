@@ -877,3 +877,15 @@ svg[role="img"][tabindex]:focus-visible { outline: 3px solid var(--cursor, var(-
 .ms-chart .ms-chart-strip { margin-top: 10px; }
 :root { --cal-soft: #a8cfc4; }
 .theme-dark { --cal-soft: rgba(61,255,98,0.35); }
+
+/* Round 11 (design 48, "each piece gets one home"). The adjustment under the number in the valley: a
+   quiet line you can tap for why, never a card. And Home's list of places to go: a hairline, not the
+   2 px window, because only the talk box gets that. */
+.lv-hudnote { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 6px; margin: -8px -6px -10px; font-size: 13px; font-weight: 600; color: var(--link); text-align: left; }
+.lv-hudnote .num { font-size: 11px; }
+.ms-menu.ms-quiet { margin: 0 0 24px; box-shadow: 0 0 0 1px var(--hairline); }
+/* Chompers' note on Train: one line inside the session card, never a box on top of the page. */
+.ms-coach { display: flex; gap: 10px; align-items: flex-start; }
+.ms-coach-in { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hairline); }
+.ms-coach-acts { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 -8px -8px; }
+.ms-coach-a { min-height: 44px; padding: 0 8px; font-size: 14px; font-weight: 600; }

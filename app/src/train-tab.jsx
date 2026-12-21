@@ -777,6 +777,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
   const weeksDone = weeks.reduce((a, w) => a + w.done, 0);
   const weeksTotal = weeks.reduce((a, w) => a + w.total, 0);
   const [whyEmpty, setWhyEmpty] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);   // "Ask Chompers", from the More list (round 11)
   /* ---- merging days: fewer gym days this week than the plan has ----
      Two or more of the week's unlogged sessions become one, for THAT week only (Training.mergeSessions).
      `mergeOpen` is the sheet, holding the ids it opens with: the best suggestion when the nudge opened
@@ -840,6 +841,40 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
     return { name: name.split(' - ')[0], ticked: ticked };
   })() : null;
 
+  /* CHOMPERS ON TRAIN (design 48, round 11). Today's one decision, as one line inside the session
+     card: a session whose day has passed this week, still unlogged ("do it today?"), or the coach's
+     line (a stalled lift: swap it or keep it). No box on top of the page; asking lives in More. */
+  const coach = seeds.length || resume ? null : (() => {
+        const late = block && prog && !blockDone && !viewingAhead && !live
+          ? thisWeek.filter(x => !x.log && x.session.dayOfWeek < todayDow && restDays.indexOf(todayDow) < 0)[0] : null;
+        const nm = late ? late.session.name.split(' - ')[0] : null;
+        const ta0 = late ? null : Game.trainingAsk(Training.trainingSummary(db.training, today), new Date().getHours());
+        // "Keep it this block" is a full answer: that lift's stall isn't raised again in this block.
+        const kept = (t.prefs.stallKept || []);
+        const ta = ta0 && ta0.kind === 'stalled' && block && kept.indexOf(block.id + ':' + ta0.lift) >= 0 ? null : ta0;
+        const line = late ? nm + ' was ' + WEEKDAYS_FULL[late.session.dayOfWeek] + '. Do it today instead?'
+          : !ta ? null
+          : ta.kind === 'week_done' ? 'Week ' + ta.week + ' of ' + ta.weeks + ' done, every session of it.'
+          : ta.kind === 'trained_today' ? 'Session in. ' + (ta.sessionsLast7 >= 3 ? ta.sessionsLast7 + ' this week.' : 'Protein next.')
+          : ta.kind === 'block_finished' ? '"' + ta.name + '" is finished. See what moved before you build the next one.'
+          : ta.kind === 'lapsed' ? ta.days + ' days since your last session. The block is where you left it.'
+          : ta.kind === 'stalled' ? ta.lift + ' hasn\u2019t moved in a month. Swapping the exercise usually helps more than pushing.'
+          : null;
+        const stallItems = ta && ta.kind === 'stalled' && block ? [
+          { key: 'swap', label: 'Swap ' + ta.lift, onClick: () => go('builder', { blockId: block.id, from: 'home' }) },
+          { key: 'keep', label: 'Keep it', onClick: () => trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { stallKept: (tr.prefs.stallKept || []).concat([block.id + ':' + ta.lift]) }); }) },
+        ] : null;
+        const items = stallItems || (late ? [
+          { key: 'move', label: 'Move it to today', onClick: () => moveSessionDay(late.session.id, String(todayDow)) },
+          { key: 'keep', label: 'Leave it', onClick: () => trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { lateAsked: (tr.prefs.lateAsked || []).concat([today + ':' + late.session.id]) }); }) },
+        ] : null);
+        const asked = late && (t.prefs.lateAsked || []).indexOf(today + ':' + late.session.id) >= 0;
+        // Training is logged in the session player, never typed: this box only decides and answers.
+        if (asked || !line) return null;
+        return { text: line, items };
+  })();
+  const coachInCard = !!(coach && block && !blockDone && !viewingAhead && next);
+
   return (
     <div className="fade-in">
       {/* The block's NAME only, as the page bar's context. The ladder's own title bar says which week,
@@ -865,41 +900,9 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
         );
       })()}
 
-      {/* CHOMPERS' BOX ON TRAIN (design 48, note 05): today's one decision. A session whose day has
-          passed this week, still unlogged, gets "do it today?" with the move one tap away and Undo;
-          otherwise the coach's line when there is one; otherwise just the type, talk or snap row.
-          Not while the gym question above is asking: one box per screen. */}
-      {!seeds.length && !resume && typeof TabBox === 'function' && (() => {
-        const late = block && prog && !blockDone && !viewingAhead && !live
-          ? thisWeek.filter(x => !x.log && x.session.dayOfWeek < todayDow && restDays.indexOf(todayDow) < 0)[0] : null;
-        const nm = late ? late.session.name.split(' - ')[0] : null;
-        const ta0 = late ? null : Game.trainingAsk(Training.trainingSummary(db.training, today), new Date().getHours());
-        // "Keep it this block" is a full answer: that lift's stall isn't raised again in this block.
-        const kept = (t.prefs.stallKept || []);
-        const ta = ta0 && ta0.kind === 'stalled' && block && kept.indexOf(block.id + ':' + ta0.lift) >= 0 ? null : ta0;
-        const line = late ? nm + ' was ' + WEEKDAYS_FULL[late.session.dayOfWeek] + '. Do it today instead?'
-          : !ta ? null
-          : ta.kind === 'week_done' ? 'Week ' + ta.week + ' of ' + ta.weeks + ' done, every session of it.'
-          : ta.kind === 'trained_today' ? 'Session in. ' + (ta.sessionsLast7 >= 3 ? ta.sessionsLast7 + ' this week.' : 'Protein next.')
-          : ta.kind === 'block_finished' ? '"' + ta.name + '" is finished. See what moved before you build the next one.'
-          : ta.kind === 'lapsed' ? ta.days + ' days since your last session. The block is where you left it.'
-          : ta.kind === 'stalled' ? ta.lift + ' hasn\u2019t moved in a month. Swapping the exercise usually helps more than pushing.'
-          : null;
-        const stallItems = ta && ta.kind === 'stalled' && block ? [
-          { key: 'swap', label: 'Swap ' + ta.lift, sub: 'Opens the block, so you can pick its replacement', onClick: () => go('builder', { blockId: block.id, from: 'home' }) },
-          { key: 'keep', label: 'Keep it this block', onClick: () => trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { stallKept: (tr.prefs.stallKept || []).concat([block.id + ':' + ta.lift]) }); }) },
-        ] : null;
-        const items = stallItems || (late ? [
-          { key: 'move', label: 'Move ' + nm + ' to today', sub: 'about ' + sessionMins(late.session.exercises, t.prefs.restSec) + ' min', onClick: () => moveSessionDay(late.session.id, String(todayDow)) },
-          { key: 'keep', label: 'Leave it on ' + WEEKDAYS_FULL[late.session.dayOfWeek], onClick: () => trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { lateAsked: (tr.prefs.lateAsked || []).concat([today + ':' + late.session.id]) }); }) },
-        ] : null);
-        const asked = late && (t.prefs.lateAsked || []).indexOf(today + ':' + late.session.id) >= 0;
-        // Training is logged in the session player, never typed: this box only decides and answers.
-        if (asked || !line) return null;
-        return <TabBox db={db} text={line} items={items} mode="ask" askLabel="Ask about your training"
-          placeholder="Ask about your training"
-          onTalk={onTalk} />;
-      })()}
+      {/* Chompers' note, when it has nowhere better to sit: no session card on the page. A quiet line,
+          never a box (round 11). */}
+      {coach && !coachInCard && <div className="mb-5"><CoachNote db={db} text={coach.text} items={coach.items} /></div>}
 
       {/* A session left open, on the screens where nothing else says so. Same shape as the draft
           card further down - a thing in progress, what state it is in, and the way back into it -
@@ -985,6 +988,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
                       + (items.length > 1 ? ', then ' + (items.length - 1) + ' more.' : '.');
                   })()}
               </div>
+              {coachInCard && <div className="ms-coach-in"><CoachNote db={db} text={coach.text} items={coach.items} /></div>}
               <button onClick={() => (onResume ? onResume(next.session, block) : onOpen(next.session, block))}
                 className="pixel-btn w-full mt-4 text-[15px] flex items-center justify-center gap-2" style={{ minHeight: 48, fontWeight: 700, background: 'var(--accent)', color: 'var(--on-accent)' }}>
                 <Icon.play width="16" /> {live ? 'Carry on with ' : 'Start '}{next.session.name.split(' - ')[0]}
@@ -1303,16 +1307,23 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
           // one ends, not after.
           block && !blockDone && { key: 'programmes', label: 'Programmes', status: 'Macrosaurus picks and the community', icon: 'book', onClick: () => go('programmes', { from: 'home' }) },
           { key: 'block', label: block && !blockDone ? 'My programme' : 'Programmes', status: block && !blockDone ? (block.weeks + ' weeks · ' + (block.sessions || []).slice().sort((x, y) => x.dayOfWeek - y.dayOfWeek).map(x => WEEKDAYS[x.dayOfWeek]).filter((d, i, arr) => arr.indexOf(d) === i).join(' ')) : 'Start or pick one', icon: 'calendar', onClick: () => go('block') },
-          block && !blockDone && onFreeform && { key: 'empty', label: 'Empty session', status: 'For a day that is not in the plan', icon: 'plus', onClick: () => setWhyEmpty(true) },        ].filter(Boolean);
+          block && !blockDone && onFreeform && { key: 'empty', label: 'Empty session', status: 'For a day that is not in the plan', icon: 'plus', onClick: () => setWhyEmpty(true) },
+          onTalk && typeof TabBox === 'function' && { key: 'ask', label: 'Ask ' + (((db.buddy || {}).hatched === false ? null : (db.buddy || {}).name) || 'Chompers'), status: 'Swaps, soreness, what to lift next', node: <BuddyAvatar buddy={db.buddy || {}} px={1.1} />,
+            onClick: () => { setAskOpen(true); setTimeout(() => { const el = document.querySelector('.ms-asksheet .ms-boxtype'); el && el.focus(); }, 60); } },
+        ].filter(Boolean);
         return (
           <Section menu title="More">
-            {rows.map(r => <Row key={r.key} icon={<PixelGlyph kind={r.icon} size={24} />} title={r.label} sub={r.status} onClick={r.onClick} />)}
+            {rows.map(r => <Row key={r.key} icon={r.node || <PixelGlyph kind={r.icon} size={24} />} title={r.label} sub={r.status} onClick={r.onClick} />)}
           </Section>
         );
       })()}
 
       {/* This used to set a piece of state that nothing rendered, so the link was a dead button: the
           one way into a session outside the plan, and it did nothing at all. */}
+      {askOpen && <Sheet title="Ask about your training" onClose={() => setAskOpen(false)}>
+        <div className="ms-asksheet"><TabBox db={db} text="A swap, a sore knee, what to lift next. Ask me anything about your training." mode="ask"
+          placeholder="Ask about your training" onTalk={onTalk} /></div>
+      </Sheet>}
       {whyEmpty && (
         <ConfirmDialog title="Start an empty session?"
           body="Nothing prescribed - you add the movements as you go. It is for the days that are not in your programme: a class, a holiday gym, a bit of arms on the way past. It still counts towards your volume and your records, and it does not touch the week's plan."
@@ -1401,4 +1412,19 @@ function BlockPlace({ db, block, go }) {
       </Section>
     </div>
   );
+}
+
+/* Chompers' note on Train (round 11): one line with the dino beside it, and its answers as quiet text
+   buttons, the first in link colour. It sits inside the session card, so it reads as part of the
+   session rather than a box on top of the page. */
+function CoachNote({ db, text, items }) {
+  const buddy = db.buddy || {};
+  return (<div className="ms-coach">
+    <span className="shrink-0" aria-hidden="true" style={{ lineHeight: 0 }}><BuddyAvatar buddy={buddy} px={1.1} /></span>
+    <div className="min-w-0 flex-1">
+      <div data-voice data-buddy className="text-[14px] leading-snug">{text}</div>
+      {items && items.length > 0 && <div className="ms-coach-acts">{items.map((it, i) => (
+        <button key={it.key} type="button" onClick={it.onClick} className="ms-coach-a" style={{ color: i ? 'var(--muted)' : 'var(--link)' }}>{it.label}{i ? '' : ' \u203a'}</button>))}</div>}
+    </div>
+  </div>);
 }
