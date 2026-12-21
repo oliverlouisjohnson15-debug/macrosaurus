@@ -57,7 +57,7 @@ Watch your valley grow." Add 4 and 5 in the first update, and leave 6 for after 
 2. Home: the meal question, weigh-in and close the day.
 3. Tell it your plans. This adds a one-off day to the flex engine, with tests in `app/engine.js`.
 4. Hold A to talk.
-5. The valley grows, with the walk-back view.
+5. The living valley (see 07-living-valley.md, which replaces the walk-back view).
 6. The Progress check-in in the box.
 7. Train's decision in the box.
 8. Food's fix-by-voice.
