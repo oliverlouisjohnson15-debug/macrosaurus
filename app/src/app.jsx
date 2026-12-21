@@ -6626,6 +6626,9 @@ function ObLink({ children, onClick, className = '' }) {
   return <button type="button" onClick={onClick} className={'w-full text-[15px] text-center ' + className} style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>{children}</button>;
 }
 const obRing = (c, w) => `0 -${w}px 0 0 ${c}, 0 ${w}px 0 0 ${c}, -${w}px 0 0 0 ${c}, ${w}px 0 0 0 ${c}`;
+/* FIRST RUN IN THE VALLEY (design 48, note 08). The questions are asked in the living valley, dry:
+   nothing has been logged, so the spring has not run yet. The first log starts the trickle. */
+const OB_VALLEY = { v: Game.valleyState({ daysLast7: 0, daysTotal: 0 }), x: 46, y: 71 };
 function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
   const [d, setD] = useState(() => {
     const saved = loadOnboardingDraft();
@@ -6710,7 +6713,7 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
      account) are plain pages that start at the top. */
   let body = null, stage = null, under = null, sky = null, footer = null;
   const ask = (text, emote, children) => (
-    <Dialogue scene="valley" name="Your egg" emote={emote || '?'} text={text}
+    <Dialogue scene="living" living={OB_VALLEY} name="Your egg" emote={emote || '?'} text={text}
       sprite={<SpriteSheet palette="female" species={d.species || 'doux'} group="egg" anim="move" px={4} fps={4} />}>{children}</Dialogue>);
   const hint = (t) => <div className="text-[13px] mt-1.5 leading-snug" style={{ color: 'var(--muted)' }}>{t}</div>;
   if (id === 'goal') {
