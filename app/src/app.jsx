@@ -14232,14 +14232,26 @@ function TodayHero({ et, tot, onDetails, footer, entries, onLog }) {
 }
 /* THE DAY IN THE VALLEY'S SKY (design 48, R7Home): kcal left as the big pixel number, eaten of the
    target under it. One button: it opens the day in detail. */
-function TodayHud({ et, tot, onDetails }) {
+function TodayHud({ et, tot, onDetails, onWhy, closed, onReopen }) {
   const remaining = et.eff.kcal - tot.kcal;
   const over = remaining < 0;
-  return (<button onClick={onDetails} className="lv-hudbtn" aria-label={Math.abs(Math.round(remaining)).toLocaleString('en-GB') + (over ? ' kcal over' : ' kcal left') + '. Open today in detail'}>
+  // Round 11: what moved today's target is a quiet line under it, not a card of its own. Tap for why.
+  const adj = et.base ? Math.round(et.eff.kcal - et.base.kcal) : 0;
+  const label = !adj ? null : (et.cyc && et.carry) ? 'adjusted today' : et.cyc ? cycLabel(et).toLowerCase() : (et.carry > 0 ? 'carried over' : 'carried back');
+  const main = (<button onClick={onDetails} className="lv-hudbtn" aria-label={Math.abs(Math.round(remaining)).toLocaleString('en-GB') + (over ? ' kcal over' : ' kcal left') + '. Open today in detail'}>
     <span className="flex items-baseline gap-2"><span className="num tnum lv-hudn" style={{ color: over ? 'var(--danger-ink)' : 'var(--good-ink)' }}>{Math.abs(Math.round(remaining)).toLocaleString('en-GB')}</span>
       <span className="lv-hudl" style={{ color: over ? 'var(--danger-ink)' : 'var(--good-ink)' }}>{over ? 'kcal over' : 'kcal left'}</span></span>
     <span className="lv-huds tnum">{Math.round(tot.kcal).toLocaleString('en-GB')} eaten of {Math.round(et.eff.kcal).toLocaleString('en-GB')}</span>
   </button>);
+  if (!(label && onWhy) && !(closed && onReopen)) return main;
+  return (<div className="flex flex-col items-start">
+    {main}
+    {label && onWhy && <button type="button" onClick={onWhy} className="lv-hudnote" aria-label={(adj > 0 ? 'Plus ' : 'Minus ') + Math.abs(adj) + ' kcal, ' + label + '. Why?'}>
+      <span className="num tnum" style={{ color: adj > 0 ? 'var(--good-ink)' : 'var(--fat-ink)' }}>{(adj > 0 ? '+' : '\u2212') + Math.abs(adj).toLocaleString('en-GB')}</span>
+      <span>{label}</span><span aria-hidden="true">›</span></button>}
+    {closed && onReopen && <button type="button" onClick={onReopen} className="lv-hudnote" aria-label="Day closed. Reopen today">
+      <span style={{ color: 'var(--muted)', fontWeight: 400 }}>Day closed</span><span>Reopen</span></button>}
+  </div>);
 }
 /* 44-tab-roots: each macro is its own button that opens that macro in place, under the columns -
    eaten of target, where most of it came from, and one way to log - so the commonest question ("why
@@ -14797,6 +14809,36 @@ function mealAsk(db, today, now) {
     secondary: { label: 'Not yet', act: 'meal_skip' },
   };
 }
+/* ROUND 11 (design 48, "each piece gets one home"): two asks that used to be rows and a card of their
+   own. The weekly check-in, on the day it is due ("Later today" is a full answer), and in the evening,
+   "Done for today?", which closes the day so the week can spread what is left. Only with evening out
+   on, and never asked twice in a day. */
+function checkinAsk(db, today, due) {
+  if (!due || ((db.profile || {}).checkinLater) === today) return null;
+  return {
+    kind: 'checkin', text: 'Your weekly check-in is due. Two minutes, and next week\u2019s targets follow.',
+    choices: [{ label: 'Check in now', sub: 'Your trend, then next week', act: 'checkin' }],
+    secondary: { label: 'Later today', act: 'checkin_later' },
+  };
+}
+function closeDayAsk(db, today, now, effKcal, eatenKcal) {
+  const p = db.profile || {};
+  if (!(p.carryover && p.carryover.enabled) || db.paused || !(eatenKcal > 0)) return null;
+  if (now.getHours() < 19 || dayClosed(db, today) || p.closeAskSkip === today) return null;
+  const rem = Math.round(effKcal - eatenKcal);
+  const due = nextCheckinDueISO(db);
+  const soon = !!due && (due <= today || daysBetween(today, due) <= 1);
+  const n = Math.abs(rem).toLocaleString('en-GB');
+  const text = soon ? 'Finished eating for today? Your check-in reads today as it stands.'
+    : rem > 0 ? 'Finished eating for today? I\u2019ll spread the ' + n + ' kcal you have left across the rest of the week.'
+    : rem < 0 ? 'Finished eating for today? The ' + n + ' kcal over comes off the rest of the week, a little each day.'
+    : 'Finished eating for today? You\u2019re bang on target.';
+  return {
+    kind: 'closeday', rem, soon, text,
+    choices: [{ label: 'Done for today', sub: rem === 0 ? 'Bang on target' : n + ' kcal ' + (rem > 0 ? 'under' : 'over'), act: 'close_day' }],
+    secondary: { label: 'Not yet', act: 'close_skip' },
+  };
+}
 /* Your valley, as one row of Today (design 48): how much water this week, which day of logging it
    is, and the way into Chompers' profile and its field notes. It replaces the old streak. */
 function ValleyRow({ db, today, onOpen }) {
@@ -15194,7 +15236,11 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
     if (m0 && isGameAsk(m0)) m0 = null;
     // The meal that's due outranks everything but a weigh-in or the check-in: it is the habit.
     const meal = mealAsk(db, today, new Date());
-    const m = meal && !(m0 && (m0.weigh || m0.kind === 'checkin')) ? meal : m0;
+    // Then the check-in on its day, and "Done for today?" in the evening (round 11): both used to be
+    // rows of their own under the box.
+    const ci = checkinAsk(db, today, !!(week && week.due));
+    const close = et ? closeDayAsk(db, today, new Date(), et.eff.kcal, todayTot.kcal) : null;
+    const m = m0 && m0.weigh ? m0 : (ci || meal || close || m0);
     if (!m) return null;
     const ackLesson = key => update(d => { d.profile = d.profile || {}; const ls = d.profile.lessonState || { seen: [], lastAck: null }; if ((ls.seen || []).indexOf(key) < 0) ls.seen = (ls.seen || []).concat([key]); ls.lastAck = today; d.profile.lessonState = ls; });
     const ackRead = () => update(d => { d.profile = d.profile || {}; d.profile.readAckDate = today; });
@@ -15247,6 +15293,15 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
         // The weekly weigh day, picked from the buddy's day row. Storing it is what lets the ask
         // arrive on the right morning instead of every morning.
         : a.indexOf('weighday_') === 0 ? () => { const dayIdx = +a.slice(9); update(d => { d.profile = d.profile || {}; d.profile.weighDay = dayIdx; }); showToast && showToast('Weigh-in day set to ' + DOW_FULL[dayIdx] + '. I’ll ask that morning, and you can change it in Settings, Check-ins & weigh-ins.'); }
+        : a === 'checkin_later' ? () => update(d => { d.profile = d.profile || {}; d.profile.checkinLater = today; })
+        : a === 'close_skip' ? () => update(d => { d.profile = d.profile || {}; d.profile.closeAskSkip = today; })
+        : a === 'close_day' ? () => {
+            update(d => { d.day_closed = Object.assign({}, d.day_closed || {}, { [today]: true }); });
+            const amt = m.rem === 0 ? '' : Math.abs(m.rem).toLocaleString('en-GB') + ' kcal ' + (m.rem > 0 ? 'under' : 'over');
+            showToast && showToast(m.soon ? 'Done for today. Your check-in reads today as it stands.'
+              : m.rem === 0 ? 'Done for today, bang on target.' : 'Done for today. ' + amt + ' goes across the rest of the week.',
+              'Undo', () => update(d => { d.day_closed = Object.assign({}, d.day_closed || {}, { [today]: false }); }));
+          }
         : a === 'meal_skip' ? () => update(d => { d.profile = d.profile || {}; d.profile.mealAskSkip = Object.assign({}, d.profile.mealAskSkip, { [today]: (((d.profile.mealAskSkip || {})[today]) || []).concat([m.mealId]) }); })
         : a.indexOf('meal_') === 0 ? () => {
             const opt = m.options[+a.slice(5)]; if (!opt) return;
@@ -15310,68 +15365,24 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
       <OnboardingChecklist db={db} update={update} onLog={() => onQuickAdd(false)} onOpenDex={onOpenPlay} />
       {!isPremium && (!DEMO || new URLSearchParams(window.location.search).has('sale')) && <SaleCard />}
       {(() => {
-        // The hero's footer: the two things on the plan card that are acted on, not just read.
-        const adjRow = (et.cyc !== 0 || et.carry !== 0) && (() => {
-          const adj = et.eff.kcal - et.base.kcal;
-          const cd = et.carryDetail;
-          const canOpen = !!(cd && cd.days && cd.days.length) || et.cyc !== 0;
-          const label = (et.cyc && et.carry) ? 'adjusted' : et.cyc ? cycLabel(et).toLowerCase() : (et.carry > 0 ? 'carried over' : 'carried back');
-          const sgn = n => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n);
-          return <div className="px-4 min-h-[44px] flex items-center justify-between text-[12px]" style={{ borderTop: '1px solid var(--hairline)', color: 'var(--muted)' }}>
-            <span className="tnum"><span style={{ color: adj > 0 ? 'var(--good-ink)' : 'var(--fat-ink)' }}>{sgn(adj)}</span> kcal {label}</span>
-            {canOpen && <button onClick={() => setShowCarry(true)} className="hit text-[12px]" style={{ color: 'var(--link)', fontWeight: 600 }}>Why ›</button>}
-          </div>;
-        })();
-        /* DONE FOR TODAY. The week only counts a day once it is over, because the app cannot tell a
-           finished 1,600 from a lunchtime 1,600. Closing the day spreads what is left (or what went
-           over) across the rest of the week now. Only offered with evening out on. */
-        const doneRow = (db.profile.carryover && db.profile.carryover.enabled && !db.paused && todayTot.kcal > 0) && (() => {
-          const closed = dayClosed(db, today);
-          const rem = Math.round(et.eff.kcal - todayTot.kcal);
-          const due = nextCheckinDueISO(db);
-          const dueNow = !!due && due <= today;
-          const lastDay = !!due && daysBetween(today, due) <= 1;
-          const amount = rem === 0 ? 'Bang on target' : Math.abs(rem) + ' kcal ' + (rem > 0 ? 'under' : 'over');
-          const setClosed = (on) => {
-            update(d => { d.day_closed = Object.assign({}, d.day_closed || {}, { [today]: on }); });
-            if (showToast) showToast(!on ? 'Today is open again. It counts once it is over.'
-              : dueNow ? 'Done for today. Your check-in is due, so it reads today as it stands.'
-              : lastDay ? 'Done for today. Your check-in is tomorrow, so it reads today as it stands.'
-              : rem === 0 ? 'Done for today, bang on target. Nothing to carry.'
-              : 'Done for today. ' + amount + ' goes across the rest of the week.');
-          };
-          return <div className="px-4 min-h-[44px] flex items-center justify-between gap-3 text-[12px]" style={{ borderTop: '1px solid var(--hairline)', color: 'var(--muted)' }}>
-            <span className="leading-snug">{closed ? <>Done for today · <span className="tnum" style={{ color: rem >= 0 ? 'var(--good-ink)' : 'var(--fat-ink)' }}>{amount}</span></> : 'Finished eating today?'}</span>
-            <button onClick={() => setClosed(!closed)} className="hit text-[12px] shrink-0" style={{ color: 'var(--link)', fontWeight: 600 }}>{closed ? 'Reopen' : 'Done for today ›'}</button>
-          </div>;
-        })();
-        // A phase running: week x of y and where the trend sits against the line, one tap from Progress.
-        const phs = phaseStatus(db, today);
-        const phaseRow = phs && (() => {
-          const tw = phaseToneWords(phs, db.profile.weight_unit);
-          return <div className="px-4 min-h-[44px] flex items-center justify-between gap-3 text-[12px]" style={{ borderTop: '1px solid var(--hairline)', color: 'var(--muted)' }}>
-            <span className="leading-snug">Week {phs.week} of {phs.weeks} · <span className="tnum" style={{ color: 'var(--text)' }}>{fmtWeight(phs.ph.goalKg, db.profile.weight_unit)}</span> by {phaseDate(phs.ph.end)}{tw.t ? <> · <span style={{ color: tw.c }}>{tw.t}</span></> : null}</span>
-            <button onClick={() => setView('goals')} className="hit text-[12px] shrink-0" style={{ color: 'var(--link)', fontWeight: 600 }}>Progress ›</button>
-          </div>;
-        })();
         const msgControls = !!(msg && !eggIncubating && (msg.weigh || (msg.choices || []).length || (msg.primary && msg.primary.onClick) || (msg.secondary && msg.secondary.onClick)));
-        const msgChecksIn = !!(msg && msg.primary && msg.primary.onClick === onCheckIn);
+        const msgChecksIn = !!(msg && (msg.kind === 'checkin' || (msg.primary && msg.primary.onClick === onCheckIn)));
         const due = !!(week && week.due);
         const tn = trainNextSummary(db);
         const BLOCKS = {
           // Design 48 (R7Home): the day's numbers live in the valley (kcal left in the sky, the macros
           // as a strip under it), so the plan card is only the notes that used to sit at its foot.
-          plan: [phaseRow, adjRow, doneRow].some(Boolean) ? <Hero className="mb-5 ms-plannotes">{phaseRow}{adjRow}{doneRow}</Hero> : null,
           buddy: (<>
             <BuddyLine db={db} buddy={buddy} bp={bp} onOpenPlay={onOpenPlay} tasks={eggIncubating ? hatchTasks : null} msg={msg}
               away={false} dueCheckin={due && !msgChecksIn}
-              hud={<TodayHud et={et} tot={tot} onDetails={() => setDetailOpen(true)} />}
+              hud={<TodayHud et={et} tot={tot} onDetails={() => setDetailOpen(true)} onWhy={() => setShowCarry(true)}
+                closed={dayClosed(db, today)} onReopen={() => { update(d => { d.day_closed = Object.assign({}, d.day_closed || {}, { [today]: false }); }); showToast && showToast('Today is open again. It counts once it is over.'); }} />}
               strip={<MacroColumns strip et={et} tot={tot} entries={entriesOn(db, Store.todayISO())} onLog={() => onQuickAdd(false)} />}
               onTalk={onTalk} onSnap={() => onQuickAdd({ scan: true })} />
             {/* ONE THING ASKING. The first of these that applies is the only one drawn, as a row. The
                 quieter ones wait while the buddy is already asking something of its own. */}
             <PromptSlot candidates={[
-              { when: due && !msgChecksIn, render: () => <PromptRow title="Your weekly check-in is due" sub="Two minutes, and next week's targets follow" action="Check in" onAction={onCheckIn} /> },
+              { when: due && !msgChecksIn && (db.profile || {}).checkinLater !== today, render: () => <PromptRow title="Your weekly check-in is due" sub="Two minutes, and next week's targets follow" action="Check in" onAction={onCheckIn} /> },
               { when: !!(week && week.weighToday && !(msg && msg.weigh) && !msgControls), render: () => <PromptRow title="Weigh in today" action="Weigh in" onAction={() => onWeigh(true)} /> },
               { when: !msgControls && !!(() => { const c = E.weekPlanContext(db.week_plans, today); return c.active || c.recovering || c.upcoming; })(),
                 render: () => <WeekPlanBanner db={db} update={update} showToast={showToast} onOpen={() => setView('more')} /> },
@@ -15394,7 +15405,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
                 render: () => <PremiumNudge compact db={db} update={update} reason="manual" trackKey="today_top" headline="Log a meal in one snap" /> },
             ]} />
           </>),
-          recovery: (<Section menu>
+          recovery: (<Section menu className="ms-quiet">
             <ValleyRow db={db} today={today} onOpen={onOpenPlay} />
             <Row icon={<Icon.dumbbell width="24" />} title={tn && !tn.done && !tn.weekDone ? 'Next: ' + tn.session : 'Training'} onClick={() => setView('train')}
               sub={!tn ? 'Set up a training block' : tn.done ? tn.name + ' is finished' : tn.weekDone ? 'This week is done' : (tn.live ? 'In progress' : (tn.day || 'Up next')) + ' · Training'}
@@ -15407,8 +15418,9 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
               peek={<RecoveryPeek db={db} />} />
           </Section>),
         };
-        // The plan's notes (adjusted, done for today) read after the box, never above the valley.
-        const order = todayOrder.filter(k => k !== 'plan'); order.splice(order.indexOf('buddy') + 1, 0, 'plan');
+        // Round 11: the plan's notes have no card. The adjustment is a quiet line under the number in
+        // the valley, "Done for today?" is Chompers' evening question, and the phase lives on Progress.
+        const order = todayOrder.filter(k => k !== 'plan');
         return order.map(k => BLOCKS[k] ? <div key={k} data-block={k}>{BLOCKS[k]}</div> : null);
       })()}
       {detailOpen && <TodayDetailSheet db={db} et={et} tot={tot} mode={mode} isPremium={isPremium} override={override} setShift={setShift} remCarbs={remCarbs} remFat={remFat}
@@ -22108,8 +22120,10 @@ function demoStateBuild() {
     weight_unit: 'kg', height_unit: 'cm',
     theme: new URLSearchParams(window.location.search).has('dark') ? 'dark' : 'light',
     reminders: true, nudgeHour: 14,
-    carryover: { enabled: false, mode: 'dispersed', capKcal: 400 },
-    cycling: { enabled: false, highDays: [], lowDays: [], deltaPct: 0.15 },
+    // `?demo&shaped` turns on evening out and a Saturday high day, so the quiet line under the number
+    // and Chompers' "Done for today?" can be seen (round 11).
+    carryover: { enabled: new URLSearchParams(window.location.search).has('shaped'), mode: 'dispersed', capKcal: 400 },
+    cycling: new URLSearchParams(window.location.search).has('shaped') ? { enabled: true, highDays: [6], lowDays: [], deltaPct: 0.15 } : { enabled: false, highDays: [], lowDays: [], deltaPct: 0.15 },
     program_mode: 'collaborative', proteinGPerKgLBM: 2.0, goalWeightKg: 78, trackingLane: 'balance',
     premiumSince: demoPremiumSince,
   };
@@ -22774,7 +22788,9 @@ function MobileHeader({ onOpenPlay, onOpenYou, onHome, context, buddy, away, onP
       <button onClick={onHome} aria-label="Macrosaurus, go to Today" className="w-11 h-11 flex items-center justify-center shrink-0"><PixelEgg size={32} /></button>
       <div className="truncate text-[15px] shrink-0" style={{ color: 'var(--header-text)', fontWeight: 600, maxWidth: onPremium ? '34vw' : '50vw' }}>{context}</div>
       <BarBuddy buddy={buddy} phase={phase} away={away} onOpenPlay={onOpenPlay} />
-      {onPremium && <BarPremium onOpen={onPremium} week={week} />}
+      {/* Round 11: the bar holds the date and you. The pill shows only while something is true for a
+          short time (the Premium week, your offer, a sale); plain Premium lives in You. */}
+      {onPremium && (saleOn() || (week && (week.inWeek || (week.offerEnds && week.offerEnds > Date.now())))) && <BarPremium onOpen={onPremium} week={week} />}
       <button onClick={onOpenYou} aria-label="You and settings" className="w-11 h-11 flex items-center justify-center shrink-0" style={{ color: 'var(--header-text)' }}>
         <Icon.gear width="24" height="24" />
       </button>

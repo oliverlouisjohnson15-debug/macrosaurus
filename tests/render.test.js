@@ -839,17 +839,52 @@ test('a closed day counts now; an open one waits until it is over', () => {
   ahead.forEach(d => assert.ok(light[d].eff.kcal > closed[d].eff.kcal, 'a closed light day was ignored on ' + d));
 });
 
-test('the Today card offers Done for today, and it toggles', () => {
+test('Done for today is Chompers\' evening question, asked once a day', () => {
+  // Round 11: no card under the box. Chompers asks it after 7pm, and Not yet is a full answer.
+  const db = evenWeekAccount(0);
+  const today = A.Store.todayISO();
+  const eff = A.effectiveTarget(db, today).eff.kcal;
+  const eve = new Date(today + 'T20:30:00'), noon = new Date(today + 'T12:00:00');
+  const ask = A.closeDayAsk(db, today, eve, eff, 1400);
+  assert.ok(ask, 'evening, carryover on, food in: it should ask');
+  assert.equal(ask.kind, 'closeday');
+  assert.equal(ask.choices[0].label, 'Done for today');
+  assert.equal(ask.choices[0].act, 'close_day');
+  assert.equal(ask.secondary.label, 'Not yet');
+  assert.match(ask.text, /^Finished eating for today\?/);
+  assert.equal(A.closeDayAsk(db, today, noon, eff, 1400), null, 'not at lunchtime');
+  assert.equal(A.closeDayAsk(db, today, eve, eff, 0), null, 'not with nothing eaten');
+  db.profile.closeAskSkip = today;
+  assert.equal(A.closeDayAsk(db, today, eve, eff, 1400), null, 'Not yet means not again today');
+  db.profile.closeAskSkip = null; db.day_closed = { [today]: true };
+  assert.equal(A.closeDayAsk(db, today, eve, eff, 1400), null, 'a closed day is not asked again');
+});
+
+test('a closed day says so under the number, and reopens from there', () => {
   const db = evenWeekAccount(0);
   const today = A.Store.todayISO();
   db.buddy = { name: 'Rex' };
   db.log_entries.push({ id: 'p1', date: today, meal_id: 'm_1', computed_macros: { kcal: 1400, protein: 120, carbs: 120, fat: 40 } });
+  db.day_closed = { [today]: true };
   let toast = null;
   const ui = mount(A.Dashboard, { db, update: (fn) => fn(db), showToast: (m) => { toast = m; }, setView() {}, onCheckIn() {}, onReview() {}, onWeigh() {}, onQuickAdd() {}, onOpenRecipe() {}, onOpenFridge() {}, onOpenPlay() {}, onTalk() {}, isPremium: true, aiCalls: 0 });
   try {
-    assert.ok(ui.has('Finished eating today?'), 'no way to close the day: ' + ui.text.slice(0, 300));
-    ui.click('Done for today');
-    assert.equal(db.day_closed[today], true);
-    assert.match(toast, /under goes across the rest of the week|check-in is (tomorrow|due)/);
+    assert.ok(ui.has('Day closed'), 'a closed day should say so: ' + ui.text.slice(0, 300));
+    assert.ok(!ui.has('Finished eating today?'), 'the old notes card is gone');
+    ui.click('Reopen');
+    assert.equal(db.day_closed[today], false);
+    assert.match(toast, /open again/);
   } finally { ui.unmount(); }
+});
+
+test('the weekly check-in is Chompers\' question on its day, and Later today is an answer', () => {
+  const db = evenWeekAccount(0);
+  const today = A.Store.todayISO();
+  const ask = A.checkinAsk(db, today, true);
+  assert.equal(ask.kind, 'checkin');
+  assert.equal(ask.choices[0].act, 'checkin');
+  assert.equal(ask.secondary.act, 'checkin_later');
+  assert.equal(A.checkinAsk(db, today, false), null);
+  db.profile.checkinLater = today;
+  assert.equal(A.checkinAsk(db, today, true), null);
 });
