@@ -726,6 +726,21 @@ input[type="range"] { min-height: 44px; accent-color: var(--accent); }
 .ms-vshadow { position: absolute; left: calc(50% - 63px); bottom: 30px; width: 40px; height: 6px; transform: translateX(-50%); border-radius: 50%; background: var(--terra-ink); opacity: .35; }
 .ms-valley .ms-emote { left: calc(50% - 63px + 22px); bottom: auto; top: 10px; }
 .ms-valley + .ms-dbox { margin-top: 16px; }
+.ms-tabbox .ms-dbox { margin-top: 0; }
+/* THE LIVING VALLEY (design-plans/48). The band keeps the art's 160x90 shape at every width; the
+   day and dusk drawings swap on the clock or the dark theme, and Chompers stands on the grid point
+   the box's tail points at. */
+.lv-band { height: auto; aspect-ratio: 160 / 90; max-height: 340px; background: #fdf1e7; }
+.lv-band > svg.lv-art { position: absolute; inset: 0; width: 100%; height: 100%; display: block; shape-rendering: crispEdges; }
+/* The dusk drawing sits under the day one; the dark theme hides the day drawing, and at night the
+   day drawing is not rendered at all (see LivingValleyArt). One rule, so the minifier can't merge it. */
+.theme-dark .lv-band svg.lv-day { display: none; }
+.lv-band .ms-emote { top: auto; bottom: calc(21% + 46px); }
+.lv-band + .ms-dbox .ms-tail { left: calc(28.75% - 14.5px); }
+.ms-boxinput { display: flex; align-items: center; gap: 4px; margin-top: 12px; min-height: 48px; padding: 0 4px 0 12px; background: var(--bg); box-shadow: 0 0 0 1px var(--hairline-strong); }
+.ms-boxinput > button { min-width: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center; color: var(--link); }
+.ms-boxinput > button.ms-boxtype { flex: 1; justify-content: flex-start; color: var(--muted); font-size: 15px; text-align: left; }
+
 .ms-valley + .ms-dbox .ms-tail { left: calc(50% - 63px - 12px); }
 /* Which layers show when. Sky items (stars, moon) are the dark theme's; the campfire, fireflies and
    fossil glow are anyone's after dark (the clock, via .vl-is-night); the sun and the pterodactyl

@@ -2384,7 +2384,9 @@ async function imageToB64(file, max) {
   }
 }
 // ---- Premium / billing (client) -------------------------------------------------------------
-const FREE_AI_MONTHLY = 10;          // free-tier AI actions per month (mirrors app_config.free_ai_monthly)
+/* FREE AI READS, a day (design 48, note 08). Mirrors app_config.free_ai_daily. The box tries your own
+   foods first, which costs nothing, so a read is only spent on a photo or a sentence it can't match. */
+const FREE_AI_DAILY = Game.FREE_AI_DAILY;
 const PRICE_MONTHLY_LABEL = '£4.99';
 const PRICE_ANNUAL_LABEL = '£39.99';
 // Black Friday 2026: first year of annual for £20, applied automatically at checkout by the billing
@@ -6624,6 +6626,9 @@ function ObLink({ children, onClick, className = '' }) {
   return <button type="button" onClick={onClick} className={'w-full text-[15px] text-center ' + className} style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>{children}</button>;
 }
 const obRing = (c, w) => `0 -${w}px 0 0 ${c}, 0 ${w}px 0 0 ${c}, -${w}px 0 0 0 ${c}, ${w}px 0 0 0 ${c}`;
+/* FIRST RUN IN THE VALLEY (design 48, note 08). The questions are asked in the living valley, dry:
+   nothing has been logged, so the spring has not run yet. The first log starts the trickle. */
+const OB_VALLEY = { v: Game.valleyState({ daysLast7: 0, daysTotal: 0 }), x: 46, y: 71 };
 function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
   const [d, setD] = useState(() => {
     const saved = loadOnboardingDraft();
@@ -6708,7 +6713,7 @@ function Onboarding({ signedIn, onFinish, onLogin, offerEligible }) {
      account) are plain pages that start at the top. */
   let body = null, stage = null, under = null, sky = null, footer = null;
   const ask = (text, emote, children) => (
-    <Dialogue scene="valley" name="Your egg" emote={emote || '?'} text={text}
+    <Dialogue scene="living" living={OB_VALLEY} name="Your egg" emote={emote || '?'} text={text}
       sprite={<SpriteSheet palette="female" species={d.species || 'doux'} group="egg" anim="move" px={4} fps={4} />}>{children}</Dialogue>);
   const hint = (t) => <div className="text-[13px] mt-1.5 leading-snug" style={{ color: 'var(--muted)' }}>{t}</div>;
   if (id === 'goal') {
@@ -10966,10 +10971,10 @@ function readinessFor(db, dateISO) { return Game.readinessScore(readinessInputsF
 const BUDDY_STAGES = [
   { min: 0, name: 'Dozing Egg', art: 'egg', colors: crC('#EAD9A0', '#C77D3A') },
   { min: 1, name: 'Hatchling', art: 'hatch', colors: crC('#7FD46B', '#3f8e2f') },
-  { min: 3, name: 'Younglin', art: 'saur', colors: crC('#5fb84f', '#3a8030') },
-  { min: 7, name: 'Saurling', art: 'saur', colors: crC('#2FB0A0', '#1e7a70') },
-  { min: 14, name: 'Veloci', art: 'raptor', colors: crC('#B06BE0', '#7a3fb0') },
-  { min: 30, name: 'Rexosaur', art: 'rex', colors: crC('#6B5FC0', '#3a3170') },
+  { min: 7, name: 'Younglin', art: 'saur', colors: crC('#5fb84f', '#3a8030') },
+  { min: 30, name: 'Saurling', art: 'saur', colors: crC('#2FB0A0', '#1e7a70') },
+  { min: 90, name: 'Veloci', art: 'raptor', colors: crC('#B06BE0', '#7a3fb0') },
+  { min: 180, name: 'Rexosaur', art: 'rex', colors: crC('#6B5FC0', '#3a3170') },
 ];
 // Streak maths lives in the pure, unit-tested game module. A day counts as ACTIVE if it has food
 // logs OR a weigh-in OR a logged training session (see trainedDates), and a monthly "streak freeze"
@@ -11736,6 +11741,21 @@ function BuddyChatModal({ db, onClose, isPremium, meals, aiCalls, onAdd, onAddIt
     // when the allowance runs out it comes back as free_limit, which aiRequest routes to the paywall
     // at the moment the value has already been felt rather than before it.
     const next = turns.concat([{ role: 'user', text: q, pic: pic ? pic.url : null }]);
+    /* LOCAL FIRST (design 48). A sentence that names one of your own foods, saved meals or words is
+       answered here, with the same card the model would have put up, and spends no AI read. A photo
+       always goes to the model: only it can see. */
+    const local = !pic && Talk.localMatch(q, Object.assign(toolCtx(), { words: (db.profile && db.profile.words) || [] }));
+    if (local) {
+      const tool = local.kind === 'saved_meal' ? 'log_saved_meal' : 'log_known_food';
+      const mealWord = local.mealId ? (dayMeals.find(m => m.id === local.mealId) || {}).name : null;
+      setTurns(next);   // the question first, so the card lands under it
+      const r = await runTool(tool, { name: local.name, grams: local.grams, meal: mealWord || '' });
+      if (!r.isError) {
+        setTurns(t => t.concat([{ role: 'buddy', text: "One of yours, so that one's free. Tap to log it." }]));
+        setDraft(''); setErr(null);
+        return;
+      }
+    }
     setTurns(next); setDraft(''); setErr(null); setBusy(true);
     try {
       // Only the words go to the model; the cards are ours. A thread carrying a card in the middle
@@ -11824,10 +11844,10 @@ function BuddyChatModal({ db, onClose, isPremium, meals, aiCalls, onAdd, onAddIt
             many times the buddy has to go and look something up, so this counts down at the pace a
             person would expect it to. Shown low and quiet: it is a fact about the tool, not a pitch. */}
         {!isPremium && (() => {
-          const left = Math.max(0, FREE_AI_MONTHLY - (aiCalls || 0));
+          const left = Math.max(0, FREE_AI_DAILY - (aiCalls || 0));
           return <button onClick={() => { try { window.MPAYWALL && window.MPAYWALL({ type: 'free_limit' }); } catch (_) {} }}
             className="shrink-0 flex items-center justify-between gap-2 pb-1.5 text-left w-full">
-            <span className="pf text-[11px] uppercase" style={{ color: 'var(--nav-off)', letterSpacing: '0.1em' }}>{left} of {FREE_AI_MONTHLY} free AI replies left</span>
+            <span className="pf text-[11px] uppercase" style={{ color: 'var(--nav-off)', letterSpacing: '0.1em' }}>{left} of {FREE_AI_DAILY} free AI reads left today</span>
             <span className="pf text-[11px] uppercase shrink-0" style={{ color: 'var(--on-header-accent)', letterSpacing: '0.1em' }}>Go unlimited ›</span>
           </button>;
         })()}
@@ -11855,66 +11875,148 @@ function BuddyChatModal({ db, onClose, isPremium, meals, aiCalls, onAdd, onAddIt
     </div>
   );
 }
-function MacrodexModal({ db, update, streak, onClose, onOpenFight, onOpenName, onLog, isPremium }) {
-  // `Sheet` arms the back layer for us.
-  useEffect(() => { if (db.onboarding && db.onboarding.sawDex) return; update(d => { d.onboarding = d.onboarding || {}; d.onboarding.sawDex = true; }); }, []);
+/* CHOMPERS' PROFILE (design 48, note 08). Tap the dino and this is what opens, in place of the Play
+   sheet's Buddy, Battle and Shop tabs. Top to bottom: the valley strip with Chompers in it, the name
+   and stage with growth by ACTIVE DAYS (it never shrinks), field notes (what lives in your valley and
+   when it came, plus the trophies that still mean something), outfits, and the words it knows.
+   No streak, no bond hearts, no prices: the water says how the week is going, and growth says how
+   long you have been at it. */
+const KEPT_TROPHIES = ['bond_hatch', 'block_done', 'bond_grown', 'early_adopter', 'supporter'];
+function fmtNoteDate(iso) { return iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; }
+function ChompersProfile({ db, update, isPremium, onOpenName, onChat, showToast }) {
+  const [sub, setSub] = useState(null);   // null | 'outfits' | 'words'
   const today = Store.todayISO();
-  const [trophies, setTrophies] = useState(false);
-  const [chatting, setChatting] = useState(false);
-  const [view, setView] = useState('buddy'); // Buddy | Battle | Shop: one sub-view at a time so the hub isn't one long stack
-  const amber = Game.amberBalance(db.amber_ledger);
-  // Buddy profile for the Buddy tab (same derivation the Today companion uses).
-  const bp = buddyProfile(db, streak, Game.buddyView((db.buddy && db.buddy.stage) || 0, streak), buddyLevel(db));
-  const freezeReady = Game.freezeReady(new Set((db.freezes && db.freezes.frozen) || []), today);
-  // Buy a cosmetic with Amber: spend appends a negative ledger entry (merge-safe), the cosmetic lands
-  // in buddy.cosmetics (owned once) and is worn straight away, so the purchase is visible immediately
-  // rather than needing a second tap. Blocked if you can't afford it or already own it.
-  function buy(id) {
-    const c = Game.COSMETIC_BY_ID[id]; if (!c) return;
-    update(d => {
-      d.amber_ledger = d.amber_ledger || [];
-      if (Game.amberBalance(d.amber_ledger) < c.price) return;
-      d.buddy = d.buddy || {}; d.buddy.cosmetics = d.buddy.cosmetics || [];
-      if (d.buddy.cosmetics.indexOf(id) >= 0) return;
-      d.buddy.cosmetics.push(id);
-      d.buddy.equipped = Object.assign({}, d.buddy.equipped || {}, { [c.kind]: id });
-      d.amber_ledger.push({ id: Store.uid(), date: today, delta: -c.price, reason: 'buy:' + id });
-    });
-  }
-  // Wear an owned cosmetic, or take the slot off by passing null. Free, and reversible.
-  function equip(kind, id) {
-    if (Game.COSMETIC_KINDS.indexOf(kind) < 0) return;
+  const buddy = db.buddy || {};
+  const incubating = buddy.hatched === false;
+  const name = buddy.name || 'Chompers';
+  const night = useNight();
+  const v = valleyOf(db, today);
+  const days = activeDatesSet(db).size;
+  const gv = Game.growthView(buddy.stage || 0, days);
+  const st = BUDDY_STAGES[Math.min(gv.stage, BUDDY_STAGES.length - 1)];
+  const next = BUDDY_STAGES[gv.stage + 1] || null;
+  const prev = BUDDY_STAGES[gv.stage] || BUDDY_STAGES[0];
+  const prog = next ? Math.max(0.04, Math.min(1, (days - prev.min) / Math.max(1, next.min - prev.min))) : 1;
+  const logged = useMemo(() => Array.from(new Set((db.log_entries || []).map(e => e.date))), [db.log_entries]);
+  const notes = Game.valleyNotes(logged);
+  const ga = db.game_awards || {};
+  const trophies = TROPHIES.filter(t => KEPT_TROPHIES.indexOf(t.id) >= 0 && ga['trophy:' + t.id])
+    .map(t => ({ k: 't_' + t.id, title: t.name, sub: t.desc, date: typeof ga['trophy:' + t.id] === 'string' ? ga['trophy:' + t.id] : null }));
+  const eq = equippedCosmetics(buddy);
+  const outfits = Game.outfitsFor(buddy.cosmetics, days, isPremium, today.slice(0, 7));
+  const words = (db.profile && db.profile.words) || [];
+  function wear(id) {
+    const was = (buddy.equipped || {}).aura || null;
     update(d => {
       d.buddy = d.buddy || {};
-      if (id != null && (d.buddy.cosmetics || []).indexOf(id) < 0) return;   // can only wear what you own
-      d.buddy.equipped = Object.assign({}, d.buddy.equipped || {}, { [kind]: id });
+      d.buddy.cosmetics = d.buddy.cosmetics || [];
+      if (id && d.buddy.cosmetics.indexOf(id) < 0) d.buddy.cosmetics.push(id);   // an outfit you have grown into is yours
+      d.buddy.equipped = Object.assign({}, d.buddy.equipped || {}, { aura: id });
     });
+    showToast && showToast(id ? name + ' put on ' + Game.COSMETIC_BY_ID[id].name + '.' : name + ' took it off.', 'Undo',
+      () => update(d => { d.buddy.equipped = Object.assign({}, d.buddy.equipped || {}, { aura: was }); }));
   }
-  return (<>
-    <Sheet title={trophies ? 'Trophies' : 'Play'} onClose={onClose} wide z={50}>
-      <div>
-        {trophies ? <TrophyCabinet db={db} streak={streak} onBack={() => setTrophies(false)} />
-        : (<>
-          {/* One sub-view at a time. The hub used to stack boss + wallet + progress + buttons + loops +
-              inventory + every biome grid on one endless scroll; now it's four calm tabs. */}
-          {/* THE WALLET BELONGS TO THE HUB, NOT THE SHOP. Amber is earned in Battle and spent in
-              Shop, so burying the balance inside one of the three tabs meant the number was missing
-              from the screen that pays it. One line above the tabs, visible on all three. */}
-          <div className="flex items-center justify-end -mt-1 mb-2 text-[13px]" style={{ color: 'var(--fat-ink)', fontWeight: 600 }}>
-            <span className="num">{amber}</span>&nbsp;amber
-          </div>
-          <div className="mb-4"><Seg value={view} onChange={setView} options={[{ v: 'buddy', l: 'Buddy' }, { v: 'battle', l: 'Battle' }, { v: 'shop', l: 'Shop' }]} /></div>
-
-          {view === 'buddy' && <PlayBuddyView db={db} bp={bp} streak={streak} freezeReady={freezeReady} onOpenName={onOpenName} onTrophies={() => setTrophies(true)} onChat={() => setChatting(true)} onDressUp={() => setView('shop')} isPremium={isPremium} />}
-
-          {/* Battle: the arena is embedded straight into the tab (no teaser, no second modal) so tapping
-              Battle lands you right on Daily Hunt + Boss Climb. The Play tabs above stay put. */}
-          {view === 'battle' && <FightModal db={db} update={update} streak={streak} onClose={onClose} onLog={onLog} embedded />}
-
-          {/* Shop: the Amber wallet lives inside it now, no separate wallet card. */}
-          {view === 'shop' && <ShopView db={db} amber={amber} buy={buy} equip={equip} update={update} onRename={onOpenName} />}
-        </>)}
+  if (sub === 'outfits') return (
+    <SubScreen title="Outfits" intro={'They come with time: one opens every few weeks of turning up. ' + days + ' active days so far.'} onBack={() => setSub(null)}>
+      <Section>
+        <Row title="Nothing" sub="Just the dino." onClick={() => wear(null)} trailing={!eq.aura ? <span className="text-[13px]" style={{ color: 'var(--good-ink)', fontWeight: 600 }}>Wearing</span> : null} chevron={false} />
+        {outfits.map(o => <Row key={o.id} title={o.name} chevron={false}
+          sub={o.open ? o.desc : o.premium ? 'Premium, new each month.' : 'Opens at ' + o.at + ' active days.'}
+          onClick={o.open ? () => wear(o.id) : undefined}
+          className={o.open ? '' : 'opacity-60'}
+          trailing={eq.aura === o.id ? <span className="text-[13px]" style={{ color: 'var(--good-ink)', fontWeight: 600 }}>Wearing</span> : null} />)}
+      </Section>
+    </SubScreen>
+  );
+  if (sub === 'words') return <WordsIKnow db={db} update={update} name={name} showToast={showToast} onBack={() => setSub(null)} />;
+  return (
+    <div className="fade-in">
+      <div className={'ms-valley lv-band mb-4' + (night ? ' vl-is-night' : '')} style={{ border: '2px solid var(--border)' }}>
+        <LivingValleyArt v={v} egg={incubating} night={night} />
+        {v.vita && <ValleyNeighbour species="vita" x={104} y={66} flip />}
+        {v.pteros && <ValleyNeighbour species="mort" x={132} y={86} flip />}
+        {!incubating && <div className="absolute" style={{ left: (46 / 160 * 100) + '%', bottom: 'calc(' + ((90 - 71) / 90 * 100) + '% - 2px)', transform: 'translateX(-50%)', lineHeight: 0, filter: auraFilter(eq) || undefined }}>
+          <BuddyAvatar buddy={buddy} px={2.2} asleep={night} />
+        </div>}
       </div>
+      <div className="mb-5">
+        <div className="flex items-baseline justify-between gap-2">
+          <button onClick={onOpenName} className="num text-[20px] text-left" style={{ minHeight: 44 }} aria-label={'Rename ' + name}>{incubating ? 'Your egg' : name}</button>
+          <span className="text-[13px]" style={{ color: 'var(--muted)' }}>{incubating ? 'Incubating' : st.name}</span>
+        </div>
+        <div className="flex justify-between text-[13px] mb-1" style={{ fontWeight: 600 }}>
+          <span><span className="num">{days}</span> active {days === 1 ? 'day' : 'days'}</span>
+          <span style={{ color: 'var(--muted)', fontWeight: 400 }}>{next ? next.name + ' at ' + next.min : 'Fully grown'}</span>
+        </div>
+        <PipMeter value={Math.round(prog * 100)} target={100} cells={14} scale={1} color="var(--good)" small overIsFine />
+        <div className="text-[13px] leading-snug mt-2" style={{ color: 'var(--text2)' }}>Grows with every log, weigh-in and session, and never shrinks.</div>
+      </div>
+      <Section title="Field notes">
+        <Row icon={<Icon.plant width="24" />} title={'The water: ' + v.waterName} sub={v.resting ? 'Held while you rest.' : v.week + ' of the last 7 days logged.'} chevron={false} />
+        {notes.notes.map(n => <Row key={n.k} title={n.title} sub={'Day ' + n.day + ' · ' + fmtNoteDate(n.date)} chevron={false} />)}
+        {trophies.map(t => <Row key={t.k} icon={<Icon.trophy width="24" />} title={t.title} sub={t.date ? 'Earned ' + fmtNoteDate(t.date) : t.sub} chevron={false} />)}
+        {notes.next && <Row title={notes.next.title} sub={'At day ' + notes.next.day + ' of logging.'} className="opacity-50" chevron={false} />}
+      </Section>
+      <Section menu>
+        {!incubating && onChat && <Row icon={<Icon.chat width="24" />} title={'Talk to ' + name} sub="Tell it what you ate, or ask anything." onClick={onChat} />}
+        {!incubating && <Row icon={<Icon.shirt width="24" />} title="Outfits" sub={eq.aura && Game.COSMETIC_BY_ID[eq.aura] ? 'Wearing ' + Game.COSMETIC_BY_ID[eq.aura].name + '.' : outfits.filter(o => o.open).length + ' ready to wear.'} onClick={() => setSub('outfits')} />}
+        <Row icon={<Icon.chat width="24" />} title="Words I know" sub={words.length ? words.length + (words.length === 1 ? ' word' : ' words') + ', like "' + words[0].word + '".' : 'Teach it "the big bowl" and it logs it free.'} onClick={() => setSub('words')} />
+      </Section>
+    </div>
+  );
+}
+/* WORDS I KNOW (design 48, note 06 idea 4). Your own name for something you eat: say it in the box
+   and it logs straight from your saved meal or food, with no AI read. Stored in profile.words. */
+function WordsIKnow({ db, update, name, showToast, onBack }) {
+  const words = (db.profile && db.profile.words) || [];
+  const [word, setWord] = useState('');
+  const [target, setTarget] = useState('');
+  const options = [].concat(
+    (db.saved_meals || []).map(m => ({ key: 'meal:' + m.name, name: m.name, kind: 'meal' })),
+    (db.foods || []).filter(f => f.saved_base && !f.is_alcohol).slice().sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0)).slice(0, 40).map(f => ({ key: 'food:' + f.name, name: f.name, kind: 'food' })));
+  const pick = options.find(o => o.key === target) || options[0] || null;
+  function add() {
+    const w = word.trim().toLowerCase();
+    if (!w || !pick) return;
+    update(d => { d.profile = d.profile || {}; d.profile.words = (d.profile.words || []).filter(x => x.word !== w).concat([{ word: w, name: pick.name, kind: pick.kind }]); });
+    setWord('');
+    showToast && showToast(name + ' knows "' + w + '" now.');
+  }
+  function remove(i) {
+    const was = words;
+    update(d => { d.profile = d.profile || {}; d.profile.words = (d.profile.words || []).filter((_, j) => j !== i); });
+    showToast && showToast('Forgot "' + was[i].word + '".', 'Undo', () => update(d => { d.profile = d.profile || {}; d.profile.words = was; }));
+  }
+  return (
+    <SubScreen title="Words I know" intro={'Say one in the box and ' + name + ' logs it from your own food, free.'} onBack={onBack}>
+      <Section>
+        {words.map((w, i) => <Row key={w.word} title={'"' + w.word + '"'} sub={w.name} chevron={false}
+          trailing={<button onClick={() => remove(i)} aria-label={'Forget ' + w.word} className="w-11 h-11 flex items-center justify-center shrink-0" style={{ color: 'var(--muted)' }}><Icon.close width="16" /></button>} />)}
+        {!words.length && <Row title="No words yet" sub="Your own names for what you eat, like the big bowl or mum's lasagne." chevron={false} />}
+      </Section>
+      {options.length > 0 ? <Section title="Teach a word">
+        <div className="p-3 space-y-2">
+          <input value={word} onChange={e => setWord(e.target.value)} placeholder="the big bowl" aria-label="Your word" maxLength={40}
+            className="w-full px-3 py-2.5 text-[15px]" style={{ border: '2px solid var(--border)', background: 'var(--card)', color: 'var(--text)' }} />
+          <select value={pick ? pick.key : ''} onChange={e => setTarget(e.target.value)} aria-label="Means"
+            className="w-full px-3 py-2.5 text-[15px]" style={{ border: '2px solid var(--border)', background: 'var(--card)', color: 'var(--text)' }}>
+            {options.map(o => <option key={o.key} value={o.key}>{o.name}</option>)}
+          </select>
+          <button onClick={add} disabled={!word.trim()} className="pixel-btn w-full py-2.5 text-[15px]" style={{ background: 'var(--accent)', color: 'var(--on-accent)', fontWeight: 700, opacity: word.trim() ? 1 : 0.6 }}>Teach it</button>
+        </div>
+      </Section> : <div className="text-[13px]" style={{ color: 'var(--muted)' }}>Save a meal or log a food first, then give it a name here.</div>}
+    </SubScreen>
+  );
+}
+function MacrodexModal({ db, update, streak, onClose, onOpenFight, onOpenName, onLog, isPremium, showToast }) {
+  // `Sheet` arms the back layer for us.
+  useEffect(() => { if (db.onboarding && db.onboarding.sawDex) return; update(d => { d.onboarding = d.onboarding || {}; d.onboarding.sawDex = true; }); }, []);
+  const [chatting, setChatting] = useState(false);
+  return (<>
+    <Sheet title={(db.buddy && db.buddy.name) || 'Chompers'} onClose={onClose} wide z={50}>
+      {/* The Play sheet's Buddy, Battle and Shop tabs are one profile now (design 48). The fight,
+          the amber wallet and the shop are off the screen; their saved data stays as it was. */}
+      <ChompersProfile db={db} update={update} isPremium={isPremium} onOpenName={onOpenName} onChat={() => setChatting(true)} showToast={showToast} />
     </Sheet>
     {chatting && <BuddyChatModal db={db} isPremium={isPremium} onClose={() => setChatting(false)} />}
   </>);
@@ -14023,8 +14125,8 @@ function NameBuddyModal({ db, update, buddy, onClose }) {
   // `Sheet` arms the back layer for us.
   const b = db.buddy || {};
   const isRename = !!b.name;
-  const amber = Game.amberBalance(db.amber_ledger);
-  const canAfford = !isRename || amber >= RENAME_COST;
+  // Free since design 48: Amber is off the screen, so a name is no longer something you pay for.
+  const canAfford = true;
   const [name, setName] = useState(b.name || '');
   function save() {
     const nm = name.trim().slice(0, 16); if (!nm) return;
@@ -14032,7 +14134,6 @@ function NameBuddyModal({ db, update, buddy, onClose }) {
     if (isRename && !canAfford) return;
     update(d => {
       d.buddy = d.buddy || { stage: 0 }; d.buddy.name = nm;
-      if (isRename) { d.amber_ledger = d.amber_ledger || []; d.amber_ledger.push({ id: Store.uid(), date: Store.todayISO(), delta: -RENAME_COST, reason: 'rename' }); }
     });
     onClose();
   }
@@ -14040,12 +14141,12 @@ function NameBuddyModal({ db, update, buddy, onClose }) {
     <Sheet title={isRename ? 'Rename your buddy' : 'Name your buddy'} onClose={onClose} z={80}>
       <SheetBox className="p-4 flex flex-col items-center text-center gap-2">
         <BuddyAvatar buddy={b} px={3} />
-        <span className="text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>{isRename ? 'Costs ' + RENAME_COST + ' Amber (you have ' + amber + ').' : 'Give your buddy a name, it’s yours to raise.'}</span>
+        <span className="text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>{isRename ? 'A new name. Everything else stays.' : 'Give your buddy a name, it’s yours to raise.'}</span>
       </SheetBox>
       <input value={name} onChange={e => setName(e.target.value)} maxLength={16} autoFocus placeholder="Name your buddy"
         className={inputCls + ' text-center'} onKeyDown={e => { if (e.key === 'Enter') save(); }} />
       <SheetBtn onClick={save} disabled={!name.trim() || !canAfford} style={{ opacity: (name.trim() && canAfford) ? 1 : 0.5 }}>
-        {isRename ? (canAfford ? 'Rename · ' + RENAME_COST + ' Amber' : 'Not enough Amber') : 'Hatch'}
+        {isRename ? 'Rename' : 'Hatch'}
       </SheetBtn>
     </Sheet>
   );
@@ -14441,6 +14542,112 @@ function useBarRest() {
    night), dunes, the ground band with its strata and a buried fossil, then the set dressing: saguaro,
    bone, the nest the buddy hatched from, ground tufts in the macro colours, a lizard, and after dark
    a campfire and fireflies. `away` draws footprints trailing off the right edge instead of a buddy. */
+const VALLEY_ART = {"FERN":["..L.....L..",".LGL...LGL.","L..GL.LG..L","..L.GGG.L..",".LGGGGGGGL.","L..GDGDG..L","...D.D.D...","....DDD...."],"HORSE":["..L....","..G..L.","..D..G.",".LG..D.",".GG..G.",".DG.LG.",".GD.GD.",".GG.GG.","LDG.DG.","GGD.GGL","GDGDGDG"],"CYCAD":[".......L.......","..L....G....L..","...LG..G..GL...","L...GG.G.GG...L",".LGG.GGGGG.GGL.","...GGGDGDGGG...",".LG..DGGGD..GL.","L...D..T..D...L",".......Tt......","......tTt......","......TtT......","......tTt......","......TtT......",".....tTtTt.....","....DLGGGLD...."],"BUSH":["...GGLGG...",".GGLGGRGLG.","GLGRrGGLGGG","GGGGLGRrGRG",".GRrGGGGLG.","..DGGDGGD..","...D.D.D..."],"GINKGO":["........LLLL........",".....LLLGGGGLL......","...LLGGGGHGGGGLL....","..LGGGGHGGGGGGGGL...",".LGGHGGGGGGGHGGGGL..",".LGGGGGGDGGGGGGGGGL.","LGGGGDGGGGGGGDGGGGGL","LGGHGGGGGGHGGGGGGGGL",".LGGGGGDGGGGGGDGGGL.","..DGGGGGGGGDGGGGGD..","...DDGGDGGGGGGDDD...",".....DDDTDDTDDD.....","........TtT.........","........TtT.........","........tTt.........","........TtT.........",".......TtTtT........","......TT.T.TT......."],"TUFT":["L.L.L","GLGLG"],"DRAGON":["ww.ww.",".BBBBB","ww.ww."],"PTERO":["PP.........PP",".PPP.....PPP.","...PPP.PPP...",".....PPPP....","......P.PP..."],"ROCKS":["......ss..........","....ssSSs.........","...sSSSSSs..sss....","..sSSSKSSSssSSSs...",".sSSSSSSSSSSSSSSs..","sSSSSSSSSSSSSSSSSs.","SSSSSSSSSSSSSSSSSSS"],"CACTUS":["..GG..","..GG.G","G.GG.G","G.GGGG","GGGG..","..GG..","..GG..","..GG.."],"EGG":["....KKKK....","..KKeeeeKK..",".KeeeGGeeeK.",".KeeGGGeeeK.","KeeeeGeeeeeK","KeeeeeeeGGeK","KeGGeeeeGGeK","KeGGGeeeeefK","KeeGeeeeeeeK","KeeeeeeGGefK",".KfeeeeeefK.","..KffeeffK..","...KKKKKK..."],"SHELL":["K..K....K..K","KeKeK..KeKeK","KeeeeKKeeeeK","KfeeeeeeeefK",".KffeeeeffK.","..KKKKKKKK.."]};
+const VALLEY_PAL = {"K":"#241f2e","D":"#1F6153","G":"#2E7D6B","L":"#5aa386","H":"#9ccfb4","T":"#6e4f12","t":"#a0782e","R":"#C7472F","r":"#e8705a","B":"#3D6FB4","b":"#6f9ad6","w":"#d6e5f7","S":"#8f849f","s":"#c4bccf","P":"#8a7f99","y":"#FFD05E","g":"#bcdccb","c":"#2E7D6B","e":"#fffdf7","f":"#e5dccb"};
+const VALLEY_NIGHTPAL = {"K":"#241f2e","D":"#1a3f37","G":"#2a5e51","L":"#3f7a66","H":"#5b8f7c","T":"#4a3510","t":"#6e5420","R":"#C7472F","r":"#e8705a","B":"#3D6FB4","b":"#6f9ad6","w":"#d6e5f7","S":"#8f849f","s":"#c4bccf","P":"#8a7f99","y":"#FFD05E","g":"#bcdccb","c":"#2E7D6B","e":"#fffdf7","f":"#e5dccb"};
+const VALLEY_ITEMS = [[["CACTUS",130,74]],[["CACTUS",130,74],["FERN",46,62],["FERN",6,64],["TUFT",30,70]],[["CACTUS",136,62],["FERN",46,62],["FERN",6,64],["HORSE",72,66],["HORSE",122,70],["CYCAD",58,62],["CYCAD",92,64],["BUSH",140,86],["TUFT",30,70],["TUFT",110,82]],[["GINKGO",138,60],["CYCAD",58,62],["CYCAD",92,64],["CYCAD",2,86],["FERN",46,62],["FERN",6,64],["FERN",80,88],["HORSE",72,64],["HORSE",122,70],["HORSE",150,72],["BUSH",140,88],["BUSH",24,88],["TUFT",30,70],["TUFT",110,84]]];
+/* THE LIVING VALLEY (design-plans/48, notes 07 and 08). One 160x90 pixel grid, the same grid as the
+   24px dino sprites, drawn as an SVG string from ASCII sprites (VALLEY_ART). Water is this week,
+   green is all time, life follows; Game.valleyState decides the levels and this only draws them.
+   Nothing here is user content, so the string is safe to set as markup. */
+function vGrid(rows, x0, y0, pal) {
+  let out = ''; const W = Math.max.apply(null, rows.map(r => r.length));
+  rows.forEach((r0, j) => {
+    const row = r0.padEnd(W, '.'); let i = 0;
+    while (i < W) {
+      const ch = row[i]; if (ch === '.') { i++; continue; }
+      let k = i; while (k < W && row[k] === ch) k++;
+      out += '<rect x="' + (x0 + i) + '" y="' + (y0 + j) + '" width="' + (k - i) + '" height="1" fill="' + pal[ch] + '"/>';
+      i = k;
+    }
+  });
+  return out;
+}
+function vBackdrop(night) {
+  const [a, b, c] = night ? ['#2b2547', '#332b52', '#3b325d'] : ['#fdf1e7', '#fbe7d6', '#f8dfca'];
+  const v = night ? ['#4b416e', '#574b7c', '#4f4474'] : ['#e0d1dd', '#d3c2d2', '#eadfe6'];
+  let s = '<rect width="160" height="90" fill="' + a + '"/><rect y="34" width="160" height="12" fill="' + b + '"/><rect y="44" width="160" height="12" fill="' + c + '"/>';
+  if (night) {
+    s += '<path fill="#e9e3f5" d="M136 8h3v1h1v1h1v3h-1v1h-1v1h-3v-1h2v-1h1v-3h-1v-1h-2z"/>';
+    [[12, 6], [30, 14], [48, 4], [70, 10], [88, 3], [118, 18], [150, 12], [60, 22], [8, 26]].forEach(p => { s += '<rect x="' + p[0] + '" y="' + p[1] + '" width="1" height="1" fill="#c9c2d4"/>'; });
+  } else s += '<path fill="#F0B429" d="M134 6h4v1h1v1h1v4h-1v1h-1v1h-4v-1h-1v-1h-1v-4h1v-1h1z"/>';
+  s += '<path fill="' + v[2] + '" d="M0 56v-10h8v-2h14v2h6v3h8v7zM124 56v-6h6v-6h18v2h12v10z"/>';
+  s += '<path fill="' + v[0] + '" d="M76 56h56v-2h-3v-3h-3v-4h-3v-4h-3v-4h-2v-4h-2v-4h-2v-3h-8v3h-2v4h-2v4h-2v4h-3v4h-3v4h-3v3h-3z"/>';
+  s += '<path fill="' + v[1] + '" d="M108 56h24v-2h-3v-3h-3v-4h-3v-4h-3v-4h-2v-4h-2v-4h-2v-3h-4z"/>';
+  s += '<path fill="#C7472F" d="M98 28h8v1h-8z"/><path fill="' + (night ? '#6b6080' : '#d9cbd6') + '" d="M100 24h2v1h1v2h-1v-1h-2z"/>';
+  return s;
+}
+function vGround(green, night) {
+  let s = '<rect y="56" width="160" height="34" fill="' + (night ? '#bdb196' : '#efe6d2') + '"/><rect y="56" width="160" height="1" fill="#5b5060"/>';
+  if (green === 0) {
+    [[40, 64], [70, 72], [104, 66], [130, 78], [58, 82], [92, 84], [20, 80], [140, 68]].forEach(p => { s += '<path fill="#d9c7a3" d="M' + p[0] + ' ' + p[1] + 'h3v1h2v1h-3v-1h-2z"/>'; });
+  } else {
+    const g1 = night ? '#8f9c7e' : '#d4e6cf';
+    if (green >= 1) s += '<path fill="' + g1 + '" d="M4 57h54v3h2v4h-4v3h-6v2h-32v-2h-6v-3h-6v-3h-2z"/>';
+    if (green >= 2) s += '<path fill="' + g1 + '" d="M44 60h20v2h24v2h24v2h26v2h22v12h-8v2h-24v2h-30v-2h-28v-2h-14v-4h-10v-4h-6v-4h-6z"/>';
+    if (green >= 3) s += '<path fill="' + g1 + '" d="M0 57h160v29h-12v-2h-30v2h-40v-2h-36v2h-42z"/>';
+    [[14, 61], [30, 60], [52, 62], [66, 68], [88, 70], [112, 67], [140, 72], [120, 80], [96, 82], [20, 84]].slice(0, 3 + 3 * green)
+      .forEach(p => { s += '<rect x="' + p[0] + '" y="' + p[1] + '" width="2" height="1" fill="' + (night ? '#7d8a6c' : '#b9d6b0') + '"/>'; });
+  }
+  return s + '<rect y="86" width="160" height="4" fill="' + (night ? '#a89c82' : '#e6dac2') + '"/>';
+}
+function vWater(level, bed, night) {
+  const [b, B, w] = night ? ['#55618f', '#3b4472', '#8a94bf'] : ['#6f9ad6', '#3D6FB4', '#d6e5f7'];
+  let s = vGrid(VALLEY_ART.ROCKS, 2, 53, VALLEY_PAL);
+  if (bed) s += '<path fill="#e2d4b8" d="M50 68h30v2h24v2h26v2h30v3h-32v-2h-26v-2h-24v-2h-28z"/>';
+  if (level < 0) s += '<path fill="#d9c7a3" d="M16 60h12v2h-12zM28 61h8v1h-8z"/><path fill="#cbb791" d="M18 60h6v1h-6z"/>';
+  if (level === 0) s += '<path fill="' + b + '" d="M14 60h14v1h2v2h-2v1h-14v-1h-2v-2h2z"/><path fill="' + b + '" d="M30 62h10v1h6v1h-6v-1h-10z"/><path fill="' + B + '" d="M15 64h12v1h-12z"/><rect x="17" y="61" width="4" height="1" fill="' + w + '"/>';
+  if (level >= 1) s += '<path fill="' + b + '" d="M14 60h30v2h4v4h-4v2h-26v-2h-4z"/><path fill="' + B + '" d="M18 67h24v1h-24z"/><path fill="' + w + '" d="M20 62h6v1h-6zM34 64h5v1h-5z"/>';
+  if (level >= 2) s += '<path fill="' + b + '" d="M46 63h10v2h24v2h24v2h26v2h30v6h-32v-2h-26v-2h-24v-2h-24v-2h-8z"/><path fill="' + B + '" d="M80 70h24v1h-24zM104 72h26v1h-26zM130 76h30v1h-30z"/><path fill="' + w + '" d="M60 66h5v1h-5zM90 68h6v1h-6zM118 71h5v1h-5zM146 73h6v1h-6z"/>';
+  if (level >= 3) s += '<path fill="' + b + '" d="M44 60h12v2h24v2h24v2h26v2h30v12h-34v-2h-26v-2h-24v-2h-24v-4h-8z"/><path fill="' + w + '" d="M60 64h5v1h-5zM90 66h6v1h-6zM118 69h5v1h-5zM146 72h6v1h-6zM100 72h4v1h-4zM136 76h6v1h-6z"/>';
+  return s;
+}
+// The whole scene as one SVG string. `v` is a Game.valleyState; `egg` draws the egg by the spring
+// (before hatching) and `shell` its cracked cup (the day it hatched).
+function livingValleySvg(v, night, opts) {
+  const o = opts || {}; const pal = night ? VALLEY_NIGHTPAL : VALLEY_PAL;
+  const green = Math.max(0, Math.min(3, v.green | 0));
+  const bed = green >= 2 && v.water < 2;
+  let s = vBackdrop(night) + vGround(green, night) + vWater(v.water, bed, night);
+  VALLEY_ITEMS[green].slice().sort((a, b) => a[2] - b[2]).forEach(([n, x, y]) => { const sp = VALLEY_ART[n]; s += vGrid(sp, x, y - sp.length, pal); });
+  if (!night && v.dragonflies >= 1) s += vGrid(VALLEY_ART.DRAGON, 30, 50, pal);
+  if (!night && v.dragonflies >= 2) s += vGrid(VALLEY_ART.DRAGON, 96, 58, pal);
+  if (!night && v.pteros) s += vGrid(VALLEY_ART.PTERO, 40, 12, pal) + vGrid(VALLEY_ART.PTERO, 62, 20, pal);
+  if (green >= 2) [12, 44, 70, 98, 150].forEach(x => { s += vGrid(VALLEY_ART.TUFT, x, 86, pal); });
+  if (night) [[50, 52], [66, 58], [84, 50], [100, 60], [126, 54], [36, 46]].forEach(p => { s += '<rect x="' + p[0] + '" y="' + p[1] + '" width="1" height="1" fill="#FFD05E"/>'; });
+  if (o.egg) s += vGrid(VALLEY_ART.EGG, 26, 59, VALLEY_PAL);
+  if (o.shell) s += vGrid(VALLEY_ART.SHELL, 26, 66, VALLEY_PAL);
+  return s;
+}
+
+function LivingValleyArt({ v, egg, shell, night }) {
+  const key = [v.water, v.green, v.dragonflies, v.pteros ? 1 : 0, egg ? 1 : 0, shell ? 1 : 0].join('.');
+  const day = useMemo(() => livingValleySvg(v, false, { egg, shell }), [key]);
+  const dusk = useMemo(() => livingValleySvg(v, true, { egg, shell }), [key]);
+  return (<>
+    <svg className="lv-art lv-dusk" viewBox="0 0 160 90" preserveAspectRatio="xMidYMax slice" aria-hidden="true" dangerouslySetInnerHTML={{ __html: dusk }} />
+    {!night && <svg className="lv-art lv-day" viewBox="0 0 160 90" preserveAspectRatio="xMidYMax slice" aria-hidden="true" dangerouslySetInnerHTML={{ __html: day }} />}
+  </>);
+}
+// A neighbour in the valley (Vita at 30 days, Mort at 90): a looping idle strip placed on the same
+// 160x90 grid as the scene, so it stands where the art says it does at any width.
+function ValleyNeighbour({ species, x, y, flip }) {
+  const frames = spriteFrames('base', 'idle');
+  return (<div aria-hidden="true" className="absolute" style={{ left: (x / 160 * 100) + '%', top: ((y - 23) / 90 * 100) + '%', width: '15%', aspectRatio: '1', overflow: 'hidden', transform: flip ? 'scaleX(-1)' : null, lineHeight: 0 }}>
+    <img src={'/sprites/female/' + species + '/base/idle.png'} alt="" draggable="false" style={{ height: '100%', width: 'auto', maxWidth: 'none', imageRendering: 'pixelated', animation: 'sprite-play ' + (frames * 0.3) + 's steps(' + frames + ') infinite' }} />
+  </div>);
+}
+// Where the valley stands for this account: water from the last seven days of food logged, green
+// from every day ever logged. A diet break or a pause rests it, holding the water at its best level
+// of the last fortnight, so a skipped day while resting costs nothing.
+function valleyOf(db, today) {
+  const logged = new Set((db.log_entries || []).map(e => e.date));
+  const weekEnding = (end) => { let n = 0; for (let i = 0; i < 7; i++) if (logged.has(shiftISO(end, -i))) n++; return n; };
+  const resting = !!db.paused || (typeof dietBreakActive === 'function' && dietBreakActive(db, today));
+  let held = null;
+  if (resting) { held = 0; for (let k = 0; k < 14; k++) held = Math.max(held, weekEnding(shiftISO(today, -k))); }
+  return Game.valleyState({ daysLast7: weekEnding(today), daysTotal: logged.size, resting, heldWeek: held });
+}
 function ValleyScene({ nest, away, skin }) {
   const v = skin ? { '--terra-sky': skin.top, '--terra-haze-1': skin.bottom, '--terra-haze-2': skin.bottom,
     '--terra-pale': skin.ground, '--terra-ground': skin.ground, '--terra-ink': skin.line, '--terra-strata': skin.line, '--terra-faint': skin.line } : null;
@@ -14552,9 +14759,10 @@ function ValleyBuddy({ buddy, asleep, px = 3 }) {
    in a small scene (a ground line, two dunes, a cactus) with an emote over its head, and a wide window
    below carries a pixel tail pointing at it, its name in the pixel face, one line, and either a ▶ menu
    of answers or a blinking ▼. `sprite` is any node (BuddyAvatar, an egg); tapping it calls onSpeaker. */
-function Dialogue({ name, mood, emote = '!', sprite, onSpeaker, speakerLabel, onDismiss, children, text, className = '', scene, away, nest, skin, prop, crest }) {
+function Dialogue({ name, mood, emote = '!', sprite, onSpeaker, speakerLabel, onDismiss, children, text, className = '', scene, away, nest, skin, prop, crest, living }) {
   const hasControls = React.Children.toArray(children).filter(Boolean).length > 0;
-  const valley = scene === 'valley';
+  const lv = scene === 'living' && living;
+  const valley = scene === 'valley' || !!lv;
   const night = useNight();
   const dinoRef = useRef(null);
   // The valley owns "the buddy is on this page" (see BUDDY_SPOT): true while it is mounted, false once
@@ -14576,7 +14784,15 @@ function Dialogue({ name, mood, emote = '!', sprite, onSpeaker, speakerLabel, on
     : <span ref={dinoRef} className={valley ? 'ms-vspeaker' : 'ms-speaker'}>{sprite}</span>;
   return (
     <section className={'ms-dlg ' + className}>
-      {valley ? (
+      {lv ? (
+        <div className={'ms-valley lv-band' + (night ? ' vl-is-night' : '')} data-water={lv.v.water} data-green={lv.v.green}>
+          <LivingValleyArt v={lv.v} egg={lv.egg} shell={lv.shell} night={night} />
+          {lv.v.vita && <ValleyNeighbour species="vita" x={104} y={66} flip />}
+          {lv.v.pteros && <ValleyNeighbour species="mort" x={132} y={86} flip />}
+          {!away && React.cloneElement(speaker, { style: { left: (lv.x / 160 * 100) + '%', bottom: 'calc(' + ((90 - lv.y) / 90 * 100) + '% - 33px)' } })}
+          {emote && !away && <span className="ms-emote" aria-hidden="true" style={{ left: 'calc(' + (lv.x / 160 * 100) + '% + 22px)' }}>{emote}</span>}
+        </div>
+      ) : valley ? (
         <div className={'ms-valley' + (night ? ' vl-is-night' : '')}>
           <ValleyScene nest={nest} away={away} skin={skin} />
           {prop && <div className="absolute" style={{ left: (prop.at * 100) + '%', bottom: 33, transform: 'translateX(-50%)', opacity: 0.9, lineHeight: 0 }}><Sprite art={prop.art} colors={prop.colors} px={prop.px} /></div>}
@@ -14627,7 +14843,7 @@ function Menu({ items, className = '' }) {
 }
 /* THE BUDDY'S LINE on Today, in the dialogue pattern. Answers (choices, the primary and secondary
    buttons, the egg's hatch list) are one ▶ menu; the inline weigh-in stays the inline weigh-in. */
-function BuddyLine({ db, buddy, bp, onOpenPlay, tasks, msg, away, dueCheckin }) {
+function BuddyLine({ db, buddy, bp, onOpenPlay, tasks, msg, away, dueCheckin, onTalk, onSnap, placeholder }) {
   const asleep = bp.mood === 'asleep' || buddy.asleep;
   const mood = MOOD_META[bp.mood] || MOOD_META.content;
   const incubating = !!(db.buddy && db.buddy.hatched === false);
@@ -14640,23 +14856,132 @@ function BuddyLine({ db, buddy, bp, onOpenPlay, tasks, msg, away, dueCheckin }) 
   const items = incubating && tasks
     ? tasks.map(t => ({ key: t.k, label: t.label, done: t.done, onClick: t.done ? undefined : t.go }))
     : msg ? [].concat(
-        (msg.choices || []).map(c => c && { label: c.label, onClick: answered(c.onClick, 'nod') }),
+        (msg.choices || []).map(c => c && { label: c.label, sub: c.sub, onClick: answered(c.onClick, 'nod') }),
         msg.primary && msg.primary.onClick ? [{ label: msg.primary.label, onClick: answered(msg.primary.onClick, 'nod') }] : [],
         msg.secondary && msg.secondary.onClick ? [{ label: msg.secondary.label, onClick: answered(msg.secondary.onClick, 'shake') }] : []) : [];
-  const text = incubating ? (tasks ? '…the egg wobbles. ' + (tDone ? tDone + ' of ' + tasks.length + ' done.' : 'Log your first meal and it will start to hatch.') : '…the egg wobbles.') : msg ? msg.text : null;
+  // Design 48: with nothing due, the box still opens with a line, so the place you log is always here.
+  const text = incubating ? (tasks ? '…the egg wobbles. ' + (tDone ? tDone + ' of ' + tasks.length + ' done.' : 'Log your first meal and it will start to hatch.') : '…the egg wobbles.')
+    : msg ? msg.text : (onTalk ? 'Tell me what you ate, or ask me anything.' : null);
   if (text == null) return null;
-  const vEq = equippedCosmetics(db.buddy);
+  const v = valleyOf(db, Store.todayISO());
   return (
-    <Dialogue className="mb-6" name={who} crest={window.MPAIDPREMIUM === true && !incubating} emote={incubating ? '?' : asleep ? 'z' : '!'}
-      mood={incubating ? null : away ? 'foraging' : mood.label.toLowerCase()}
-      scene="valley" away={away} nest={!incubating} skin={vEq.scene ? sceneArt(vEq.scene) : null} prop={vEq.prop ? PROP_ART[vEq.prop] : null}
-      sprite={<ValleyBuddy buddy={db.buddy} px={3} asleep={asleep} />} onSpeaker={onOpenPlay} speakerLabel="Open Buddy and Play"
+    <Dialogue className="mb-6" name={who} crest={window.MPAIDPREMIUM === true && !incubating} emote={incubating ? '?' : asleep ? 'z' : null}
+      mood={incubating ? null : mood.label.toLowerCase()}
+      scene="living" living={{ v, x: 46, y: 71 }}
+      sprite={<ValleyBuddy buddy={db.buddy} px={3} asleep={asleep} />} onSpeaker={onOpenPlay} speakerLabel={'Open ' + who}
       onDismiss={msg && msg.dismiss && !incubating ? msg.dismiss : null} text={text}>
       {msg && !incubating && msg.meter && <div className="mt-2"><PipMeter value={msg.meter.pct} target={100} color={msg.meter.color} small overIsFine /></div>}
       {msg && !incubating && msg.weigh && <WeighInline unit={msg.weigh.unit} seedKg={msg.weigh.seedKg} onSave={answered(msg.weigh.onSave, 'nod')} />}
       {items.length > 0 && <Menu items={items} />}
+      {onTalk && <BoxInput placeholder={placeholder} onTalk={onTalk} onSnap={onSnap} />}
     </Dialogue>
   );
+}
+/* THE BOX'S FOOT (design 48). Type, talk or snap, always in the same place under Chompers' line.
+   Typing and talking open the conversation, which logs from a sentence; the camera opens the photo
+   log. The placeholder says what this tab's box can take. */
+function BoxInput({ placeholder, onTalk, onSnap }) {
+  return (<div className="ms-boxinput">
+    <button type="button" className="ms-boxtype" onClick={onTalk}>{placeholder || 'Type it, say it, or snap it'}</button>
+    <button type="button" onClick={onTalk} aria-label="Talk"><Icon.mic width="24" height="24" /></button>
+    {onSnap && <button type="button" onClick={onSnap} aria-label="Snap a photo"><Icon.photo width="24" height="24" /></button>}
+  </div>);
+}
+/* The fight, the shop and foraging left the screen in design 48. An ask from the old ladder that
+   would send you to one of them is not shown. */
+function isGameAsk(m) {
+  const acts = [m.primary && m.primary.act, m.secondary && m.secondary.act].concat((m.choices || []).map(c => c && c.act));
+  return acts.some(a => a === 'fight' || a === 'shop' || a === 'forage_send' || a === 'forage_claim') || m.kind === 'forage';
+}
+/* What you usually have in a meal slot, most likely first: the same weekday 1 to 4 weeks back, then
+   yesterday, then the days before. Each is the whole slot as it was logged, priced in kcal. */
+function mealOptions(db, date, mealId, word) {
+  const ents = db.log_entries || [];
+  const group = (d) => ents.filter(e => e.date === d && e.meal_id === mealId && !e.is_alcohol);
+  const opts = []; const seen = new Set();
+  const add = (d, sub) => {
+    const g = group(d); if (!g.length) return;
+    const key = g.map(e => (e.name || '').toLowerCase()).sort().join('|'); if (seen.has(key)) return; seen.add(key);
+    const names = g.map(e => e.name).filter(Boolean);
+    const label = names.length <= 2 ? names.join(' and ') : names.slice(0, 2).join(', ') + ' and ' + (names.length - 2) + ' more';
+    opts.push({ label, sub, kcal: Math.round(g.reduce((t, e) => t + (+((e.computed_macros || {}).kcal) || 0), 0)), entries: g });
+  };
+  const dow = DOW_FULL[new Date(date + 'T00:00:00').getDay()];
+  for (let k = 1; k <= 4 && opts.length < 1; k++) add(shiftISO(date, -7 * k), 'Your usual ' + dow + ' ' + String(word || 'meal').toLowerCase());
+  add(shiftISO(date, -1), 'Yesterday');
+  for (let k = 2; k <= 6 && opts.length < 2; k++) add(shiftISO(date, -k), DOW_FULL[new Date(shiftISO(date, -k) + 'T00:00:00').getDay()]);
+  return opts.slice(0, 2);
+}
+/* FOOD'S QUESTION (design 48, note 05). On the day you're viewing, the first meal slot still empty
+   whose time has come, with last week's version of it one tap away. Never for a future day. */
+function slotAsk(db, date, meals, today, now) {
+  if (date > today) return null;
+  const skip = (((db.profile || {}).slotAskSkip || {})[date]) || [];
+  const h = now.getHours() + now.getMinutes() / 60;
+  const ents = db.log_entries || [];
+  for (const m of meals || []) {
+    if (skip.indexOf(m.id) >= 0) continue;
+    if (ents.some(e => e.date === date && e.meal_id === m.id)) continue;
+    const w = MEAL_WINDOWS.find(x => x[0] === (m.name || '').toLowerCase());
+    if (date === today && w && h < w[1]) continue;   // not its time yet
+    const opts = mealOptions(db, date, m.id, m.name);
+    if (!opts.length) continue;
+    return { mealId: m.id, mealName: m.name, options: opts,
+      text: (m.name || 'This meal') + (date === today ? ' is empty.' : ' was left empty.') + ' The same as before?' };
+  }
+  return null;
+}
+/* THE BOX ON A TAB (design 48, note 05): who, one line, the answers with the likely one first and
+   priced, then the type, talk or snap row. Home's box stands in the valley; a tab's sits under its
+   hero with a small Chompers beside the name. */
+function TabBox({ db, text, items, placeholder, onTalk, onSnap, children }) {
+  const buddy = db.buddy || {};
+  const name = buddy.hatched === false ? 'Your egg' : (buddy.name || 'Chompers');
+  if (!text && !(items && items.length) && !children && !onTalk) return null;   // nothing to say, nowhere to type
+  return (<section className="ms-dlg ms-tabbox mb-5">
+    <div className="ms-dbox">
+      <div className="flex items-center gap-2 mb-1.5 min-h-[18px]">
+        <span className="shrink-0" style={{ lineHeight: 0 }} aria-hidden="true"><BuddyAvatar buddy={buddy} px={1.1} /></span>
+        <span className="num text-[13px]" style={{ color: 'var(--link)' }}>{name}</span>
+      </div>
+      {text && <div data-voice data-buddy className="text-[15px] leading-snug">{text}</div>}
+      {items && <Menu items={items} />}
+      {children}
+      {onTalk && <BoxInput placeholder={placeholder} onTalk={onTalk} onSnap={onSnap} />}
+    </div>
+  </section>);
+}
+/* THE MEAL THAT'S DUE (design 48, note 04). At a usual mealtime with that slot still empty today,
+   Chompers asks one question, and the likely answer is one tap: what you had in that slot on this
+   weekday recently, then what you had yesterday. Each answer is priced in kcal. "Not yet" is a full
+   answer and the question does not come back for that meal today. Mealtimes are breakfast 06:00 to
+   10:30, lunch 11:30 to 14:30 and dinner 17:30 to 21:00. */
+const MEAL_WINDOWS = [['breakfast', 6, 10.5], ['lunch', 11.5, 14.5], ['dinner', 17.5, 21]];
+function mealAsk(db, today, now) {
+  const h = now.getHours() + now.getMinutes() / 60;
+  const w = MEAL_WINDOWS.find(x => h >= x[1] && h < x[2]); if (!w) return null;
+  const meal = (db.meals || []).find(x => (x.name || '').toLowerCase() === w[0]); if (!meal) return null;
+  const ents = db.log_entries || [];
+  if (ents.some(e => e.date === today && e.meal_id === meal.id)) return null;
+  if ((((db.profile || {}).mealAskSkip || {})[today] || []).indexOf(meal.id) >= 0) return null;
+  const opts = mealOptions(db, today, meal.id, w[0]);
+  const nm = w[0].charAt(0).toUpperCase() + w[0].slice(1);
+  return {
+    kind: 'meal', mealId: meal.id, mealName: nm, options: opts.slice(0, 2),
+    text: opts.length ? nm + ' time. What did you have?' : nm + ' time. What did you have? Tell me below, or snap it.',
+    choices: opts.slice(0, 2).map((o, i) => ({ label: o.label, sub: o.kcal.toLocaleString('en-GB') + ' kcal', act: 'meal_' + i })),
+    secondary: { label: 'Not yet', act: 'meal_skip' },
+  };
+}
+/* Your valley, as one row of Today (design 48): how much water this week, which day of logging it
+   is, and the way into Chompers' profile and its field notes. It replaces the old streak. */
+function ValleyRow({ db, today, onOpen }) {
+  const v = valleyOf(db, today);
+  if (!v.total) return null;
+  const sub = (v.water >= 0 ? v.waterName.charAt(0).toUpperCase() + v.waterName.slice(1) + ' running' : 'The spring is dry')
+    + (v.resting ? ' · resting' : '') + (v.nextGreen ? ' · ' + (v.nextGreen === 7 ? 'ferns' : v.nextGreen === 30 ? 'cycads' : 'a grove') + ' at day ' + v.nextGreen : '');
+  return <Row icon={<Icon.plant width="24" />} title={'Your valley · day ' + v.total} sub={sub} fig={v.week} unit="of 7 days"
+    onClick={onOpen} openLabel="Open your valley" />;
 }
 /* The next training session in one line, for Today's Training row. Null with no running block. */
 function trainNextSummary(db) {
@@ -14769,8 +15094,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
     if (!(db.log_entries || []).some(e => e.date === today)) return;
     if ((db.amber_ledger || []).some(e => e.id === key)) return;
     update(d => { d.amber_ledger = d.amber_ledger || []; if (d.amber_ledger.some(e => e.id === key)) return; d.amber_ledger.push({ id: key, date: today, delta: Game.AMBER_REWARDS.dailyLog, reason: 'Logged today' }); });
-    buddyReact('cheer');
-    if (showToast) showToast(((db.buddy && db.buddy.name) || 'Your buddy') + ' found ' + Game.AMBER_REWARDS.dailyLog + ' Amber for today’s log', 'Shop', () => onOpenPlay && onOpenPlay());
+    buddyReact('cheer');   // design 48: Amber is off the screen, so the first log of the day is cheered, not paid
   }, [db.log_entries, today]);
   /* THE ARRIVAL. Once a day, the buddy notices you turning up, and what it does depends on when you
      came and how you slept: a stretch first thing, a yawn after a bad night, a wave the rest of the
@@ -14844,7 +15168,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
       d.amber_ledger.push({ id: key, date: today, delta: comeback.amber, reason: 'Welcome back' });
       d.buddy = d.buddy || { stage: 0 }; d.buddy.wokeISO = today;
     });
-    if (showToast) showToast(((db.buddy && db.buddy.name) || 'Your buddy') + ' woke up the moment you came back · +' + comeback.amber + ' Amber', 'Shop', () => onOpenPlay && onOpenPlay());
+    if (showToast) showToast(((db.buddy && db.buddy.name) || 'Your buddy') + ' woke up the moment you came back.');
   }, [comeback && comeback.lapsedDays, today]);
   const freezeAvail = freezeReady(frozenSet, today);
   const newFrozenKey = streakInfo.newFrozen.join(',');
@@ -14856,7 +15180,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
     // Say it out loud. The freeze has always rescued the streak silently, which meant the single most
     // forgiving thing the app does was the one thing nobody knew about. A rescue nobody notices is
     // not a reward. Only fires for a date not already forgiven, so a re-render cannot re-announce it.
-    if (fresh.length && showToast) showToast('Streak freeze used · your ' + streak + '-day streak is safe');
+    void fresh;   // design 48: the streak is off the screen, so a freeze is no longer announced
   }, [newFrozenKey]);
   // Per-user catch seeding: mint a stable random salt once, so daily rolls differ between users.
   useEffect(() => {
@@ -14869,7 +15193,9 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
   const buddyHw = (db.buddy && db.buddy.stage) || 0;
   // `cameBackToday` keeps it awake for the rest of the comeback day, including the renders after the
   // grant lands, so the wake does not flicker back to a nap while the streak is still only 1.
-  const buddy = Game.buddyView(buddyHw, streak, !!comeback || cameBackToday);
+  // Design 48: growth follows total active days and never shrinks or naps after a gap.
+  const activeTotal = activeSet.size;
+  const buddy = Game.growthView(buddyHw, activeTotal);
   const buddyLvl = useMemo(() => buddyLevel(db), [db.log_entries]);
   const bp = buddyProfile(db, streak, buddy, buddyLvl);
   // Hatch trigger: a brand-new account's egg hatches once the core onboarding STAPLES are done - the
@@ -14922,7 +15248,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
       d.records = d.records || { longestStreak: 0 };
       if (streak > (d.records.longestStreak || 0)) d.records.longestStreak = streak;
     });
-  }, [streak]);
+  }, [streak, activeTotal]);
   // Seed the buddy's identity once: hatch date, personality, and the species it's raised from.
   // Additive and idempotent, so returning accounts get an individual without losing anything.
   useEffect(() => {
@@ -15038,8 +15364,13 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
       const f = Insight.pick(insightInput(db, today), { today });
       return f ? insightMessage(f, isPremium) : null;
     })() : null;
-    const m = dq && dq.has('rest') ? { kind: 'say', text: buddyRest(db, today, streak, buddy.asleep) }
-      : demoInsight || demoForage || buddyLine(db, today, streak, buddy.asleep);
+    let m0 = dq && dq.has('rest') ? { kind: 'say', text: buddyRest(db, today, streak, buddy.asleep) }
+      : demoInsight || buddyLine(db, today, streak, buddy.asleep);
+    // Design 48: the fight, the shop and foraging are off the screen, so their asks never lead.
+    if (m0 && isGameAsk(m0)) m0 = null;
+    // The meal that's due outranks everything but a weigh-in or the check-in: it is the habit.
+    const meal = mealAsk(db, today, new Date());
+    const m = meal && !(m0 && (m0.weigh || m0.kind === 'checkin')) ? meal : m0;
     if (!m) return null;
     const ackLesson = key => update(d => { d.profile = d.profile || {}; const ls = d.profile.lessonState || { seen: [], lastAck: null }; if ((ls.seen || []).indexOf(key) < 0) ls.seen = (ls.seen || []).concat([key]); ls.lastAck = today; d.profile.lessonState = ls; });
     const ackRead = () => update(d => { d.profile = d.profile || {}; d.profile.readAckDate = today; });
@@ -15092,6 +15423,17 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
         // The weekly weigh day, picked from the buddy's day row. Storing it is what lets the ask
         // arrive on the right morning instead of every morning.
         : a.indexOf('weighday_') === 0 ? () => { const dayIdx = +a.slice(9); update(d => { d.profile = d.profile || {}; d.profile.weighDay = dayIdx; }); showToast && showToast('Weigh-in day set to ' + DOW_FULL[dayIdx] + '. I’ll ask that morning, and you can change it in Settings, Check-ins & weigh-ins.'); }
+        : a === 'meal_skip' ? () => update(d => { d.profile = d.profile || {}; d.profile.mealAskSkip = Object.assign({}, d.profile.mealAskSkip, { [today]: (((d.profile.mealAskSkip || {})[today]) || []).concat([m.mealId]) }); })
+        : a.indexOf('meal_') === 0 ? () => {
+            const opt = m.options[+a.slice(5)]; if (!opt) return;
+            const ids = opt.entries.map(() => Store.uid());
+            update(d => { d.log_entries = d.log_entries || []; opt.entries.forEach((e, i) => d.log_entries.push(E.copyableEntry(e, { id: ids[i], date: today, meal_id: m.mealId, sort_order: d.log_entries.length }))); });
+            buddyReact('eat');
+            const v = valleyOf(Object.assign({}, db, { log_entries: (db.log_entries || []).concat([{ date: today }]) }), today);
+            const first = !(db.log_entries || []).some(e => e.date === today);
+            showToast && showToast((first ? 'Logged. ' + (v.water >= 0 ? 'That\u2019s ' + v.week + (v.week === 1 ? ' day' : ' days') + ' this week, so ' + v.waterName + ' runs.' : '') : 'Logged ' + m.mealName.toLowerCase() + ', ' + opt.kcal + ' kcal.').trim(),
+              'Undo', () => update(d => { d.log_entries = (d.log_entries || []).filter(e => ids.indexOf(e.id) < 0); }));
+          }
         : a === 'log' ? () => onQuickAdd(false)
         : a === 'cook' ? () => { snoozeKey(btn.key); setView('recipes'); }
         : a === 'cook_fridge' ? () => { snoozeKey(btn.key); onOpenFridge(); }
@@ -15117,7 +15459,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
         : a === 'insight_train' ? () => { ackInsight(); setView('train'); }
         : a === 'insight_checkin' ? () => { ackInsight(); onCheckIn(); }
         : null;
-      return { label: btn.label, onClick };
+      return { label: btn.label, sub: btn.sub, onClick };
     };
     // Dismissing (×) a raised item. The weekly recap is acked for the week; everything else snoozes by
     // its key for its cooldown.
@@ -15196,7 +15538,8 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
           plan: <TodayHero et={et} tot={tot} entries={entriesOn(db, Store.todayISO())} onLog={() => onQuickAdd(false)} onDetails={() => setDetailOpen(true)} footer={<>{phaseRow}{adjRow}{doneRow}</>} />,
           buddy: (<>
             <BuddyLine db={db} buddy={buddy} bp={bp} onOpenPlay={onOpenPlay} tasks={eggIncubating ? hatchTasks : null} msg={msg}
-              away={forageNow.status === 'away'} dueCheckin={due && !msgChecksIn} />
+              away={false} dueCheckin={due && !msgChecksIn}
+              onTalk={onTalk} onSnap={() => onQuickAdd({ scan: true })} />
             {/* ONE THING ASKING. The first of these that applies is the only one drawn, as a row. The
                 quieter ones wait while the buddy is already asking something of its own. */}
             <PromptSlot candidates={[
@@ -15215,8 +15558,8 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
               { when: !msgControls && !isPremium && !saleOn() && !!(premWeek && premWeek.offerEnds) && !nudgeDismissed(db, premWeek.winback ? 'offer_winback' : 'offer_end'),
                 render: () => <PremiumNudge compact db={db} update={update} reason="offer" trackKey={premWeek.winback ? 'offer_winback' : 'offer_end'}
                   headline={(premWeek.winback ? 'Welcome back: ' : '') + 'Premium for ' + OFFER_PRICE_LABEL} sub={'Your first-year price · ' + countdownLabel(premWeek.offerEnds) + ' left'} action="See offer" /> },
-              { when: !msgControls && !isPremium && Math.max(0, FREE_AI_MONTHLY - (aiCalls || 0)) <= 3 && !nudgeDismissed(db, 'dash_ai_low'),
-                render: () => { const freeLeft = Math.max(0, FREE_AI_MONTHLY - (aiCalls || 0)); return <PremiumNudge compact db={db} update={update} reason="free_limit" trackKey="dash_ai_low"
+              { when: !msgControls && !isPremium && Math.max(0, FREE_AI_DAILY - (aiCalls || 0)) === 0 && !nudgeDismissed(db, 'dash_ai_low'),
+                render: () => { const freeLeft = Math.max(0, FREE_AI_DAILY - (aiCalls || 0)); return <PremiumNudge compact db={db} update={update} reason="free_limit" trackKey="dash_ai_low"
                   headline={freeLeft > 0 ? (freeLeft + ' AI log' + (freeLeft === 1 ? '' : 's') + ' left this month') : "You've used your free AI logs"} />; } },
               // Hidden while the egg incubates, so the first week stays about hatching.
               { when: !msgControls && !isPremium && !eggIncubating && !nudgeDismissed(db, 'today_top'),
@@ -15224,6 +15567,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
             ]} />
           </>),
           recovery: (<Section menu title="Today">
+            <ValleyRow db={db} today={today} onOpen={onOpenPlay} />
             <Row icon={<Icon.dumbbell width="24" />} title="Training" onClick={() => setView('train')}
               sub={!tn ? 'Set up a training block' : tn.done ? tn.name + ' is finished' : tn.weekDone ? 'This week is done' : (tn.live ? 'In progress · ' : '') + tn.session + (tn.day ? ' · ' + tn.day : '')}
               fig={tn && tn.left ? tn.left : null} unit={tn && tn.left ? 'left' : null}
@@ -15380,7 +15724,7 @@ function fmtDayWord(iso, from) {
   if (iso > shiftISO(from, -7)) return new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long' });
   return fmtShortDay(iso);
 }
-function FoodLog({ db, update, openLog, showToast, onSwitch }) {
+function FoodLog({ db, update, openLog, showToast, onSwitch, onTalk }) {
   const today = Store.todayISO();
   const [date, setDate] = useState(today);
   const [menu, setMenu] = useState(null);
@@ -15816,6 +16160,23 @@ function FoodLog({ db, update, openLog, showToast, onSwitch }) {
         </div>;
       })()}
 
+      {(() => {
+        /* Chompers' box on Food (design 48, note 05): the first empty slot whose time has come, with
+           what you usually have there one tap away and priced. "Not today" is a full answer. */
+        const ask = slotAsk(db, date, meals, today, new Date());
+        const fill = (opt) => {
+          const ids = opt.entries.map(() => Store.uid());
+          update(d => { d.log_entries = d.log_entries || []; opt.entries.forEach((e, k) => d.log_entries.push(E.copyableEntry(e, { id: ids[k], date, meal_id: ask.mealId, sort_order: d.log_entries.length }))); });
+          buddyReact('eat');
+          showToast && showToast('Logged ' + String(ask.mealName).toLowerCase() + ', ' + opt.kcal.toLocaleString('en-GB') + ' kcal.', 'Undo',
+            () => update(d => { d.log_entries = (d.log_entries || []).filter(e => ids.indexOf(e.id) < 0); }));
+        };
+        const items = ask ? ask.options.map((o, k) => ({ key: 'o' + k, label: o.label, sub: o.kcal.toLocaleString('en-GB') + ' kcal', onClick: () => fill(o) }))
+          .concat([{ key: 'skip', label: 'Not today', onClick: () => update(d => { d.profile = d.profile || {}; d.profile.slotAskSkip = Object.assign({}, d.profile.slotAskSkip, { [date]: (((d.profile.slotAskSkip || {})[date]) || []).concat([ask.mealId]) }); }) }]) : null;
+        return <TabBox db={db} text={ask ? ask.text : null} items={items}
+          placeholder="Add food, or fix a line by saying it"
+          onTalk={onTalk} onSnap={() => openLog({ date, mealId: (ask && ask.mealId) || meals[0].id, scan: true })} />;
+      })()}
       </div>
 
       <div className="min-w-0">
@@ -16614,23 +16975,23 @@ function suggestMealId(db, meals, now) {
    a row's name opens the amount screen. Every route the four tabs had is still here:
      search · barcode (in the field) · Quick add (plus the per-100 g manual form) · Estimate (describe,
      photo, a label scan or a menu link) · Drink (recents and new). */
-/* THE AI ALLOWANCE, as a meter (PREMIUM_GROWTH_PLAN.md §3). A free account gets FREE_AI_MONTHLY
-   snaps, scans and descriptions a month, and until now nobody saw the count until they hit the wall.
+/* THE AI ALLOWANCE, as a meter (PREMIUM_GROWTH_PLAN.md §3). A free account gets FREE_AI_DAILY
+   snaps, scans and descriptions a day, and until now nobody saw the count until they hit the wall.
    Drawn in the game's own instrument: one pip per log, lit for what is left, so "3 left" is a picture
    before it is a sentence. Amber from 3 down, because that is when the choice is real. At 0 the two
    ways forward sit side by side, and one of them is free: inviting a friend gives you both 5 more. */
 function AiAllowance({ used, bonus, onUpgrade, onInvite }) {
-  const left = Math.max(0, FREE_AI_MONTHLY - (used || 0));
-  const low = left <= 3, empty = left === 0;
+  const left = Math.max(0, FREE_AI_DAILY - (used || 0));
+  const low = left <= 1, empty = left === 0;
   return (
     <div className="mb-3 pt-1 pb-2.5" style={{ borderBottom: '1px solid var(--hairline)' }}>
       <div className="flex items-baseline justify-between gap-2 mb-2">
-        <span className="text-[13px]" style={{ fontWeight: 600 }}>{empty ? 'No free AI logs left' : 'Free AI logs'}</span>
+        <span className="text-[13px]" style={{ fontWeight: 600 }}>{empty ? 'No free AI reads left today' : 'Free AI reads today'}</span>
         <span className="text-[12px] tnum" style={{ color: low ? 'var(--warn-ink)' : 'var(--muted)' }}>
-          <span className="num text-[14px]">{left}</span> of {FREE_AI_MONTHLY} left{bonus > 0 ? ' + ' + bonus + ' bonus' : ''} · resets on the 1st
+          <span className="num text-[14px]">{left}</span> of {FREE_AI_DAILY} left{bonus > 0 ? ' + ' + bonus + ' bonus' : ''} · back tomorrow
         </span>
       </div>
-      <PipMeter value={left} target={FREE_AI_MONTHLY} cells={FREE_AI_MONTHLY} scale={1} color={low ? 'var(--warn)' : 'var(--link)'} small />
+      <PipMeter value={left} target={FREE_AI_DAILY} cells={FREE_AI_DAILY} scale={1} color={low ? 'var(--warn)' : 'var(--link)'} small />
       <div className="flex items-center gap-5 mt-1">
         <button onClick={onUpgrade} className="text-[13px]" style={{ color: 'var(--link)', fontWeight: 700, minHeight: 40 }}>Go unlimited</button>
         {low && onInvite && <button onClick={onInvite} className="text-[13px]" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 40 }}>Invite a friend for 5 more</button>}
@@ -16664,7 +17025,7 @@ function LogSheet({ db, update, meals, target, onAdd, onAddMeal, onAddItems, onC
   const left = day ? { kcal: Math.round(day.target.kcal - day.rest.kcal), protein: Math.round(day.target.protein - day.rest.protein), carbs: Math.round(day.target.carbs - day.rest.carbs), fat: Math.round(day.target.fat - day.rest.fat), fiber: Math.round(day.target.fiber - day.rest.fiber) } : null;
   const addedTotal = added.reduce((t, x) => ({ kcal: t.kcal + (+x.macros.kcal || 0), protein: t.protein + (+x.macros.protein || 0), carbs: t.carbs + (+x.macros.carbs || 0), fat: t.fat + (+x.macros.fat || 0), fiber: t.fiber + (+x.macros.fiber || 0) }), { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 });
   const aiNote = !isPremium && (mode === 'scan' || mode === 'label' || mode === 'describe') && (() => {
-    const n = Math.max(0, FREE_AI_MONTHLY - (aiCalls || 0));
+    const n = Math.max(0, FREE_AI_DAILY - (aiCalls || 0));
     return <AiAllowance used={aiCalls} bonus={window.MBONUSAI || 0}
       onUpgrade={() => { try { window.MPAYWALL && window.MPAYWALL({ type: n > 0 ? 'ai' : 'free_limit' }); } catch (_) {} }}
       onInvite={window.MINVITE ? () => { try { window.MINVITE('log_sheet'); } catch (_) {} } : null} />;
@@ -18475,7 +18836,7 @@ function GoalCard({ active, onClick, title, sub, glyph }) {
   );
 }
 
-function Goals({ db, update, showToast, onCheckIn, onWeigh, onOpenSetting, onBack, backLabel }) {
+function Goals({ db, update, showToast, onCheckIn, onWeigh, onOpenSetting, onBack, backLabel, onTalk }) {
   const p = db.profile; const unit = p.weight_unit;
   const base = currentTargets(db);
   const today = Store.todayISO();
@@ -18512,6 +18873,17 @@ function Goals({ db, update, showToast, onCheckIn, onWeigh, onOpenSetting, onBac
 
       {/* THE ANSWER AND THE EVIDENCE, in one hero. */}
       <ProgressHero db={db} />
+      {/* CHOMPERS' BOX ON PROGRESS (design 48, note 05): the check-in as a question when it is due,
+          else this morning's weigh-in, else just the type, talk or snap row. */}
+      {(() => {
+        const ciDue = !db.paused && base && st.due;
+        const weighAsk = !ciDue && !todays && onWeigh && new Date().getHours() < 12;
+        const text = ciDue ? 'Your week is in. Check in and I\u2019ll read the trend and tune your plan.'
+          : weighAsk ? 'Weigh in this morning? It feeds the trend, not the verdict.' : null;
+        const items = ciDue ? [{ key: 'ci', label: 'Check in now', sub: 'about a minute', onClick: onCheckIn }]
+          : weighAsk ? [{ key: 'w', label: 'Weigh in', onClick: onWeigh }] : null;
+        return <TabBox db={db} text={text} items={items} placeholder="Ask how it's going" onTalk={onTalk} />;
+      })()}
       <IntakeChart db={db} />
 
       {/* WHAT THE PLAN IS SET TO, on the page that says how it is going. Each row opens the same
@@ -20824,7 +21196,7 @@ function PremiumHero({ onUpgrade, freeLeft }) {
     <Hero className="mb-6 p-4">
       <div className="flex items-center gap-2 mb-1" style={{ color: 'var(--link)' }}><Icon.star width="24" height="24" />
         <h2 className="text-[20px] font-bold" style={{ color: 'var(--text)' }}>Macrosaurus Premium</h2></div>
-      <div className="text-[13px] mb-3" style={{ color: 'var(--muted)' }}>{freeLeft + ' of ' + FREE_AI_MONTHLY + ' free AI logs left this month'}</div>
+      <div className="text-[13px] mb-3" style={{ color: 'var(--muted)' }}>{freeLeft + ' of ' + FREE_AI_DAILY + ' free AI reads left today'}</div>
       {sale && <div className="mb-3 px-3 py-2" style={{ background: 'var(--sunk)' }}>
         <div className="text-[15px] font-semibold">Black Friday: your first year for {SALE_PRICE_LABEL}</div>
         <div className="text-[13px]" style={{ color: 'var(--muted)' }}>Usually {PRICE_ANNUAL_LABEL}. Ends in <span className="num">{saleLeft()}</span></div>
@@ -20848,7 +21220,7 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
   const [invite, setInvite] = useState(false);
   const daysLeft = (iso) => { if (!iso) return ''; const d = Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000); return d > 0 ? d + ' day' + (d === 1 ? '' : 's') + ' left' : 'ends soon'; };
   const fmtDate = (iso) => { try { return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); } catch (_) { return ''; } };
-  const freeLeft = Math.max(0, FREE_AI_MONTHLY - (aiCalls || 0));
+  const freeLeft = Math.max(0, FREE_AI_DAILY - (aiCalls || 0));
   const [guide, setGuide] = useState(false);
   const [delOpen, setDelOpen] = useState(false); const [delText, setDelText] = useState(''); const [delBusy, setDelBusy] = useState(false); const [delErr, setDelErr] = useState('');
   const [legal, setLegal] = useState(null);
@@ -20888,7 +21260,7 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
   const planLine = weekOnly ? 'Premium week \u00b7 ' + week.daysLeft + (week.daysLeft === 1 ? ' day' : ' days') + ' left'
     : isPremium
     ? (sub && sub.status === 'trialing' ? 'Free trial \u00b7 ' + daysLeft(sub.trial_end) : 'Premium' + (sub && sub.cancel_at_period_end ? ' \u00b7 ends at the period end' : sub && sub.current_period_end ? ' \u00b7 renews ' + fmtDate(sub.current_period_end) : ''))
-    : 'Free \u00b7 ' + freeLeft + ' of ' + FREE_AI_MONTHLY + ' AI logs left this month';
+    : 'Free \u00b7 ' + freeLeft + ' of ' + FREE_AI_DAILY + ' AI reads left today';
   // ACCOUNT, one level down from You (35-reset): who you are signed in as, Premium, your data, help,
   // the legal pages and the danger zone. It used to be a second tab of the same page.
   SCREENS.account = () => <SubScreen title="Account" onBack={() => setScreen(null)} backLabel="You">
@@ -20904,7 +21276,7 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
             sub={sub && sub.cancel_at_period_end ? 'Cancels at the end of the current period' : sub && sub.current_period_end ? 'Renews ' + fmtDate(sub.current_period_end) : 'Unlimited AI logging and body-fat scans'}
             value="Manage" onClick={onManage} />
         : <>
-          <Row icon={<Icon.star width="24" />} title="AI logs" sub={freeLeft + ' of ' + FREE_AI_MONTHLY + ' left this month' + (rewards && rewards.bonus_ai_remaining > 0 ? ', plus ' + rewards.bonus_ai_remaining + ' bonus' : '') + ', resetting on the 1st'} />
+          <Row icon={<Icon.star width="24" />} title="AI reads" sub={freeLeft + ' of ' + FREE_AI_DAILY + ' left today' + (rewards && rewards.bonus_ai_remaining > 0 ? ', plus ' + rewards.bonus_ai_remaining + ' bonus' : '') + '. Your own foods always log free.'} />
           <div className="py-3"><Btn kind="accent" className="w-full" onClick={() => onUpgrade('account')}>Try Premium free for 7 days</Btn></div>
         </>}
       <MenuRow icon={<Icon.share width="24" />} label="Invite friends" desc={'You and a friend each get 5 free AI logs and a rare dino' + (rewards && rewards.referrals_count ? ' \u00b7 ' + rewards.referrals_count + ' joined so far' : '')} onClick={() => setInvite(true)} />
@@ -22342,7 +22714,7 @@ function Sidebar({ view, setView, onAdd, onOpenPlay, onPremium, week }) {
   const tabs = NAV_ITEMS.filter(([k]) => k !== 'more');
   return (
     <div className="hidden lg:flex fixed left-0 top-0 bottom-0 w-56 flex-col bg-[#0F0F12] border-r-[3px] border-[var(--hairline)] p-4 z-40">
-      <button onClick={onOpenPlay} aria-label="Open Play" className="px-1 py-3 mb-3 text-left"><div className="flex items-center gap-2.5"><PixelEgg size={22} color="var(--good)" /><span className="pf text-[13px]">MACROSAURUS</span></div><div className="flex gap-1 mt-2 ml-8">{[PRO, CARB, FAT, 'var(--accent)'].map((c, i) => <span key={i} className="w-2.5 h-2.5" style={{ background: c }} />)}</div></button>
+      <button onClick={onOpenPlay} aria-label="Open your buddy" className="px-1 py-3 mb-3 text-left"><div className="flex items-center gap-2.5"><PixelEgg size={22} color="var(--good)" /><span className="pf text-[13px]">MACROSAURUS</span></div><div className="flex gap-1 mt-2 ml-8">{[PRO, CARB, FAT, 'var(--accent)'].map((c, i) => <span key={i} className="w-2.5 h-2.5" style={{ background: c }} />)}</div></button>
       <button onClick={onAdd} className="pixel-btn flex items-center justify-center gap-2 bg-white text-black py-3 font-bold mb-4"><Icon.plus width="24" height="24" /> Log food</button>
       <div className="flex flex-col gap-2">{tabs.map(([k, l, Ic]) => <button key={k} onClick={() => setView(k)} className={`pixel-box flex items-center gap-3 px-3 py-2.5 text-sm ${navActive(view, k) ? 'bg-white text-black font-bold' : 'bg-[#1E1E22] text-[var(--muted)]'}`}><Ic width="24" height="24" /> {l}</button>)}
         <button onClick={onOpenPlay} className="pixel-box flex items-center gap-3 px-3 py-2.5 text-sm bg-[#1E1E22] text-[var(--muted)]"><PixelEgg size={20} color="var(--good)" /> PLAY</button>
@@ -22481,7 +22853,7 @@ function BarBuddy({ buddy, phase, away, onOpenPlay }) {
     return cleanup;
   }, [inBar, away, decision.mode, queue[0], rest && rest.endsAt, rest && rest.seconds]);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
-  const label = egg ? 'Your egg. Open Play' : name + '. Open Play';
+  const label = egg ? 'Your egg. Open its profile' : name + '. Open profile';
   const sp = egg ? { palette: s.palette, anim: 'move' } : resolveSprite(s.palette, s.species, pose.anim);
   const jumpSp = egg ? null : resolveSprite(s.palette, s.species, 'jump');
   return (
@@ -22491,7 +22863,7 @@ function BarBuddy({ buddy, phase, away, onOpenPlay }) {
       </button>}
       {!egg && phase === 'toBar' && <div className="ms-rise" aria-hidden="true"><SpriteSheet palette={jumpSp.palette} species={s.species} group="base" anim={jumpSp.anim} px={2} fps={9} /></div>}
       {!egg && phase === 'toScene' && <div className="ms-drop" aria-hidden="true"><SpriteSheet palette={jumpSp.palette} species={s.species} group="base" anim={jumpSp.anim} px={2} fps={9} /></div>}
-      {inBar && away && <button onClick={onOpenPlay} aria-label={name + ' is out foraging. Open Play'} className="ms-prints-btn">
+      {inBar && away && <button onClick={onOpenPlay} aria-label={name + ' is out foraging. Open profile'} className="ms-prints-btn">
         <svg className="vl-prints" viewBox="0 0 60 6" preserveAspectRatio="none" aria-hidden="true" style={{ position: 'absolute', left: 10, bottom: 6, width: 'calc(100% - 20px)', height: 18, shapeRendering: 'crispEdges' }}><path fill="var(--header-text)" d="M0 3h2v2h-2zM10 1h2v2h-2zM20 3h2v2h-2zM30 1h2v2h-2zM40 3h2v2h-2zM50 1h2v2h-2z" /></svg>
       </button>}
       {inBar && !away && <>
@@ -24060,8 +24432,8 @@ const PREMIUM_PERKS = [
 function paywallCopy(reason, feature) {
   const k = feature || reason;
   const C = {
-    free_limit: ["You've used your free AI logs", `That's your ${FREE_AI_MONTHLY} free AI logs for this month. Premium makes AI logging unlimited.`],
-    ai: ['Snap, scan and describe without counting', `Free gets ${FREE_AI_MONTHLY} AI logs a month. Premium takes the limit away, along with everything in the table below.`],
+    free_limit: ["That's today's free AI reads", `That's your ${FREE_AI_DAILY} free AI reads for today. Your own foods still log free, and Premium makes AI unlimited.`],
+    ai: ['Snap, scan and describe without counting', `Free gets ${FREE_AI_DAILY} AI reads a day. Premium takes the limit away, along with everything in the table below.`],
     week_ending: ['Keep Premium after this week', 'Everything you have unlocked this week stays unlocked. Choose a plan and nothing changes.'],
     offer: ['Keep Premium', 'Everything in the table below, for good.'],
     patron: ['A new aura every month', 'Premium supporters claim a new Patron aura on the 1st of every month, and a ★ on their buddy\'s name. Every one is yours to keep.'],
@@ -24085,7 +24457,7 @@ function paywallCopy(reason, feature) {
    point at it, so the row for whatever you just tapped is the one with the ▶ cursor. Free's column
    says what you have now in words where a tick would lie ("10 a month" is not "no"). */
 const PREMIUM_COMPARE = [
-  { t: 'AI logging: snap, scan or describe', free: FREE_AI_MONTHLY + ' a month', prem: 'Unlimited', keys: ['free_limit', 'manual', 'ai', 'sale'] },
+  { t: 'AI logging: snap, scan or describe', free: FREE_AI_DAILY + ' a day', prem: 'Unlimited', keys: ['free_limit', 'manual', 'ai', 'sale'] },
   { t: 'Training coach and block reviews', free: null, prem: true, keys: ['blockreview', 'coverage', 'training', 'block_review', 'coverage_advice', 'block_tweak', 'workout_import'] },
   { t: 'Plan your week in a sentence', free: null, prem: true, keys: ['weekplan'] },
   { t: 'Community recipes and fridge match', free: 'Your own', prem: 'All of them', keys: ['discover', 'fridge'] },
@@ -24316,7 +24688,7 @@ function PremiumRecapSheet({ week, db, buddy, buddyLabel, onClose, onKeep }) {
         ))}
       </Section>}
       <Section title="What changes now">
-        <div className="ms-row"><span className="min-w-0 flex-1"><span className="ms-row-t">AI logging</span><span className="ms-row-d">Back to {FREE_AI_MONTHLY} a month</span></span></div>
+        <div className="ms-row"><span className="min-w-0 flex-1"><span className="ms-row-t">AI logging</span><span className="ms-row-d">Back to {FREE_AI_DAILY} a day</span></span></div>
         <div className="ms-row"><span className="min-w-0 flex-1"><span className="ms-row-t">Training coach and week plans</span><span className="ms-row-d" style={{ whiteSpace: 'normal' }}>Locked again, but any you didn't try still get one free go</span></span></div>
         <div className="ms-row"><span className="min-w-0 flex-1"><span className="ms-row-t">Everything you logged</span><span className="ms-row-d">Stays yours, on Free or Premium</span></span></div>
       </Section>
@@ -24385,7 +24757,7 @@ function App() {
   const [authMode, setAuthMode] = useState(null);  // signed out: null = first-run Onboarding (or log in, on a device that has had an account)
   const [onboardOfferAt, setOnboardOfferAt] = useState(null); // onboarding_offers.opened_at: the 48 hours offered at the end of onboarding
   const [tastes, setTastes] = useState([]);       // features whose one free taste is used up
-  const [aiCalls, setAiCalls] = useState(0);      // AI actions used this month (for the free-tier meter)
+  const [aiCalls, setAiCalls] = useState(0);      // free AI reads used today (for the free-tier meter)
   const [paywall, setPaywall] = useState(null);   // { reason, feature } when the upsell sheet is open
   // Opening Premium on purpose (not because a locked feature was tapped). `source` says WHICH door,
   // so PostHog can show which placements earn their keep: paywall_view { reason: 'manual', source }.
@@ -24481,7 +24853,7 @@ function App() {
     if (DEMO) { setSub(null); setAiCalls(0); setSubKnown(true); return; }   // demo is local-only; it has no cloud rows to read
     if (!session || !supa) { setSub(null); setAiCalls(0); setSubKnown(false); return; }
     let cancelled = false, tries = 0, timer = null;
-    const uid = session.user.id; const period = new Date().toISOString().slice(0, 7);
+    const uid = session.user.id; const period = new Date().toISOString().slice(0, 7); const aiDay = new Date().toISOString().slice(0, 10);
     const RETRY_MS = [800, 2500, 6000, 15000];
     function retry() {
       if (cancelled || tries >= RETRY_MS.length) return;
@@ -24496,6 +24868,9 @@ function App() {
         supa.from('premium_trials').select('started_at, ends_at, winback_at').eq('user_id', uid).maybeSingle(),
         supa.from('premium_tastes').select('feature').eq('user_id', uid),
         supa.from('onboarding_offers').select('opened_at').eq('user_id', uid).maybeSingle(),
+        // Today's free AI reads (design 48). Before its migration lands this errors, and the meter
+        // reads as untouched: the proxy is still the one that enforces the allowance.
+        supa.from('ai_daily').select('calls').eq('user_id', uid).eq('day', aiDay).maybeSingle(),
       ]).then(function (res) {
         if (cancelled) return;
         // maybeSingle() reports a genuine failure (401 on an expired token, network, RLS) in .error,
@@ -24506,7 +24881,7 @@ function App() {
         if (!res[2].error) setTrial(res[2].data || null);
         if (!res[3].error) setTastes((res[3].data || []).map(r => r.feature));
         if (res[4] && !res[4].error) setOnboardOfferAt((res[4].data && res[4].data.opened_at) || null);
-        setAiCalls(Number((res[1].data && res[1].data.calls) || 0));
+        setAiCalls(res[5] && !res[5].error ? Number((res[5].data && res[5].data.calls) || 0) : 0);
       }, function () { if (!cancelled) retry(); });
     }
     load();
@@ -25280,7 +25655,7 @@ function App() {
   // App-level streak so the Play hub (Macrodex) can open from the header/sidebar, not just the dashboard.
   const _today = Store.todayISO();
   const appStreak = computeStreak(activeDatesSet(db), new Set((db.freezes && db.freezes.frozen) || []), _today, new Set(plannedActiveDates(db))).streak;
-  const appBuddy = Game.buddyView((db.buddy && db.buddy.stage) || 0, appStreak);
+  const appBuddy = Game.growthView((db.buddy && db.buddy.stage) || 0, activeDatesSet(db).size);
   return (
     <div className="lg:pl-56">
       <Sidebar view={view} setView={setView} onAdd={() => setAdding({ date: Store.todayISO(), mealId: meals[0].id })} onOpenPlay={() => setDexOpen(true)} week={week} onPremium={paidPremium || !subKnown ? null : week.inWeek ? () => setWeekSheet('status') : () => openPremium('sidebar')} />
@@ -25305,9 +25680,9 @@ function App() {
         </div>
       </div>}
       {view === 'dashboard' && <Dashboard db={db} update={update} onCheckIn={() => setCheckingIn(true)} onReview={() => setCheckingIn('review')} onWeigh={(k) => setWeighing(k === 'resume' ? 'resume' : true)} setView={setView} onQuickAdd={(opt) => setAdding({ date: Store.todayISO(), mealId: meals[0].id, alc: opt === true, scan: !!(opt && opt.scan), describe: !!(opt && opt.describe) })} showToast={showToast} onOpenRecipe={(id) => { setOpenRecipeId(id); setView('recipes'); }} onOpenFridge={() => { setOpenFridge(true); setView('recipes'); }} onOpenPlay={() => setDexOpen(true)} onTalk={() => setTalking(true)} isPremium={isPremium} aiCalls={aiCalls} premWeek={week} />}
-      {view === 'foodlog' && <FoodLog db={db} update={update} openLog={setAdding} showToast={showToast} onSwitch={(v) => setView(v === 'recipes' ? 'recipes' : 'foodlog')} />}
+      {view === 'foodlog' && <FoodLog db={db} update={update} openLog={setAdding} showToast={showToast} onTalk={() => setTalking(true)} onSwitch={(v) => setView(v === 'recipes' ? 'recipes' : 'foodlog')} />}
       {view === 'recipes' && <Recipes onSwitch={(v) => setView(v === 'recipes' ? 'recipes' : 'foodlog')} db={db} update={update} showToast={showToast} importUrl={recipeImport} onConsumeImport={() => setRecipeImport(null)} openRecipeId={openRecipeId} onConsumeOpen={() => setOpenRecipeId(null)} openFridge={openFridge} onConsumeFridge={() => setOpenFridge(false)} onLogRecipe={(mealId, recipe, mode, portion) => logRecipeServing(Store.todayISO(), mealId, recipe, mode, portion)} onLogOn={(date, recipe, portion) => logRecipeServing(date, mealsForDay(db, date)[0].id, recipe, 'single', portion)} onSaveMeal={saveRecipeAsMeal} isPremium={isPremium} />}
-      {view === 'train' && <TrainTab db={db} update={update} showToast={showToast} isPremium={isPremium}
+      {view === 'train' && <TrainTab db={db} update={update} showToast={showToast} isPremium={isPremium} onTalk={() => setTalking(true)}
         onFocusMode={(on) => {
           focusModeRef.current = on;
           setFocusMode(on);
@@ -25319,7 +25694,7 @@ function App() {
         onUpgrade={(feature) => { setPaywall({ reason: feature || 'training' }); window.MTRACK && MTRACK('paywall_view', { reason: feature || 'training' }); }} />}
       {/* Progress is a tab (35-reset), so it is a root with no way back - except when You opened it,
           where Back returns there. */}
-      {view === 'goals' && <Goals onBack={goalsFrom === 'more' ? () => setView('more') : undefined} backLabel="You" db={db} update={update} showToast={showToast} onCheckIn={() => setCheckingIn(true)} onWeigh={() => setWeighing(true)} onOpenSetting={(key) => { setSettingFrom('goals'); setSettingScreen(key); setView('more'); }} />}
+      {view === 'goals' && <Goals onTalk={() => setTalking(true)} onBack={goalsFrom === 'more' ? () => setView('more') : undefined} backLabel="You" db={db} update={update} showToast={showToast} onCheckIn={() => setCheckingIn(true)} onWeigh={() => setWeighing(true)} onOpenSetting={(key) => { setSettingFrom('goals'); setSettingScreen(key); setView('more'); }} />}
       {view === 'more' && <More onOpenProgress={() => setView('goals')} db={db} update={update} onSignOut={signOut} onReset={resetAll} onFreshReset={freshStart} onDeleteAccount={deleteAccount} onFreshStart={() => setFresh(true)} email={session.user.email} isAdmin={isAdmin} onOpenAdmin={() => setView('admin')} sub={sub} isPremium={isPremium} aiCalls={aiCalls} week={week} onUpgrade={(source) => openPremium(source || 'menu', week.inWeek ? 'week_ending' : week.offerEnds ? 'offer' : 'manual')} onManage={openPortal} rewards={rewards} showToast={showToast} initialScreen={settingScreen} onConsumeInitial={() => setSettingScreen(null)}
         backTo={settingFrom} onReturn={() => { setSettingFrom(null); try { window.scrollTo(0, 0); } catch (_) {} _setView('goals'); }} />}
       {view === 'admin' && isAdmin && <AdminPanel onBack={() => setView('more')} adminEmail={session.user.email} update={update} />}
@@ -25364,7 +25739,7 @@ function App() {
       {feedbackOpen && <FeedbackSheet email={session.user.email} onClose={() => setFeedbackOpen(false)} />}
       {inviteOpen && <InviteSheet rewards={rewards} onClose={() => setInviteOpen(false)} toast={showToast} />}
       {ghConsentOpen && <GoogleHealthDisclosure onClose={() => setGhConsentOpen(false)} onAgree={() => { setGhConsentOpen(false); try { window.MTRACK && MTRACK('gh_disclosure_agree'); } catch (_) {} ghConnect(); }} />}
-      {dexOpen && <MacrodexModal db={db} update={update} streak={appStreak} onOpenName={() => setNameOpen(true)} onLog={() => { setDexOpen(false); setAdding({ date: Store.todayISO(), mealId: meals[0].id }); }} onClose={() => setDexOpen(false)} isPremium={isPremium} />}
+      {dexOpen && <MacrodexModal db={db} update={update} streak={appStreak} onOpenName={() => setNameOpen(true)} onLog={() => { setDexOpen(false); setAdding({ date: Store.todayISO(), mealId: meals[0].id }); }} onClose={() => setDexOpen(false)} isPremium={isPremium} showToast={showToast} />}
       {nameOpen && <NameBuddyModal db={db} update={update} buddy={appBuddy} onClose={() => setNameOpen(false)} />}
       {/* Lifted clear of the session player's fixed Finish button, which sits at the very bottom of
           a screen that hides the tab bar. A toast landing on the one control you need is worse than

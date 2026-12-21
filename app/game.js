@@ -76,6 +76,84 @@
     var asleep = !forceWake && cur < hw && (streak || 0) < WAKE_DAYS;
     return { stage: hw, cur: cur, asleep: asleep, wakeIn: asleep ? WAKE_DAYS - (streak || 0) : 0, ratchet: cur > (hwStage || 0) };
   }
+  /* GROWTH BY TOTAL ACTIVE DAYS (design 48, note 08). The streak no longer drives growth: Chompers
+     grows with every active day you have ever had (a food log, a weigh-in or a session) and never
+     shrinks or naps after a gap, so a missed day costs nothing. Stages already reached are kept by
+     the high-water `hwStage`. Hatchling 1, Younglin 7, Saurling 30, Veloci 90, Rexosaur 180. */
+  var GROWTH_MINS = [0, 1, 7, 30, 90, 180];
+  function growthIndex(activeDays) { var si = 0; GROWTH_MINS.forEach(function (m, i) { if ((activeDays || 0) >= m) si = i; }); return si; }
+  function growthView(hwStage, activeDays) {
+    var cur = growthIndex(activeDays);
+    var hw = Math.max(hwStage || 0, cur);
+    var next = hw + 1 < GROWTH_MINS.length ? GROWTH_MINS[hw + 1] : null;
+    return { stage: hw, cur: cur, asleep: false, wakeIn: 0, ratchet: cur > (hwStage || 0), days: activeDays || 0, nextAt: next };
+  }
+  /* THE LIVING VALLEY (design 48, note 07). Only logging moves it, never what or how much was eaten.
+     Water is this week: days with food logged in the last seven, so 0 is a dry spring, 1 a trickle,
+     2-3 a pool, 4-5 a stream, 6-7 a river (-1..3). Green is all time: days with food logged ever,
+     ferns at 7, cycads and horsetails at 30, a grove at 90 (0..3), and it never goes away. Life
+     follows: dragonflies once water runs, Vita at 30 days, pterosaurs at 90. A declared rest (a diet
+     break or a pause) holds the water where it was, so a skipped day costs nothing. */
+  var WATER_NAMES = ['a dry spring', 'a trickle', 'a pool', 'a stream', 'a river'];
+  function waterLevel(n) { n = n || 0; return n <= 0 ? -1 : n === 1 ? 0 : n <= 3 ? 1 : n <= 5 ? 2 : 3; }
+  function greenLevel(n) { n = n || 0; return n >= 90 ? 3 : n >= 30 ? 2 : n >= 7 ? 1 : 0; }
+  function valleyState(o) {
+    o = o || {};
+    var week = Math.max(0, Math.min(7, o.daysLast7 || 0));
+    var total = Math.max(0, o.daysTotal || 0);
+    var held = o.resting && o.heldWeek != null ? Math.max(week, o.heldWeek) : week;
+    var water = waterLevel(held);
+    var green = greenLevel(total);
+    var nextGreen = total < 7 ? 7 : total < 30 ? 30 : total < 90 ? 90 : null;
+    return {
+      week: held, total: total, water: water, green: green, resting: !!o.resting,
+      waterName: WATER_NAMES[water + 1],
+      dragonflies: water >= 1 ? (water >= 2 ? 2 : 1) : 0,
+      vita: total >= 30, pteros: total >= 90,
+      nextGreen: nextGreen,
+    };
+  }
+  /* What the valley has gathered, oldest first, for Chompers' field notes. Each note is a thing that
+     lives in the valley and the logged day it came on. `loggedDates` is the sorted list of days with
+     food logged; the date of the Nth logged day is when the Nth-day milestone arrived. */
+  function valleyNotes(loggedDates) {
+    var ds = (loggedDates || []).slice().sort();
+    var at = function (n) { return ds.length >= n ? ds[n - 1] : null; };
+    var out = [];
+    if (at(1)) out.push({ k: 'spring', title: 'The spring first ran', day: 1, date: at(1) });
+    if (at(7)) out.push({ k: 'ferns', title: 'Ferns at the pool', day: 7, date: at(7) });
+    if (at(30)) out.push({ k: 'cycads', title: 'Cycads and horsetails', day: 30, date: at(30) });
+    if (at(30)) out.push({ k: 'vita', title: 'Vita moved in', day: 30, date: at(30) });
+    if (at(90)) out.push({ k: 'grove', title: 'A grove and a gingko', day: 90, date: at(90) });
+    if (at(90)) out.push({ k: 'pteros', title: 'Pterosaurs came over', day: 90, date: at(90) });
+    var next = ds.length < 7 ? { day: 7, title: 'Ferns' } : ds.length < 30 ? { day: 30, title: 'Cycads, horsetails and a neighbour' } : ds.length < 90 ? { day: 90, title: 'A grove and pterosaurs' } : null;
+    return { notes: out.reverse(), next: next };
+  }
+
+  /* OUTFITS WITHOUT A SHOP (design 48, note 08). Amber and the shop are off the screen, so an aura
+     you have not bought comes with time instead: each one opens at a number of active days. Anything
+     already owned stays owned, and Premium's monthly auras stay Premium's. */
+  var OUTFIT_DAYS = { aura_ember: 7, aura_frost: 14, aura_spark: 30, aura_bloom: 45, aura_toxic: 60, aura_static: 90, aura_molten: 120, aura_veil: 180 };
+  function outfitsFor(owned, activeDays, isPremium, monthKey) {
+    var have = owned || [];
+    var out = [];
+    COSMETICS.forEach(function (c) {
+      if (c.kind !== 'aura') return;
+      if (c.gate === 'premium') {
+        if (c.month && monthKey && c.month > monthKey) return;
+        out.push({ id: c.id, name: c.name, desc: c.desc, open: have.indexOf(c.id) >= 0 || !!isPremium, premium: true, at: null });
+        return;
+      }
+      var at = OUTFIT_DAYS[c.id] || 180;
+      out.push({ id: c.id, name: c.name, desc: c.desc, open: have.indexOf(c.id) >= 0 || (activeDays || 0) >= at, premium: false, at: at });
+    });
+    return out.sort(function (a, b) { return (a.premium - b.premium) || ((a.at || 0) - (b.at || 0)); });
+  }
+  /* FREE AI READS (design 48, note 08). Logging in the box tries your own foods first, which is
+     free; photos and sentences it can't match are AI reads, FREE_AI_DAILY a day on the free plan. */
+  var FREE_AI_DAILY = 3;
+  function aiReadsLeft(usedToday, isPremium) { return isPremium ? Infinity : Math.max(0, FREE_AI_DAILY - (usedToday || 0)); }
+
   // The growth stage that deserves a celebration right now, or null. `stageSeen` is the highest stage
   // already celebrated (db.buddy.stageSeen). A NULL stageSeen means the account predates the marker,
   // so we return null rather than firing a retroactive moment for growth the user has long since had;
@@ -1316,6 +1394,18 @@
     WAKE_DAYS: WAKE_DAYS,
     stageIndex: stageIndex,
     buddyView: buddyView,
+    GROWTH_MINS: GROWTH_MINS,
+    growthIndex: growthIndex,
+    growthView: growthView,
+    WATER_NAMES: WATER_NAMES,
+    waterLevel: waterLevel,
+    greenLevel: greenLevel,
+    valleyState: valleyState,
+    valleyNotes: valleyNotes,
+    OUTFIT_DAYS: OUTFIT_DAYS,
+    outfitsFor: outfitsFor,
+    FREE_AI_DAILY: FREE_AI_DAILY,
+    aiReadsLeft: aiReadsLeft,
     stageUp: stageUp,
     BOND_WINDOW: BOND_WINDOW,
     dayBondPoints: dayBondPoints,
