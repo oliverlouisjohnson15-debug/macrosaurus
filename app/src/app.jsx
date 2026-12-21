@@ -2384,9 +2384,9 @@ async function imageToB64(file, max) {
   }
 }
 // ---- Premium / billing (client) -------------------------------------------------------------
-/* FREE AI READS, a day (design 48, note 08). Mirrors app_config.free_ai_daily. The box tries your own
-   foods first, which costs nothing, so a read is only spent on a photo or a sentence it can't match. */
-const FREE_AI_DAILY = Game.FREE_AI_DAILY;
+/* FREE AI LOGS, a month (mirrors app_config.free_ai_monthly). Kept at 10 in design 48 to keep Premium
+   worth buying; what changed is that the box tries your own foods first, which never spends one. */
+const FREE_AI_MONTHLY = Game.FREE_AI_MONTHLY;
 const PRICE_MONTHLY_LABEL = '£4.99';
 const PRICE_ANNUAL_LABEL = '£39.99';
 // Black Friday 2026: first year of annual for £20, applied automatically at checkout by the billing
@@ -11844,10 +11844,10 @@ function BuddyChatModal({ db, onClose, isPremium, meals, aiCalls, onAdd, onAddIt
             many times the buddy has to go and look something up, so this counts down at the pace a
             person would expect it to. Shown low and quiet: it is a fact about the tool, not a pitch. */}
         {!isPremium && (() => {
-          const left = Math.max(0, FREE_AI_DAILY - (aiCalls || 0));
+          const left = Math.max(0, FREE_AI_MONTHLY - (aiCalls || 0));
           return <button onClick={() => { try { window.MPAYWALL && window.MPAYWALL({ type: 'free_limit' }); } catch (_) {} }}
             className="shrink-0 flex items-center justify-between gap-2 pb-1.5 text-left w-full">
-            <span className="pf text-[11px] uppercase" style={{ color: 'var(--nav-off)', letterSpacing: '0.1em' }}>{left} of {FREE_AI_DAILY} free AI reads left today</span>
+            <span className="pf text-[11px] uppercase" style={{ color: 'var(--nav-off)', letterSpacing: '0.1em' }}>{left} of {FREE_AI_MONTHLY} free AI replies left</span>
             <span className="pf text-[11px] uppercase shrink-0" style={{ color: 'var(--on-header-accent)', letterSpacing: '0.1em' }}>Go unlimited ›</span>
           </button>;
         })()}
@@ -15558,8 +15558,8 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
               { when: !msgControls && !isPremium && !saleOn() && !!(premWeek && premWeek.offerEnds) && !nudgeDismissed(db, premWeek.winback ? 'offer_winback' : 'offer_end'),
                 render: () => <PremiumNudge compact db={db} update={update} reason="offer" trackKey={premWeek.winback ? 'offer_winback' : 'offer_end'}
                   headline={(premWeek.winback ? 'Welcome back: ' : '') + 'Premium for ' + OFFER_PRICE_LABEL} sub={'Your first-year price · ' + countdownLabel(premWeek.offerEnds) + ' left'} action="See offer" /> },
-              { when: !msgControls && !isPremium && Math.max(0, FREE_AI_DAILY - (aiCalls || 0)) === 0 && !nudgeDismissed(db, 'dash_ai_low'),
-                render: () => { const freeLeft = Math.max(0, FREE_AI_DAILY - (aiCalls || 0)); return <PremiumNudge compact db={db} update={update} reason="free_limit" trackKey="dash_ai_low"
+              { when: !msgControls && !isPremium && Math.max(0, FREE_AI_MONTHLY - (aiCalls || 0)) <= 3 && !nudgeDismissed(db, 'dash_ai_low'),
+                render: () => { const freeLeft = Math.max(0, FREE_AI_MONTHLY - (aiCalls || 0)); return <PremiumNudge compact db={db} update={update} reason="free_limit" trackKey="dash_ai_low"
                   headline={freeLeft > 0 ? (freeLeft + ' AI log' + (freeLeft === 1 ? '' : 's') + ' left this month') : "You've used your free AI logs"} />; } },
               // Hidden while the egg incubates, so the first week stays about hatching.
               { when: !msgControls && !isPremium && !eggIncubating && !nudgeDismissed(db, 'today_top'),
@@ -16975,23 +16975,23 @@ function suggestMealId(db, meals, now) {
    a row's name opens the amount screen. Every route the four tabs had is still here:
      search · barcode (in the field) · Quick add (plus the per-100 g manual form) · Estimate (describe,
      photo, a label scan or a menu link) · Drink (recents and new). */
-/* THE AI ALLOWANCE, as a meter (PREMIUM_GROWTH_PLAN.md §3). A free account gets FREE_AI_DAILY
-   snaps, scans and descriptions a day, and until now nobody saw the count until they hit the wall.
+/* THE AI ALLOWANCE, as a meter (PREMIUM_GROWTH_PLAN.md §3). A free account gets FREE_AI_MONTHLY
+   snaps, scans and descriptions a month, and until now nobody saw the count until they hit the wall.
    Drawn in the game's own instrument: one pip per log, lit for what is left, so "3 left" is a picture
    before it is a sentence. Amber from 3 down, because that is when the choice is real. At 0 the two
    ways forward sit side by side, and one of them is free: inviting a friend gives you both 5 more. */
 function AiAllowance({ used, bonus, onUpgrade, onInvite }) {
-  const left = Math.max(0, FREE_AI_DAILY - (used || 0));
-  const low = left <= 1, empty = left === 0;
+  const left = Math.max(0, FREE_AI_MONTHLY - (used || 0));
+  const low = left <= 3, empty = left === 0;
   return (
     <div className="mb-3 pt-1 pb-2.5" style={{ borderBottom: '1px solid var(--hairline)' }}>
       <div className="flex items-baseline justify-between gap-2 mb-2">
-        <span className="text-[13px]" style={{ fontWeight: 600 }}>{empty ? 'No free AI reads left today' : 'Free AI reads today'}</span>
+        <span className="text-[13px]" style={{ fontWeight: 600 }}>{empty ? 'No free AI logs left' : 'Free AI logs'}</span>
         <span className="text-[12px] tnum" style={{ color: low ? 'var(--warn-ink)' : 'var(--muted)' }}>
-          <span className="num text-[14px]">{left}</span> of {FREE_AI_DAILY} left{bonus > 0 ? ' + ' + bonus + ' bonus' : ''} · back tomorrow
+          <span className="num text-[14px]">{left}</span> of {FREE_AI_MONTHLY} left{bonus > 0 ? ' + ' + bonus + ' bonus' : ''} · resets on the 1st
         </span>
       </div>
-      <PipMeter value={left} target={FREE_AI_DAILY} cells={FREE_AI_DAILY} scale={1} color={low ? 'var(--warn)' : 'var(--link)'} small />
+      <PipMeter value={left} target={FREE_AI_MONTHLY} cells={FREE_AI_MONTHLY} scale={1} color={low ? 'var(--warn)' : 'var(--link)'} small />
       <div className="flex items-center gap-5 mt-1">
         <button onClick={onUpgrade} className="text-[13px]" style={{ color: 'var(--link)', fontWeight: 700, minHeight: 40 }}>Go unlimited</button>
         {low && onInvite && <button onClick={onInvite} className="text-[13px]" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 40 }}>Invite a friend for 5 more</button>}
@@ -17025,7 +17025,7 @@ function LogSheet({ db, update, meals, target, onAdd, onAddMeal, onAddItems, onC
   const left = day ? { kcal: Math.round(day.target.kcal - day.rest.kcal), protein: Math.round(day.target.protein - day.rest.protein), carbs: Math.round(day.target.carbs - day.rest.carbs), fat: Math.round(day.target.fat - day.rest.fat), fiber: Math.round(day.target.fiber - day.rest.fiber) } : null;
   const addedTotal = added.reduce((t, x) => ({ kcal: t.kcal + (+x.macros.kcal || 0), protein: t.protein + (+x.macros.protein || 0), carbs: t.carbs + (+x.macros.carbs || 0), fat: t.fat + (+x.macros.fat || 0), fiber: t.fiber + (+x.macros.fiber || 0) }), { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 });
   const aiNote = !isPremium && (mode === 'scan' || mode === 'label' || mode === 'describe') && (() => {
-    const n = Math.max(0, FREE_AI_DAILY - (aiCalls || 0));
+    const n = Math.max(0, FREE_AI_MONTHLY - (aiCalls || 0));
     return <AiAllowance used={aiCalls} bonus={window.MBONUSAI || 0}
       onUpgrade={() => { try { window.MPAYWALL && window.MPAYWALL({ type: n > 0 ? 'ai' : 'free_limit' }); } catch (_) {} }}
       onInvite={window.MINVITE ? () => { try { window.MINVITE('log_sheet'); } catch (_) {} } : null} />;
@@ -21196,7 +21196,7 @@ function PremiumHero({ onUpgrade, freeLeft }) {
     <Hero className="mb-6 p-4">
       <div className="flex items-center gap-2 mb-1" style={{ color: 'var(--link)' }}><Icon.star width="24" height="24" />
         <h2 className="text-[20px] font-bold" style={{ color: 'var(--text)' }}>Macrosaurus Premium</h2></div>
-      <div className="text-[13px] mb-3" style={{ color: 'var(--muted)' }}>{freeLeft + ' of ' + FREE_AI_DAILY + ' free AI reads left today'}</div>
+      <div className="text-[13px] mb-3" style={{ color: 'var(--muted)' }}>{freeLeft + ' of ' + FREE_AI_MONTHLY + ' free AI logs left this month'}</div>
       {sale && <div className="mb-3 px-3 py-2" style={{ background: 'var(--sunk)' }}>
         <div className="text-[15px] font-semibold">Black Friday: your first year for {SALE_PRICE_LABEL}</div>
         <div className="text-[13px]" style={{ color: 'var(--muted)' }}>Usually {PRICE_ANNUAL_LABEL}. Ends in <span className="num">{saleLeft()}</span></div>
@@ -21220,7 +21220,7 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
   const [invite, setInvite] = useState(false);
   const daysLeft = (iso) => { if (!iso) return ''; const d = Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000); return d > 0 ? d + ' day' + (d === 1 ? '' : 's') + ' left' : 'ends soon'; };
   const fmtDate = (iso) => { try { return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); } catch (_) { return ''; } };
-  const freeLeft = Math.max(0, FREE_AI_DAILY - (aiCalls || 0));
+  const freeLeft = Math.max(0, FREE_AI_MONTHLY - (aiCalls || 0));
   const [guide, setGuide] = useState(false);
   const [delOpen, setDelOpen] = useState(false); const [delText, setDelText] = useState(''); const [delBusy, setDelBusy] = useState(false); const [delErr, setDelErr] = useState('');
   const [legal, setLegal] = useState(null);
@@ -21260,7 +21260,7 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
   const planLine = weekOnly ? 'Premium week \u00b7 ' + week.daysLeft + (week.daysLeft === 1 ? ' day' : ' days') + ' left'
     : isPremium
     ? (sub && sub.status === 'trialing' ? 'Free trial \u00b7 ' + daysLeft(sub.trial_end) : 'Premium' + (sub && sub.cancel_at_period_end ? ' \u00b7 ends at the period end' : sub && sub.current_period_end ? ' \u00b7 renews ' + fmtDate(sub.current_period_end) : ''))
-    : 'Free \u00b7 ' + freeLeft + ' of ' + FREE_AI_DAILY + ' AI reads left today';
+    : 'Free \u00b7 ' + freeLeft + ' of ' + FREE_AI_MONTHLY + ' AI logs left this month';
   // ACCOUNT, one level down from You (35-reset): who you are signed in as, Premium, your data, help,
   // the legal pages and the danger zone. It used to be a second tab of the same page.
   SCREENS.account = () => <SubScreen title="Account" onBack={() => setScreen(null)} backLabel="You">
@@ -21276,7 +21276,7 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
             sub={sub && sub.cancel_at_period_end ? 'Cancels at the end of the current period' : sub && sub.current_period_end ? 'Renews ' + fmtDate(sub.current_period_end) : 'Unlimited AI logging and body-fat scans'}
             value="Manage" onClick={onManage} />
         : <>
-          <Row icon={<Icon.star width="24" />} title="AI reads" sub={freeLeft + ' of ' + FREE_AI_DAILY + ' left today' + (rewards && rewards.bonus_ai_remaining > 0 ? ', plus ' + rewards.bonus_ai_remaining + ' bonus' : '') + '. Your own foods always log free.'} />
+          <Row icon={<Icon.star width="24" />} title="AI logs" sub={freeLeft + ' of ' + FREE_AI_MONTHLY + ' left this month' + (rewards && rewards.bonus_ai_remaining > 0 ? ', plus ' + rewards.bonus_ai_remaining + ' bonus' : '') + ', resetting on the 1st. Your own foods always log free.'} />
           <div className="py-3"><Btn kind="accent" className="w-full" onClick={() => onUpgrade('account')}>Try Premium free for 7 days</Btn></div>
         </>}
       <MenuRow icon={<Icon.share width="24" />} label="Invite friends" desc={'You and a friend each get 5 free AI logs and a rare dino' + (rewards && rewards.referrals_count ? ' \u00b7 ' + rewards.referrals_count + ' joined so far' : '')} onClick={() => setInvite(true)} />
@@ -24432,8 +24432,8 @@ const PREMIUM_PERKS = [
 function paywallCopy(reason, feature) {
   const k = feature || reason;
   const C = {
-    free_limit: ["That's today's free AI reads", `That's your ${FREE_AI_DAILY} free AI reads for today. Your own foods still log free, and Premium makes AI unlimited.`],
-    ai: ['Snap, scan and describe without counting', `Free gets ${FREE_AI_DAILY} AI reads a day. Premium takes the limit away, along with everything in the table below.`],
+    free_limit: ["You've used your free AI logs", `That's your ${FREE_AI_MONTHLY} free AI logs for this month. Your own foods still log free, and Premium makes AI logging unlimited.`],
+    ai: ['Snap, scan and describe without counting', `Free gets ${FREE_AI_MONTHLY} AI logs a month. Premium takes the limit away, along with everything in the table below.`],
     week_ending: ['Keep Premium after this week', 'Everything you have unlocked this week stays unlocked. Choose a plan and nothing changes.'],
     offer: ['Keep Premium', 'Everything in the table below, for good.'],
     patron: ['A new aura every month', 'Premium supporters claim a new Patron aura on the 1st of every month, and a ★ on their buddy\'s name. Every one is yours to keep.'],
@@ -24457,7 +24457,7 @@ function paywallCopy(reason, feature) {
    point at it, so the row for whatever you just tapped is the one with the ▶ cursor. Free's column
    says what you have now in words where a tick would lie ("10 a month" is not "no"). */
 const PREMIUM_COMPARE = [
-  { t: 'AI logging: snap, scan or describe', free: FREE_AI_DAILY + ' a day', prem: 'Unlimited', keys: ['free_limit', 'manual', 'ai', 'sale'] },
+  { t: 'AI logging: snap, scan or describe', free: FREE_AI_MONTHLY + ' a month', prem: 'Unlimited', keys: ['free_limit', 'manual', 'ai', 'sale'] },
   { t: 'Training coach and block reviews', free: null, prem: true, keys: ['blockreview', 'coverage', 'training', 'block_review', 'coverage_advice', 'block_tweak', 'workout_import'] },
   { t: 'Plan your week in a sentence', free: null, prem: true, keys: ['weekplan'] },
   { t: 'Community recipes and fridge match', free: 'Your own', prem: 'All of them', keys: ['discover', 'fridge'] },
@@ -24688,7 +24688,7 @@ function PremiumRecapSheet({ week, db, buddy, buddyLabel, onClose, onKeep }) {
         ))}
       </Section>}
       <Section title="What changes now">
-        <div className="ms-row"><span className="min-w-0 flex-1"><span className="ms-row-t">AI logging</span><span className="ms-row-d">Back to {FREE_AI_DAILY} a day</span></span></div>
+        <div className="ms-row"><span className="min-w-0 flex-1"><span className="ms-row-t">AI logging</span><span className="ms-row-d">Back to {FREE_AI_MONTHLY} a month</span></span></div>
         <div className="ms-row"><span className="min-w-0 flex-1"><span className="ms-row-t">Training coach and week plans</span><span className="ms-row-d" style={{ whiteSpace: 'normal' }}>Locked again, but any you didn't try still get one free go</span></span></div>
         <div className="ms-row"><span className="min-w-0 flex-1"><span className="ms-row-t">Everything you logged</span><span className="ms-row-d">Stays yours, on Free or Premium</span></span></div>
       </Section>
@@ -24757,7 +24757,7 @@ function App() {
   const [authMode, setAuthMode] = useState(null);  // signed out: null = first-run Onboarding (or log in, on a device that has had an account)
   const [onboardOfferAt, setOnboardOfferAt] = useState(null); // onboarding_offers.opened_at: the 48 hours offered at the end of onboarding
   const [tastes, setTastes] = useState([]);       // features whose one free taste is used up
-  const [aiCalls, setAiCalls] = useState(0);      // free AI reads used today (for the free-tier meter)
+  const [aiCalls, setAiCalls] = useState(0);      // AI actions used this month (for the free-tier meter)
   const [paywall, setPaywall] = useState(null);   // { reason, feature } when the upsell sheet is open
   // Opening Premium on purpose (not because a locked feature was tapped). `source` says WHICH door,
   // so PostHog can show which placements earn their keep: paywall_view { reason: 'manual', source }.
@@ -24853,7 +24853,7 @@ function App() {
     if (DEMO) { setSub(null); setAiCalls(0); setSubKnown(true); return; }   // demo is local-only; it has no cloud rows to read
     if (!session || !supa) { setSub(null); setAiCalls(0); setSubKnown(false); return; }
     let cancelled = false, tries = 0, timer = null;
-    const uid = session.user.id; const period = new Date().toISOString().slice(0, 7); const aiDay = new Date().toISOString().slice(0, 10);
+    const uid = session.user.id; const period = new Date().toISOString().slice(0, 7);
     const RETRY_MS = [800, 2500, 6000, 15000];
     function retry() {
       if (cancelled || tries >= RETRY_MS.length) return;
@@ -24868,9 +24868,6 @@ function App() {
         supa.from('premium_trials').select('started_at, ends_at, winback_at').eq('user_id', uid).maybeSingle(),
         supa.from('premium_tastes').select('feature').eq('user_id', uid),
         supa.from('onboarding_offers').select('opened_at').eq('user_id', uid).maybeSingle(),
-        // Today's free AI reads (design 48). Before its migration lands this errors, and the meter
-        // reads as untouched: the proxy is still the one that enforces the allowance.
-        supa.from('ai_daily').select('calls').eq('user_id', uid).eq('day', aiDay).maybeSingle(),
       ]).then(function (res) {
         if (cancelled) return;
         // maybeSingle() reports a genuine failure (401 on an expired token, network, RLS) in .error,
@@ -24881,7 +24878,7 @@ function App() {
         if (!res[2].error) setTrial(res[2].data || null);
         if (!res[3].error) setTastes((res[3].data || []).map(r => r.feature));
         if (res[4] && !res[4].error) setOnboardOfferAt((res[4].data && res[4].data.opened_at) || null);
-        setAiCalls(res[5] && !res[5].error ? Number((res[5].data && res[5].data.calls) || 0) : 0);
+        setAiCalls(Number((res[1].data && res[1].data.calls) || 0));
       }, function () { if (!cancelled) retry(); });
     }
     load();

@@ -150,9 +150,10 @@
     return out.sort(function (a, b) { return (a.premium - b.premium) || ((a.at || 0) - (b.at || 0)); });
   }
   /* FREE AI READS (design 48, note 08). Logging in the box tries your own foods first, which is
-     free; photos and sentences it can't match are AI reads, FREE_AI_DAILY a day on the free plan. */
-  var FREE_AI_DAILY = 3;
-  function aiReadsLeft(usedToday, isPremium) { return isPremium ? Infinity : Math.max(0, FREE_AI_DAILY - (usedToday || 0)); }
+     free; photos and sentences it can't match are AI logs, FREE_AI_MONTHLY a month on the free plan.
+     Kept at 10 (not 3 a day) so Premium stays the way to log by photo freely. */
+  var FREE_AI_MONTHLY = 10;
+  function aiReadsLeft(usedThisMonth, isPremium) { return isPremium ? Infinity : Math.max(0, FREE_AI_MONTHLY - (usedThisMonth || 0)); }
 
   // The growth stage that deserves a celebration right now, or null. `stageSeen` is the highest stage
   // already celebrated (db.buddy.stageSeen). A NULL stageSeen means the account predates the marker,
@@ -1404,7 +1405,7 @@
     valleyNotes: valleyNotes,
     OUTFIT_DAYS: OUTFIT_DAYS,
     outfitsFor: outfitsFor,
-    FREE_AI_DAILY: FREE_AI_DAILY,
+    FREE_AI_MONTHLY: FREE_AI_MONTHLY,
     aiReadsLeft: aiReadsLeft,
     stageUp: stageUp,
     BOND_WINDOW: BOND_WINDOW,

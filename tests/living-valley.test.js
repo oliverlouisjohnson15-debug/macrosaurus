@@ -51,10 +51,11 @@ test('field notes list what lives in the valley with the day it came, newest fir
   assert.strictEqual(next.day, 90);
 });
 
-test('three free AI reads a day, unlimited on Premium', () => {
-  assert.strictEqual(Game.FREE_AI_DAILY, 3);
-  assert.strictEqual(Game.aiReadsLeft(1, false), 2);
-  assert.strictEqual(Game.aiReadsLeft(5, false), 0);
+test('ten free AI logs a month, unlimited on Premium', () => {
+  // The user kept the monthly 10 rather than 3 a day, to keep Premium worth buying.
+  assert.strictEqual(Game.FREE_AI_MONTHLY, 10);
+  assert.strictEqual(Game.aiReadsLeft(1, false), 9);
+  assert.strictEqual(Game.aiReadsLeft(12, false), 0);
   assert.strictEqual(Game.aiReadsLeft(5, true), Infinity);
 });
 
@@ -106,13 +107,10 @@ test("Chompers' profile: growth by active days, field notes, no streak, amber or
   assert.ok(!/amber|Battle|Shop|Streak|Bond/i.test(r.text || r.html.replace(/<[^>]+>/g, ' ')), 'no fight, amber, shop, streak or bond');
 });
 
-test('the proxy counts free reads by the day, and falls back to the month before its migration', () => {
+test('the proxy counts free AI logs by the month only', () => {
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'supabase', 'functions', 'ai-proxy', 'index.ts'), 'utf8');
-  assert.ok(/from\('ai_daily'\)/.test(src));
-  assert.ok(/const used = daily \? daily\.calls : calls/.test(src));
-  assert.ok((src.match(/add_ai_daily/g) || []).length >= 2, 'counted on both the streamed and the plain path');
-  const sql = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'supabase', 'migrations', '20261221120000_free_ai_daily.sql'), 'utf8');
-  assert.ok(/free_ai_daily integer not null default 3/.test(sql));
+  assert.ok(!/ai_daily|add_ai_daily/.test(src), 'no daily gate');
+  assert.ok(/const freeLimit = Number\(cfg\?\.free_ai_monthly \?\? FALLBACK_FREE_MONTHLY\)/.test(src));
 });
 
 // ---- The box on Food, Train and Progress (design 48, note 05) ----

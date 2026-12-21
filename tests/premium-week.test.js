@@ -138,19 +138,17 @@ test('Patron auras: one a month, premium-gated, never on the weekly stall', () =
   for (const c of Game.COSMETICS.filter(c => c.gate === 'premium')) assert.ok(glow.includes(c.id + ':'), c.id);
 });
 
-test('the AI meter counts the day down, turns amber at 1, and offers the free way out', () => {
-  // Design 48 moved the free plan from 10 AI logs a month to 3 reads a day (your own foods log free).
+test('the AI meter counts down, turns amber at 3, and offers the free way out', () => {
   const full = render(A.AiAllowance, { used: 0, onUpgrade() {}, onInvite() {} });
-  assert.ok(full.has('3 of 3 left'));
-  assert.ok(full.has('back tomorrow'));
+  assert.ok(full.has('10 of 10 left'));
   assert.ok(!full.has('Invite a friend'), 'no invite while there are plenty left');
-  const low = render(A.AiAllowance, { used: 2, bonus: 5, onUpgrade() {}, onInvite() {} });
-  assert.ok(low.has('1 of 3 left + 5 bonus'));
+  const low = render(A.AiAllowance, { used: 8, bonus: 5, onUpgrade() {}, onInvite() {} });
+  assert.ok(low.has('2 of 10 left + 5 bonus'));
   assert.ok(low.has('Invite a friend for 5 more'));
   assert.ok(low.html.includes('var(--warn)'), 'amber when low');
-  const out = render(A.AiAllowance, { used: 4, onUpgrade() {}, onInvite() {} });
-  assert.ok(out.has('No free AI reads left today'));
-  assert.ok(out.has('0 of 3 left'));
+  const out = render(A.AiAllowance, { used: 12, onUpgrade() {}, onInvite() {} });
+  assert.ok(out.has('No free AI logs left'));
+  assert.ok(out.has('0 of 10 left'));
 });
 
 test('the week recap shows what they did, what changes, and the offer price', () => {
@@ -161,7 +159,7 @@ test('the week recap shows what they did, what changes, and the offer price', ()
   const r = render(A.PremiumRecapSheet, { week, db, buddy: { hatched: true, stage: 2 }, buddyLabel: 'Chompers', onClose() {}, onKeep() {} });
   assert.ok(r.has('That was your Premium week'));
   assert.ok(r.has('Snapped, scanned or described'));
-  assert.ok(r.has('Back to 3 a day'));  // design 48: the free plan is 3 AI reads a day
+  assert.ok(r.has('Back to 10 a month'));
   assert.ok(r.has('Keep Premium for £29.99'));
   assert.ok(!r.has(' 0 '), 'no zero rows');
 });
