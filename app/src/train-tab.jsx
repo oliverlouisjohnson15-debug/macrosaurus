@@ -873,7 +873,10 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
         const late = block && prog && !blockDone && !viewingAhead && !live
           ? thisWeek.filter(x => !x.log && x.session.dayOfWeek < todayDow && restDays.indexOf(todayDow) < 0)[0] : null;
         const nm = late ? late.session.name.split(' - ')[0] : null;
-        const ta = late ? null : Game.trainingAsk(Training.trainingSummary(db.training, today), new Date().getHours());
+        const ta0 = late ? null : Game.trainingAsk(Training.trainingSummary(db.training, today), new Date().getHours());
+        // "Keep it this block" is a full answer: that lift's stall isn't raised again in this block.
+        const kept = (t.prefs.stallKept || []);
+        const ta = ta0 && ta0.kind === 'stalled' && block && kept.indexOf(block.id + ':' + ta0.lift) >= 0 ? null : ta0;
         const line = late ? nm + ' was ' + WEEKDAYS_FULL[late.session.dayOfWeek] + '. Do it today instead?'
           : !ta ? null
           : ta.kind === 'week_done' ? 'Week ' + ta.week + ' of ' + ta.weeks + ' done, every session of it.'
@@ -882,13 +885,19 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
           : ta.kind === 'lapsed' ? ta.days + ' days since your last session. The block is where you left it.'
           : ta.kind === 'stalled' ? ta.lift + ' hasn\u2019t moved in a month. Swapping the exercise usually helps more than pushing.'
           : null;
-        const items = late ? [
+        const stallItems = ta && ta.kind === 'stalled' && block ? [
+          { key: 'swap', label: 'Swap ' + ta.lift, sub: 'Opens the block, so you can pick its replacement', onClick: () => go('builder', { blockId: block.id, from: 'home' }) },
+          { key: 'keep', label: 'Keep it this block', onClick: () => trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { stallKept: (tr.prefs.stallKept || []).concat([block.id + ':' + ta.lift]) }); }) },
+        ] : null;
+        const items = stallItems || (late ? [
           { key: 'move', label: 'Move ' + nm + ' to today', sub: 'about ' + sessionMins(late.session.exercises, t.prefs.restSec) + ' min', onClick: () => moveSessionDay(late.session.id, String(todayDow)) },
           { key: 'keep', label: 'Leave it on ' + WEEKDAYS_FULL[late.session.dayOfWeek], onClick: () => trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { lateAsked: (tr.prefs.lateAsked || []).concat([today + ':' + late.session.id]) }); }) },
-        ] : null;
+        ] : null);
         const asked = late && (t.prefs.lateAsked || []).indexOf(today + ':' + late.session.id) >= 0;
-        return <TabBox db={db} text={asked ? null : line} items={asked ? null : items}
-          placeholder="Log a session, or ask anything"
+        // Training is logged in the session player, never typed: this box only decides and answers.
+        if (asked || !line) return null;
+        return <TabBox db={db} text={line} items={items} mode="ask" askLabel="Ask about your training"
+          placeholder="Ask about your training"
           onTalk={onTalk} />;
       })()}
 
