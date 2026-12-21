@@ -11657,224 +11657,7 @@ function saveTalk(db, turns) {
   // once the sheet has closed, so they are deliberately not restored with the words around them.
   try { sessionStorage.setItem(talkKey(db), JSON.stringify(turns.filter(t => t.role === 'user' || t.role === 'buddy').map(t => ({ role: t.role, text: t.text })).slice(-TALK_STORE_TURNS))); } catch (_) {}
 }
-function BuddyChatModal({ db, onClose, isPremium, meals, aiCalls, onAdd, onAddItems, onAddMeal, onSaveWeight, onOpenScreen }) {
-  // `Sheet` arms the back layer for us.
-  const who = (db.buddy && db.buddy.name) || 'Your buddy';
-  const [turns, setTurns] = useState(() => loadTalk(db));
-  const [draft, setDraft] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState(null);
-  const [cam, setCam] = useState(false);
-  const [pic, setPic] = useState(null);     // one photo, attached to the next thing you say
-  const endRef = useRef(null);
-  const inputRef = useRef(null);
-  useEffect(() => { if (endRef.current) endRef.current.scrollIntoView({ block: 'end' }); }, [turns, busy]);
-  useEffect(() => { saveTalk(db, turns); }, [turns]);
-  const dayMeals = meals || mealsForDay(db, Store.todayISO());
-  // What the model is allowed to name, resolved against this user's own data. Rebuilt per turn so a
-  // food logged mid-conversation is immediately nameable in the next breath.
-  const toolCtx = () => ({
-    meals: dayMeals.map(m => ({ id: m.id, name: m.name })),
-    foods: (db.foods || []).slice().sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0)),
-    savedMeals: db.saved_meals || [],
-  });
-  const pushCard = (card) => setTurns(t => t.concat([{ role: 'card', card }]));
-  const mealOr = (id) => id || suggestMealId(db, dayMeals) || dayMeals[0].id;
-  const mealName = (id) => (dayMeals.find(m => m.id === id) || {}).name || 'your meal';
-
-  /* Run one tool against the live app. The string returned goes back to the MODEL, so it is written
-     for the model: what happened, what is now true, and - for anything that writes - the fact that
-     it is only a proposal, so the reply it composes says "ready to check" rather than "logged". */
-  async function runTool(name, input) {
-    const v = Talk.validate(name, input, toolCtx());
-    if (!v.ok) return { text: v.error, isError: true };
-    const p = v.plan;
-    if (p.kind === 'search') {
-      const r = p.results;
-      if (!r.foods.length && !r.meals.length) return { text: 'Nothing saved matches that. Use estimate_meal for anything new.' };
-      return { text: 'Their saved foods: ' + (r.foods.join(', ') || 'none') + '. Their saved meals: ' + (r.meals.join(', ') || 'none') + '.' };
-    }
-    if (p.kind === 'summary') return { text: JSON.stringify(buddyChatSnapshot(db)) };
-    if (p.kind === 'open') { onOpenScreen && onOpenScreen(p.view); return { text: 'Opened ' + p.screen + '. Tell them it is open.' }; }
-    if (p.kind === 'weight') {
-      pushCard({ kind: 'weight', kg: p.kg });
-      return { text: 'Showed them ' + p.kg + 'kg to confirm. NOT saved yet - they have to tap it.' };
-    }
-    if (p.kind === 'known_food') {
-      const food = savedCorrection(db, p.name) || (db.foods || []).find(f => f.name === p.name);
-      const macros = macrosFor(food, p.grams);
-      if (!macros) return { text: 'I do not have per-100g numbers for ' + p.name + ', so I cannot scale it. Use estimate_meal instead.', isError: true };
-      const mealId = mealOr(p.mealId);
-      pushCard({ kind: 'food', name: p.name, grams: p.grams, macros, mealId });
-      return { text: 'Showed them ' + p.grams + 'g of ' + p.name + ' (' + Math.round(macros.kcal) + ' kcal, ' + Math.round(macros.protein) + 'g protein) for ' + mealName(mealId) + ', ready to confirm. NOT logged yet.' };
-    }
-    if (p.kind === 'saved_meal') {
-      const sm = (db.saved_meals || []).find(m => m.name === p.name);
-      if (!sm) return { text: 'That saved meal has gone.', isError: true };
-      const tot = mealTotal(sm.items);
-      const mealId = mealOr(p.mealId);
-      pushCard({ kind: 'meal', name: sm.name, items: sm.items, macros: tot, mealId });
-      return { text: 'Showed them "' + sm.name + '" (' + sm.items.length + ' items, ' + Math.round(tot.kcal) + ' kcal) for ' + mealName(mealId) + ', ready to confirm. NOT logged yet.' };
-    }
-    if (p.kind === 'estimate') {
-      // The estimate itself is the ESTIMATOR's job, not the conversation's: same calibrated prompt,
-      // same model, same review screen as the Estimate tab. The buddy only decides that one is
-      // wanted and passes on what it was told.
-      const files = pic ? [pic.file] : [];
-      const ctx = 'Context: food or drink consumed in England.' + (files.length ? ' A photo of the food is attached.' : '')
-        + ' Description: "' + p.description + '"' + personalFoodHint(db) + personalNumbersHint(db, p.description) + cofidRefHint(p.description);
-      const est = await claudeVision(files, ctx, { model: AI_MODEL, maxTokens: 3000, maxImg: 768, cacheText: AI_PROMPT });
-      setPic(null);
-      const mealId = mealOr(p.mealId);
-      pushCard({ kind: 'estimate', est, photos: pic ? [pic] : [], mealId });
-      return { text: 'Estimated "' + (est.name || p.description) + '" at ' + Math.round(est.kcal) + ' kcal, ' + Math.round(est.protein_g) + 'g protein, and showed it to them for ' + mealName(mealId) + '. NOT logged yet - they check it and tap. Do not repeat the numbers, they can see them.' };
-    }
-    return { text: 'Nothing to do.' };
-  }
-
-  async function send(text) {
-    const q = String(text || '').trim().slice(0, CHAT_MAX_CHARS);
-    if (!q || busy) return;
-    // No client-side premium gate. Talking to the buddy is how you reach it from Today now, and a
-    // free account that cannot say a single word to its own buddy is a locked front door. It spends
-    // from the same free monthly AI allowance as a meal estimate, and the proxy is the real gate:
-    // when the allowance runs out it comes back as free_limit, which aiRequest routes to the paywall
-    // at the moment the value has already been felt rather than before it.
-    const next = turns.concat([{ role: 'user', text: q, pic: pic ? pic.url : null }]);
-    /* LOCAL FIRST (design 48). A sentence that names one of your own foods, saved meals or words is
-       answered here, with the same card the model would have put up, and spends no AI read. A photo
-       always goes to the model: only it can see. */
-    const local = !pic && Talk.localMatch(q, Object.assign(toolCtx(), { words: (db.profile && db.profile.words) || [] }));
-    if (local) {
-      const tool = local.kind === 'saved_meal' ? 'log_saved_meal' : 'log_known_food';
-      const mealWord = local.mealId ? (dayMeals.find(m => m.id === local.mealId) || {}).name : null;
-      setTurns(next);   // the question first, so the card lands under it
-      const r = await runTool(tool, { name: local.name, grams: local.grams, meal: mealWord || '' });
-      if (!r.isError) {
-        setTurns(t => t.concat([{ role: 'buddy', text: "One of yours, so that one's free. Tap to log it." }]));
-        setDraft(''); setErr(null);
-        return;
-      }
-    }
-    setTurns(next); setDraft(''); setErr(null); setBusy(true);
-    try {
-      // Only the words go to the model; the cards are ours. A thread carrying a card in the middle
-      // is still a strictly alternating user/assistant conversation once they are filtered out.
-      const reply = await buddyChatReply(db, next.filter(t => t.role === 'user' || t.role === 'buddy'), runTool);
-      setTurns(t => t.concat([{ role: 'buddy', text: reply }]));
-    } catch (e) {
-      // The proxy already opened the paywall for tier errors; here we just say why nothing came back.
-      // Take the unanswered question back out of the thread and return it to the box: it keeps the
-      // turns strictly alternating (two user turns in a row is not a valid conversation to send) and
-      // means a retry is one tap rather than a retype. Everything from that question onwards goes,
-      // including any card a half-finished tool loop had already put up: a proposal from a turn that
-      // then fell over is not something to leave sitting there tappable.
-      setTurns(t => { const i = t.map(x => x.role).lastIndexOf('user'); return i < 0 ? t : t.slice(0, i); });
-      setDraft(q);
-      setErr(aiErrorText(e, 'I could not answer that just now.'));
-    }
-    setBusy(false);
-    try { inputRef.current && inputRef.current.focus(); } catch (_) {}
-  }
-  // The buddy's own portrait, repeated beside every thing it says. `Buddy.dc.html` puts it there on
-  // every turn rather than once at the top, which is most of what makes the thread read as a
-  // conversation with a character rather than as a log of replies.
-  const face = <div className="shrink-0 flex items-center justify-center" style={{ width: 34, height: 34, border: '2px solid var(--border)', background: 'var(--surface2)' }}><BuddyAvatar buddy={db.buddy || {}} px={1.3} /></div>;
-  const dayStamp = new Date(Store.todayISO() + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-  return (
-    <div className="fixed inset-0 flex items-end sm:items-center justify-center sm:p-4" style={{ zIndex: 80, background: 'rgba(20,17,26,0.62)' }} onClick={onClose}>
-      <BackClose onClose={onClose} />
-      <div className="w-full max-w-md sheet-panel sheet-up flex flex-col" style={{ height: '86vh', maxHeight: 680 }} onClick={e => e.stopPropagation()}>
-        {/* PURPLE, not ink. Every other sheet in the app opens with the ink title bar, and this one
-            does not, because it is not a panel of the app talking - it is the buddy. The design gives
-            the conversation the chrome colour at both ends and the paper page between them, so it
-            reads as its own place. */}
-        <div className="flex items-center gap-2.5 px-2.5 py-2 shrink-0 border-b-[3px]" style={{ background: 'var(--header)', borderColor: 'var(--border)' }}>
-          <div className="shrink-0 flex items-center justify-center" style={{ width: 38, height: 38, border: '2px solid var(--border)', background: 'var(--cardhead-bg)' }}><BuddyAvatar buddy={db.buddy || {}} px={1.5} /></div>
-          <div className="min-w-0 flex-1">
-            <div className="pf text-[11px] uppercase truncate" style={{ color: 'var(--header-text)', letterSpacing: '0.1em' }}>{who}</div>
-            <div className="pf text-[11px] uppercase truncate" style={{ color: 'var(--nav-off)', letterSpacing: '0.1em' }}>{busy ? 'Thinking…' : "Sees today's food, sleep and steps"}</div>
-          </div>
-          <button onClick={onClose} aria-label="Close" className="shrink-0 flex items-center justify-center" style={{ width: 34, height: 34, border: '2px solid var(--border)', background: 'var(--cardhead-bg)', color: 'var(--cardhead-text)' }}><Icon.close width="16" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto px-3 py-3" style={{ background: 'var(--bg)' }}>
-          <div className="pf text-[11px] uppercase text-center mb-3" style={{ color: 'var(--muted)', letterSpacing: '0.14em' }}>{dayStamp}</div>
-          {!turns.length && (
-            <div className="text-center py-2">
-              <div className="text-[12px] leading-snug mb-3 max-w-[17rem] mx-auto" style={{ color: 'var(--muted)' }}>I can see today's food, your sleep and steps, and how your trend is tracking. Ask me about any of it.</div>
-            </div>
-          )}
-          {turns.map((t, i) => t.role === 'card' ? (
-            <div key={i} className="flex gap-2 items-start mb-2.5">
-              {face}
-              <div className="min-w-0 flex-1">
-                <TalkCard card={t.card} db={db} mealName={mealName} done={t.done}
-                  onDone={(label) => setTurns(ts => ts.map((x, j) => j === i ? Object.assign({}, x, { done: label }) : x))}
-                  onAdd={onAdd} onAddItems={onAddItems} onAddMeal={onAddMeal} onSaveWeight={onSaveWeight} />
-              </div>
-            </div>
-          ) : (
-            <div key={i} className={'mb-2.5 flex gap-2 items-start ' + (t.role === 'user' ? 'justify-end' : 'justify-start')}>
-              {t.role !== 'user' && face}
-              {/* The bubbles keep their frame AND their offset shadow, which every other floating
-                  object in this design has. Flat bubbles on a flat page read as blocks of text. */}
-              <div className="pixel-box p-2.5 max-w-[80%] text-[12.5px] leading-snug" style={t.role === 'user'
-                ? { background: 'var(--accent)', color: 'var(--on-accent)' }
-                : { background: 'var(--card)' }}>
-                {t.pic && <img src={t.pic} alt="" className="w-20 h-20 object-cover mb-1.5" style={{ border: '2px solid var(--border)' }} />}
-                {t.text}
-              </div>
-            </div>
-          ))}
-          {busy && <div className="mb-2.5 flex gap-2 items-start">{face}<div className="pixel-box p-2.5 text-[12.5px]" style={{ background: 'var(--card)' }}><span className="dino-dot">.</span><span className="dino-dot">.</span><span className="dino-dot">.</span></div></div>}
-          {err && <div className="text-[11px] leading-snug mb-2 px-1" style={{ color: 'var(--danger-ink)' }}>{err}</div>}
-          <div ref={endRef} />
-        </div>
-        {/* ---- THE COMPOSER, in the chrome's purple, per the design ---- */}
-        <div className="shrink-0 px-2.5 pt-2.5 border-t-[3px]" style={{ background: 'var(--header)', borderColor: 'var(--border)', paddingBottom: 'calc(0.625rem + env(safe-area-inset-bottom))' }}>
-          {/* The openers move DOWN here and become a scrolling rail of chips. As a vertical stack on
-              the empty thread they were a menu you had to clear before you could type, and they
-              vanished the moment you said anything - which is exactly when a prompt is most useful. */}
-          <div className="flex gap-2 overflow-x-auto pb-2 -mx-2.5 px-2.5" style={{ scrollbarWidth: 'none' }}>
-            {CHAT_OPENERS.map(o => <button key={o} onClick={() => send(o)} disabled={busy}
-              className="shrink-0 pixel-btn text-[12px] px-3 py-2 whitespace-nowrap"
-              style={{ borderWidth: 2, background: 'var(--card)', color: 'var(--text)' }}>{o}</button>)}
-          </div>
-        {/* What a turn costs, where the turn is typed. One thing you say is one AI action however
-            many times the buddy has to go and look something up, so this counts down at the pace a
-            person would expect it to. Shown low and quiet: it is a fact about the tool, not a pitch. */}
-        {!isPremium && (() => {
-          const left = Math.max(0, FREE_AI_MONTHLY - (aiCalls || 0));
-          return <button onClick={() => { try { window.MPAYWALL && window.MPAYWALL({ type: 'free_limit' }); } catch (_) {} }}
-            className="shrink-0 flex items-center justify-between gap-2 pb-1.5 text-left w-full">
-            <span className="pf text-[11px] uppercase" style={{ color: 'var(--nav-off)', letterSpacing: '0.1em' }}>{left} of {FREE_AI_MONTHLY} free AI replies left</span>
-            <span className="pf text-[11px] uppercase shrink-0" style={{ color: 'var(--on-header-accent)', letterSpacing: '0.1em' }}>Go unlimited ›</span>
-          </button>;
-        })()}
-        {/* A photo waits here until you say what it is. A picture with no words is the weakest thing
-            you can hand the estimator, so the composer holds it and the next sentence goes with it. */}
-        {pic && <div className="shrink-0 flex items-center gap-2 pb-2">
-          <img src={pic.url} alt="" className="w-10 h-10 object-cover" style={{ border: '2px solid var(--border)' }} />
-          <span className="text-[11px] flex-1" style={{ color: 'var(--nav-off)' }}>Photo ready. Say what it is.</span>
-          <button onClick={() => setPic(null)} aria-label="Remove photo" className="hit px-2 text-base leading-none" style={{ color: 'var(--nav-off)' }}><Icon.close width="16" /></button>
-        </div>}
-        <div className="shrink-0 flex gap-2 items-stretch">
-          <button onClick={() => setCam(true)} disabled={busy} aria-label="Add a photo"
-            className="shrink-0 flex items-center justify-center" style={{ width: 42, border: '2px solid var(--border)', background: 'var(--cardhead-bg)', color: 'var(--cardhead-text)', opacity: busy ? 0.5 : 1 }}><Icon.cam width="24" height="24" /></button>
-          <input ref={inputRef} value={draft} onChange={e => setDraft(e.target.value.slice(0, CHAT_MAX_CHARS))}
-            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); send(draft); } }}
-            placeholder={'Ask ' + who + '…'} disabled={busy}
-            className="flex-1 min-w-0 px-3 py-3 text-[13px]" style={{ border: '2px solid var(--border)', background: 'var(--card)', color: 'var(--text)' }} />
-          <button onClick={() => send(draft)} disabled={busy || !draft.trim()} className="pf text-[11px] uppercase shrink-0 px-4"
-            style={{ border: '2px solid var(--border)', letterSpacing: '0.08em', background: 'var(--accent)', color: 'var(--on-accent)', opacity: (busy || !draft.trim()) ? 0.5 : 1 }}>Send</button>
-        </div>
-        <div className="text-[11px] mt-2 leading-snug shrink-0" style={{ color: 'var(--nav-off)' }}>{who} can get things wrong. Nothing is logged until you tap to confirm it.</div>
-        </div>
-        {cam && <MealCamera onFiles={fs => { const f = fs && fs[0]; if (f) setPic({ file: f, url: URL.createObjectURL(f) }); setCam(false); }} onClose={() => setCam(false)} />}
-      </div>
-    </div>
-  );
-}
+/* The chat window that used to be here (BuddyChatModal) is gone: you talk in the box now (box-talk.jsx). */
 /* CHOMPERS' PROFILE (design 48, note 08). Tap the dino and this is what opens, in place of the Play
    sheet's Buddy, Battle and Shop tabs. Top to bottom: the valley strip with Chompers in it, the name
    and stage with growth by ACTIVE DAYS (it never shrinks), field notes (what lives in your valley and
@@ -12011,14 +11794,12 @@ function WordsIKnow({ db, update, name, showToast, onBack }) {
 function MacrodexModal({ db, update, streak, onClose, onOpenFight, onOpenName, onLog, isPremium, showToast }) {
   // `Sheet` arms the back layer for us.
   useEffect(() => { if (db.onboarding && db.onboarding.sawDex) return; update(d => { d.onboarding = d.onboarding || {}; d.onboarding.sawDex = true; }); }, []);
-  const [chatting, setChatting] = useState(false);
   return (<>
     <Sheet title={(db.buddy && db.buddy.name) || 'Chompers'} onClose={onClose} wide z={50}>
       {/* The Play sheet's Buddy, Battle and Shop tabs are one profile now (design 48). The fight,
           the amber wallet and the shop are off the screen; their saved data stays as it was. */}
-      <ChompersProfile db={db} update={update} isPremium={isPremium} onOpenName={onOpenName} onChat={() => setChatting(true)} showToast={showToast} />
+      <ChompersProfile db={db} update={update} isPremium={isPremium} onOpenName={onOpenName} onChat={() => { onClose(); setTimeout(() => { const el = document.querySelector('.ms-boxtype'); if (el) el.focus(); }, 60); }} showToast={showToast} />
     </Sheet>
-    {chatting && <BuddyChatModal db={db} isPremium={isPremium} onClose={() => setChatting(false)} />}
   </>);
 }
 // Achievement trophies, earned once and recorded idempotently in game_awards['trophy:<id>']. Each has
@@ -14411,15 +14192,10 @@ function journeyBand(db, today, eggIncubating) {
    daily (`footer`: the target adjustment and Done for today). */
 function TodayHero({ et, tot, onDetails, footer, entries, onLog }) {
   // 35-reset: the calorie figure is one button that opens the day in detail (it replaced the
-  // LEFT/EATEN switch and the "Details ›" link). 44-tab-roots: each macro is its own button that
-  // opens that macro in place, under the columns - eaten of target, where most of it came from, and
-  // one way to log - so the commonest question ("why am I low on protein?") needs no sheet.
-  const [sel, setSel] = useState(null);
+  // LEFT/EATEN switch and the "Details ›" link). The macros are MacroColumns, shared with the strip
+  // under Home's valley (design 48).
   const remaining = et.eff.kcal - tot.kcal;
   const over = remaining < 0;
-  const MAC = [['Protein', tot.protein, et.eff.protein_g, PRO, 'pro', 'protein'], ['Carbs', tot.carbs, et.eff.carbs_g, CARB, 'carb', 'carbs'], ['Fat', tot.fat, et.eff.fat_g, FAT, 'fat', 'fat'], ['Fibre', tot.fiber, E.fiberTarget(et.eff.kcal).min, 'var(--fib)', 'fib', 'fiber']];
-  const cur = MAC.find(m => m[4] === sel);
-  const top = cur && (entries || []).reduce((b, e) => { const g = +((e.computed_macros || {})[cur[5]]) || 0; return g > (b ? b.g : 0) ? { name: e.name, g } : b; }, null);
   return (
     <Hero className="mb-2">
       <button onClick={onDetails} aria-label={Math.abs(Math.round(remaining)).toLocaleString('en-GB') + (over ? ' kcal over' : ' kcal left') + '. Open today in detail'} className="block w-full text-left px-4 pt-4 pb-1">
@@ -14433,7 +14209,32 @@ function TodayHero({ et, tot, onDetails, footer, entries, onLog }) {
         <span className="block text-[13px] mt-1.5 mb-2.5 tnum" style={{ color: 'var(--muted)' }}>{Math.round(tot.kcal).toLocaleString('en-GB')} eaten of {Math.round(et.eff.kcal).toLocaleString('en-GB')}</span>
         <PipMeter value={tot.kcal} target={et.eff.kcal} color={over ? 'var(--danger)' : 'var(--cal)'} cells={PLAN_CELLS} />
       </button>
-      <span className="grid grid-cols-4 gap-1 px-2.5 pt-2 pb-3">
+      <MacroColumns et={et} tot={tot} entries={entries} onLog={onLog} />
+      {footer}
+    </Hero>
+  );
+}
+/* THE DAY IN THE VALLEY'S SKY (design 48, R7Home): kcal left as the big pixel number, eaten of the
+   target under it. One button: it opens the day in detail. */
+function TodayHud({ et, tot, onDetails }) {
+  const remaining = et.eff.kcal - tot.kcal;
+  const over = remaining < 0;
+  return (<button onClick={onDetails} className="lv-hudbtn" aria-label={Math.abs(Math.round(remaining)).toLocaleString('en-GB') + (over ? ' kcal over' : ' kcal left') + '. Open today in detail'}>
+    <span className="flex items-baseline gap-2"><span className="num tnum lv-hudn" style={{ color: over ? 'var(--danger-ink)' : 'var(--good-ink)' }}>{Math.abs(Math.round(remaining)).toLocaleString('en-GB')}</span>
+      <span className="lv-hudl" style={{ color: over ? 'var(--danger-ink)' : 'var(--good-ink)' }}>{over ? 'kcal over' : 'kcal left'}</span></span>
+    <span className="lv-huds tnum">{Math.round(tot.kcal).toLocaleString('en-GB')} eaten of {Math.round(et.eff.kcal).toLocaleString('en-GB')}</span>
+  </button>);
+}
+/* 44-tab-roots: each macro is its own button that opens that macro in place, under the columns -
+   eaten of target, where most of it came from, and one way to log - so the commonest question ("why
+   am I low on protein?") needs no sheet. */
+function MacroColumns({ et, tot, entries, onLog, strip }) {
+  const [sel, setSel] = useState(null);
+  const MAC = [['Protein', tot.protein, et.eff.protein_g, PRO, 'pro', 'protein'], ['Carbs', tot.carbs, et.eff.carbs_g, CARB, 'carb', 'carbs'], ['Fat', tot.fat, et.eff.fat_g, FAT, 'fat', 'fat'], ['Fibre', tot.fiber, E.fiberTarget(et.eff.kcal).min, 'var(--fib)', 'fib', 'fiber']];
+  const cur = MAC.find(m => m[4] === sel);
+  const top = cur && (entries || []).reduce((b, e) => { const g = +((e.computed_macros || {})[cur[5]]) || 0; return g > (b ? b.g : 0) ? { name: e.name, g } : b; }, null);
+  return (<div className={strip ? 'ms-mstrip' : ''}>
+      <span className={'grid grid-cols-4 gap-1 ' + (strip ? 'px-1.5 pt-0.5 pb-1' : 'px-2.5 pt-2 pb-3')}>
         {MAC.map(([l, v, tg, c, k]) => {
           const isFib = k === 'fib';
           // Fibre is a goal to reach, never a limit: past the target it says "hit", not "over".
@@ -14443,7 +14244,7 @@ function TodayHero({ et, tot, onDetails, footer, entries, onLog }) {
           const on = sel === k;
           return (<button key={l} type="button" onClick={() => setSel(on ? null : k)} aria-expanded={on}
             aria-label={l + ', ' + (hit ? 'target hit' : n + ' g ' + (o ? 'over' : isFib ? 'to go' : 'left')) + (on ? '. Close' : '. Show where it came from')}
-            className="min-w-0 block text-left px-1 pt-1.5 pb-2" style={{ background: on ? 'var(--sunk)' : 'transparent', minHeight: 64 }}>
+            className="min-w-0 block text-left px-1 pt-1.5 pb-2" style={{ background: on ? 'var(--sunk)' : 'transparent', minHeight: strip ? 52 : 64 }}>
             <span className="flex items-center gap-1 text-[12px]" style={{ color: 'var(--' + k + '-ink)', fontWeight: 600 }}>{l}</span>
             <span className="flex items-baseline gap-1 mt-0.5 mb-1.5">
               {hit ? <span className="text-[15px]" style={{ color: 'var(--good-ink)', fontWeight: 700 }}>hit</span>
@@ -14461,9 +14262,7 @@ function TodayHero({ et, tot, onDetails, footer, entries, onLog }) {
         <div className="text-[13px] mt-1 leading-snug" style={{ color: 'var(--text)' }}>{top ? 'Most from ' + top.name + ', ' + Math.round(top.g) + ' g.' : 'Nothing logged with ' + cur[0].toLowerCase() + ' yet today.'}</div>
         {onLog && <button type="button" onClick={onLog} className="hit text-[13px] mt-0.5" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Log food</button>}
       </div></div>}
-      {footer}
-    </Hero>
-  );
+  </div>);
 }
 /* Everything the plan card used to carry under the macros, in one sheet (Today's "Details ›"). */
 function TodayDetailSheet({ db, et, tot, mode, isPremium, override, setShift, remCarbs, remFat, onCarry, onClose }) {
@@ -14759,7 +14558,7 @@ function ValleyBuddy({ buddy, asleep, px = 3 }) {
    in a small scene (a ground line, two dunes, a cactus) with an emote over its head, and a wide window
    below carries a pixel tail pointing at it, its name in the pixel face, one line, and either a ▶ menu
    of answers or a blinking ▼. `sprite` is any node (BuddyAvatar, an egg); tapping it calls onSpeaker. */
-function Dialogue({ name, mood, emote = '!', sprite, onSpeaker, speakerLabel, onDismiss, children, text, className = '', scene, away, nest, skin, prop, crest, living }) {
+function Dialogue({ name, mood, emote = '!', sprite, onSpeaker, speakerLabel, onDismiss, children, text, className = '', scene, away, nest, skin, prop, crest, living, when, hud, strip }) {
   const hasControls = React.Children.toArray(children).filter(Boolean).length > 0;
   const lv = scene === 'living' && living;
   const valley = scene === 'valley' || !!lv;
@@ -14791,6 +14590,7 @@ function Dialogue({ name, mood, emote = '!', sprite, onSpeaker, speakerLabel, on
           {lv.v.pteros && <ValleyNeighbour species="mort" x={132} y={86} flip />}
           {!away && React.cloneElement(speaker, { style: { left: (lv.x / 160 * 100) + '%', bottom: 'calc(' + ((90 - lv.y) / 90 * 100) + '% - 33px)' } })}
           {emote && !away && <span className="ms-emote" aria-hidden="true" style={{ left: 'calc(' + (lv.x / 160 * 100) + '% + 22px)' }}>{emote}</span>}
+          {hud && <div className="lv-hud">{hud}</div>}
         </div>
       ) : valley ? (
         <div className={'ms-valley' + (night ? ' vl-is-night' : '')}>
@@ -14810,6 +14610,7 @@ function Dialogue({ name, mood, emote = '!', sprite, onSpeaker, speakerLabel, on
         {emote && <span className="ms-emote" aria-hidden="true">{emote}</span>}
       </div>
       )}
+      {strip}
       <div className="ms-dbox">
         <svg className="ms-tail" viewBox="0 0 12 7" aria-hidden="true"><path className="o" d="M5 0h2v1h1v1h1v1h1v1h1v1h1v2H0V5h1V4h1V3h1V2h1V1h1z" /><path className="i" d="M5 2h2v1h1v1h1v1h1v2H2V5h1V4h1V3h1z" /></svg>
         <div className="flex items-baseline gap-2 mb-1.5 min-h-[18px]">
@@ -14817,6 +14618,7 @@ function Dialogue({ name, mood, emote = '!', sprite, onSpeaker, speakerLabel, on
           {/* The Patron crest: a paying supporter's buddy wears a ★ on its name plate (PREMIUM_GROWTH_PLAN.md §4). */}
           {crest && <span className="self-center inline-flex" role="img" aria-label="Premium supporter" title="Premium supporter" style={{ color: 'var(--link)', lineHeight: 0 }}><Icon.star width="16" height="16" /></span>}
           {mood && <span className="text-[12px]" style={{ color: 'var(--muted)' }}>{mood}</span>}
+          {when && !onDismiss && <span className="ml-auto text-[12px] tnum" style={{ color: 'var(--muted)' }}>{when}</span>}
           {onDismiss && <button onClick={onDismiss} aria-label="Not now" className="ml-auto -my-3 -mr-3 w-11 h-11 flex items-center justify-center shrink-0" style={{ color: 'var(--muted)' }}><Icon.close width="16" /></button>}
         </div>
         {text != null && <div data-voice data-buddy className="text-[15px] leading-snug">{text}</div>}
@@ -14834,8 +14636,10 @@ function Menu({ items, className = '' }) {
     {list.map((it, i) => (
       <button key={it.key || it.label} role="menuitem" onClick={it.onClick} disabled={it.disabled} className="ms-dmenu-i">
         {i === 0 && !it.done && <span className="ms-dmenu-cur" aria-hidden="true"><Cursor /></span>}
-        <span className="flex-1 min-w-0" style={it.done ? { color: 'var(--muted)', textDecoration: 'line-through' } : null}>{it.label}</span>
-        {it.sub && <span className="text-[13px] shrink-0" style={{ color: 'var(--muted)', fontWeight: 400 }}>{it.sub}</span>}
+        <span className="flex-1 min-w-0" style={it.done ? { color: 'var(--muted)', textDecoration: 'line-through' } : null}>{it.label}
+          {it.sub && it.fig != null && <span className="block text-[13px]" style={{ color: 'var(--muted)', fontWeight: 400 }}>{it.sub}</span>}</span>
+        {it.sub && it.fig == null && <span className="text-[13px] shrink-0" style={{ color: 'var(--muted)', fontWeight: 400 }}>{it.sub}</span>}
+        {it.fig != null && <span className="num text-[13px] tnum shrink-0">{it.fig}</span>}
         {it.done && <span className="shrink-0" style={{ color: 'var(--good-ink)' }}><Icon.check width="16" /></span>}
       </button>
     ))}
@@ -14843,7 +14647,8 @@ function Menu({ items, className = '' }) {
 }
 /* THE BUDDY'S LINE on Today, in the dialogue pattern. Answers (choices, the primary and secondary
    buttons, the egg's hatch list) are one ▶ menu; the inline weigh-in stays the inline weigh-in. */
-function BuddyLine({ db, buddy, bp, onOpenPlay, tasks, msg, away, dueCheckin, onTalk, onSnap, placeholder }) {
+function BuddyLine({ db, buddy, bp, onOpenPlay, tasks, msg, away, dueCheckin, onTalk, onSnap, placeholder, hud, strip }) {
+  const talk = useBoxTalk({ db, placeholder });
   const asleep = bp.mood === 'asleep' || buddy.asleep;
   const mood = MOOD_META[bp.mood] || MOOD_META.content;
   const incubating = !!(db.buddy && db.buddy.hatched === false);
@@ -14856,7 +14661,7 @@ function BuddyLine({ db, buddy, bp, onOpenPlay, tasks, msg, away, dueCheckin, on
   const items = incubating && tasks
     ? tasks.map(t => ({ key: t.k, label: t.label, done: t.done, onClick: t.done ? undefined : t.go }))
     : msg ? [].concat(
-        (msg.choices || []).map(c => c && { label: c.label, sub: c.sub, onClick: answered(c.onClick, 'nod') }),
+        (msg.choices || []).map(c => c && { label: c.label, sub: c.sub, fig: c.fig, onClick: answered(c.onClick, 'nod') }),
         msg.primary && msg.primary.onClick ? [{ label: msg.primary.label, onClick: answered(msg.primary.onClick, 'nod') }] : [],
         msg.secondary && msg.secondary.onClick ? [{ label: msg.secondary.label, onClick: answered(msg.secondary.onClick, 'shake') }] : []) : [];
   // Design 48: with nothing due, the box still opens with a line, so the place you log is always here.
@@ -14869,23 +14674,16 @@ function BuddyLine({ db, buddy, bp, onOpenPlay, tasks, msg, away, dueCheckin, on
       mood={incubating ? null : mood.label.toLowerCase()}
       scene="living" living={{ v, x: 46, y: 71 }}
       sprite={<ValleyBuddy buddy={db.buddy} px={3} asleep={asleep} />} onSpeaker={onOpenPlay} speakerLabel={'Open ' + who}
-      onDismiss={msg && msg.dismiss && !incubating ? msg.dismiss : null} text={text}>
-      {msg && !incubating && msg.meter && <div className="mt-2"><PipMeter value={msg.meter.pct} target={100} color={msg.meter.color} small overIsFine /></div>}
-      {msg && !incubating && msg.weigh && <WeighInline unit={msg.weigh.unit} seedKg={msg.weigh.seedKg} onSave={answered(msg.weigh.onSave, 'nod')} />}
-      {items.length > 0 && <Menu items={items} />}
-      {onTalk && <BoxInput placeholder={placeholder} onTalk={onTalk} onSnap={onSnap} />}
+      onDismiss={msg && msg.dismiss && !incubating && !talk.active ? msg.dismiss : null} text={talk.active ? null : text}
+      when={new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} hud={hud} strip={strip}>
+      {talk.active ? talk.view : (<>
+        {msg && !incubating && msg.meter && <div className="mt-2"><PipMeter value={msg.meter.pct} target={100} color={msg.meter.color} small overIsFine /></div>}
+        {msg && !incubating && msg.weigh && <WeighInline unit={msg.weigh.unit} seedKg={msg.weigh.seedKg} onSave={answered(msg.weigh.onSave, 'nod')} />}
+        {items.length > 0 && <Menu items={items} />}
+      </>)}
+      {onTalk && talk.input}
     </Dialogue>
   );
-}
-/* THE BOX'S FOOT (design 48). Type, talk or snap, always in the same place under Chompers' line.
-   Typing and talking open the conversation, which logs from a sentence; the camera opens the photo
-   log. The placeholder says what this tab's box can take. */
-function BoxInput({ placeholder, onTalk, onSnap }) {
-  return (<div className="ms-boxinput">
-    <button type="button" className="ms-boxtype" onClick={onTalk}>{placeholder || 'Type it, say it, or snap it'}</button>
-    <button type="button" onClick={onTalk} aria-label="Talk"><Icon.mic width="24" height="24" /></button>
-    {onSnap && <button type="button" onClick={onSnap} aria-label="Snap a photo"><Icon.photo width="24" height="24" /></button>}
-  </div>);
 }
 /* The fight, the shop and foraging left the screen in design 48. An ask from the old ladder that
    would send you to one of them is not shown. */
@@ -14934,7 +14732,8 @@ function slotAsk(db, date, meals, today, now) {
 /* THE BOX ON A TAB (design 48, note 05): who, one line, the answers with the likely one first and
    priced, then the type, talk or snap row. Home's box stands in the valley; a tab's sits under its
    hero with a small Chompers beside the name. */
-function TabBox({ db, text, items, placeholder, onTalk, onSnap, children }) {
+function TabBox({ db, text, items, placeholder, onTalk, onSnap, children, date }) {
+  const talk = useBoxTalk({ db, placeholder, date });
   const buddy = db.buddy || {};
   const name = buddy.hatched === false ? 'Your egg' : (buddy.name || 'Chompers');
   if (!text && !(items && items.length) && !children && !onTalk) return null;   // nothing to say, nowhere to type
@@ -14944,10 +14743,12 @@ function TabBox({ db, text, items, placeholder, onTalk, onSnap, children }) {
         <span className="shrink-0" style={{ lineHeight: 0 }} aria-hidden="true"><BuddyAvatar buddy={buddy} px={1.1} /></span>
         <span className="num text-[13px]" style={{ color: 'var(--link)' }}>{name}</span>
       </div>
-      {text && <div data-voice data-buddy className="text-[15px] leading-snug">{text}</div>}
-      {items && <Menu items={items} />}
-      {children}
-      {onTalk && <BoxInput placeholder={placeholder} onTalk={onTalk} onSnap={onSnap} />}
+      {talk.active ? talk.view : (<>
+        {text && <div data-voice data-buddy className="text-[15px] leading-snug">{text}</div>}
+        {items && <Menu items={items} />}
+        {children}
+      </>)}
+      {onTalk && talk.input}
     </div>
   </section>);
 }
@@ -14969,7 +14770,7 @@ function mealAsk(db, today, now) {
   return {
     kind: 'meal', mealId: meal.id, mealName: nm, options: opts.slice(0, 2),
     text: opts.length ? nm + ' time. What did you have?' : nm + ' time. What did you have? Tell me below, or snap it.',
-    choices: opts.slice(0, 2).map((o, i) => ({ label: o.label, sub: o.kcal.toLocaleString('en-GB') + ' kcal', act: 'meal_' + i })),
+    choices: opts.slice(0, 2).map((o, i) => ({ label: o.label, sub: o.sub, fig: o.kcal.toLocaleString('en-GB'), act: 'meal_' + i })),
     secondary: { label: 'Not yet', act: 'meal_skip' },
   };
 }
@@ -15459,7 +15260,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
         : a === 'insight_train' ? () => { ackInsight(); setView('train'); }
         : a === 'insight_checkin' ? () => { ackInsight(); onCheckIn(); }
         : null;
-      return { label: btn.label, sub: btn.sub, onClick };
+      return { label: btn.label, sub: btn.sub, fig: btn.fig, onClick };
     };
     // Dismissing (×) a raised item. The weekly recap is acked for the week; everything else snoozes by
     // its key for its cooldown.
@@ -15535,10 +15336,14 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
         const due = !!(week && week.due);
         const tn = trainNextSummary(db);
         const BLOCKS = {
-          plan: <TodayHero et={et} tot={tot} entries={entriesOn(db, Store.todayISO())} onLog={() => onQuickAdd(false)} onDetails={() => setDetailOpen(true)} footer={<>{phaseRow}{adjRow}{doneRow}</>} />,
+          // Design 48 (R7Home): the day's numbers live in the valley (kcal left in the sky, the macros
+          // as a strip under it), so the plan card is only the notes that used to sit at its foot.
+          plan: [phaseRow, adjRow, doneRow].some(Boolean) ? <Hero className="mb-5 ms-plannotes">{phaseRow}{adjRow}{doneRow}</Hero> : null,
           buddy: (<>
             <BuddyLine db={db} buddy={buddy} bp={bp} onOpenPlay={onOpenPlay} tasks={eggIncubating ? hatchTasks : null} msg={msg}
               away={false} dueCheckin={due && !msgChecksIn}
+              hud={<TodayHud et={et} tot={tot} onDetails={() => setDetailOpen(true)} />}
+              strip={<MacroColumns strip et={et} tot={tot} entries={entriesOn(db, Store.todayISO())} onLog={() => onQuickAdd(false)} />}
               onTalk={onTalk} onSnap={() => onQuickAdd({ scan: true })} />
             {/* ONE THING ASKING. The first of these that applies is the only one drawn, as a row. The
                 quieter ones wait while the buddy is already asking something of its own. */}
@@ -15566,16 +15371,15 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
                 render: () => <PremiumNudge compact db={db} update={update} reason="manual" trackKey="today_top" headline="Log a meal in one snap" /> },
             ]} />
           </>),
-          recovery: (<Section menu title="Today">
+          recovery: (<Section menu>
             <ValleyRow db={db} today={today} onOpen={onOpenPlay} />
-            <Row icon={<Icon.dumbbell width="24" />} title="Training" onClick={() => setView('train')}
-              sub={!tn ? 'Set up a training block' : tn.done ? tn.name + ' is finished' : tn.weekDone ? 'This week is done' : (tn.live ? 'In progress · ' : '') + tn.session + (tn.day ? ' · ' + tn.day : '')}
+            <Row icon={<Icon.dumbbell width="24" />} title={tn && !tn.done && !tn.weekDone ? 'Next: ' + tn.session : 'Training'} onClick={() => setView('train')}
+              sub={!tn ? 'Set up a training block' : tn.done ? tn.name + ' is finished' : tn.weekDone ? 'This week is done' : (tn.live ? 'In progress' : (tn.day || 'Up next')) + ' · Training'}
               fig={tn && tn.left ? tn.left : null} unit={tn && tn.left ? 'left' : null}
               peek={tn && !tn.done && !tn.weekDone ? <Peek facts={[
                 ['Next', tn.session + (tn.day ? ' · ' + tn.day : '')],
                 ['This week', tn.left + ' session' + (tn.left === 1 ? '' : 's') + ' to go'],
               ]} /> : null} />
-            <JourneyRow week={week} />
             <Row icon={<Icon.moon width="24" />} title="Recovery" sub={recoverySummary(db)} onClick={() => setRecoveryOpen(true)} openLabel="Open Recovery"
               peek={<RecoveryPeek db={db} />} />
           </Section>),
@@ -16171,10 +15975,10 @@ function FoodLog({ db, update, openLog, showToast, onSwitch, onTalk }) {
           showToast && showToast('Logged ' + String(ask.mealName).toLowerCase() + ', ' + opt.kcal.toLocaleString('en-GB') + ' kcal.', 'Undo',
             () => update(d => { d.log_entries = (d.log_entries || []).filter(e => ids.indexOf(e.id) < 0); }));
         };
-        const items = ask ? ask.options.map((o, k) => ({ key: 'o' + k, label: o.label, sub: o.kcal.toLocaleString('en-GB') + ' kcal', onClick: () => fill(o) }))
+        const items = ask ? ask.options.map((o, k) => ({ key: 'o' + k, label: o.label, sub: o.sub, fig: o.kcal.toLocaleString('en-GB'), onClick: () => fill(o) }))
           .concat([{ key: 'skip', label: 'Not today', onClick: () => update(d => { d.profile = d.profile || {}; d.profile.slotAskSkip = Object.assign({}, d.profile.slotAskSkip, { [date]: (((d.profile.slotAskSkip || {})[date]) || []).concat([ask.mealId]) }); }) }]) : null;
         return <TabBox db={db} text={ask ? ask.text : null} items={items}
-          placeholder="Add food, or fix a line by saying it"
+          placeholder="What did you eat?"
           onTalk={onTalk} onSnap={() => openLog({ date, mealId: (ask && ask.mealId) || meals[0].id, scan: true })} />;
       })()}
       </div>
@@ -22682,12 +22486,13 @@ const BOTTOM_NAV = ['dashboard', 'foodlog', 'train', 'goals'].map(k => NAV_ITEMS
 /* THE TAB BAR (35-reset, DESIGN.md). Purple, five slots, the gold A button raised in the middle. Labels
    are Plex Sans at the 11px floor; the active tab takes the on-bar gold plus the pixel ▶ cursor, so
    the state is never colour alone. */
-function BottomNav({ view, setView, onAdd }) {
+function BottomNav({ view, setView, onAdd, onSnap, buddy }) {
   return (
     <nav className="lg:hidden fixed bottom-0 inset-x-0 max-w-md mx-auto grid items-stretch z-40" aria-label="Tabs"
       style={{ gridTemplateColumns: '1fr 1fr 84px 1fr 1fr', height: 'calc(64px + env(safe-area-inset-bottom))', paddingBottom: 'env(safe-area-inset-bottom)', background: 'var(--header)', boxShadow: '0 -2px 0 0 var(--border)' }}>
       {BOTTOM_NAV.slice(0, 2).map(([k, l, Ic]) => <NavBtn key={k} k={k} l={l} Ic={Ic} view={view} setView={setView} />)}
-      <button onClick={onAdd} aria-label="Add food" className="ms-fab justify-self-center self-start flex items-center justify-center" style={{ marginTop: -14 }}><Icon.plus width="24" height="24" /></button>
+      {/* The gold button (design 48, R6Talk): tap to snap what you're eating, hold to talk to the box. */}
+      <SnapTalkButton onSnap={onSnap || onAdd} buddy={buddy} onNoBox={() => setView('dashboard')} />
       {BOTTOM_NAV.slice(2).map(([k, l, Ic]) => <NavBtn key={k} k={k} l={l} Ic={Ic} view={view} setView={setView} />)}
     </nav>
   );
@@ -24736,7 +24541,6 @@ function App() {
   const [settle, setSettle] = useState(null); // { id, cam }
   const openSettle = (id, cam) => { setAdding(null); setSettle({ id: id, cam: !!cam }); };
   const settleEntry = settle ? (db.log_entries || []).find(e => e.id === settle.id) : null;
-  const [talking, setTalking] = useState(false);   // the buddy conversation, opened from the Today dock
   const [fresh, setFresh] = useState(false);
   const [checkingIn, setCheckingIn] = useState(false); // true = fresh check-in, 'review' = reopen the pending proposal
   const [weighing, setWeighing] = useState(false);     // the quick weigh sheet: true = weigh, 'resume' = un-pause
@@ -25653,7 +25457,13 @@ function App() {
   const _today = Store.todayISO();
   const appStreak = computeStreak(activeDatesSet(db), new Set((db.freezes && db.freezes.frozen) || []), _today, new Set(plannedActiveDates(db))).streak;
   const appBuddy = Game.growthView((db.buddy && db.buddy.stage) || 0, activeDatesSet(db).size);
+  // Every box logs through these (see box-talk.jsx). There is no chat window any more.
+  const saveWeight = (kg) => { const tday = Store.todayISO(); update(d => { d.weight_entries = d.weight_entries || []; const ex = d.weight_entries.find(x => x.date === tday); if (ex) ex.scale_weight = +kg.toFixed(2); else d.weight_entries.push({ id: Store.uid(), date: tday, scale_weight: +kg.toFixed(2) }); recomputeTrend(d); }); showToast('Logged ' + fmtWeight(kg, db.profile.weight_unit) + '. Nice one.'); };
+  const boxCtx = { addEntry: (d, m, i) => addEntry(d, m, i), addMeal: (d, m, i) => addMeal(d, m, i), addEstimateItems: (d, m, i) => addEstimateItems(d, m, i), saveWeight, update, dbRef, showToast,
+    openScreen: (v) => { if (v === 'checkin') { setView('goals'); setCheckingIn(true); } else if (v === 'weigh') { setView('dashboard'); setWeighing(true); } else if (v === 'play') { setDexOpen(true); } else setView(v); } };
+  const focusBox = () => { setTimeout(() => { const el = document.querySelector('.ms-boxtype'); if (el) { el.focus(); try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {} } }, 30); };
   return (
+    <BoxCtx.Provider value={boxCtx}>
     <div className="lg:pl-56">
       <Sidebar view={view} setView={setView} onAdd={() => setAdding({ date: Store.todayISO(), mealId: meals[0].id })} onOpenPlay={() => setDexOpen(true)} week={week} onPremium={paidPremium || !subKnown ? null : week.inWeek ? () => setWeekSheet('status') : () => openPremium('sidebar')} />
       {/* On EVERY screen, sessions included. It used to step aside for a session, which made the
@@ -25676,10 +25486,10 @@ function App() {
           <button onClick={() => window.location.reload()} className="pixel-btn px-3 py-2 text-[11px] shrink-0" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}>Reload</button>
         </div>
       </div>}
-      {view === 'dashboard' && <Dashboard db={db} update={update} onCheckIn={() => setCheckingIn(true)} onReview={() => setCheckingIn('review')} onWeigh={(k) => setWeighing(k === 'resume' ? 'resume' : true)} setView={setView} onQuickAdd={(opt) => setAdding({ date: Store.todayISO(), mealId: meals[0].id, alc: opt === true, scan: !!(opt && opt.scan), describe: !!(opt && opt.describe) })} showToast={showToast} onOpenRecipe={(id) => { setOpenRecipeId(id); setView('recipes'); }} onOpenFridge={() => { setOpenFridge(true); setView('recipes'); }} onOpenPlay={() => setDexOpen(true)} onTalk={() => setTalking(true)} isPremium={isPremium} aiCalls={aiCalls} premWeek={week} />}
-      {view === 'foodlog' && <FoodLog db={db} update={update} openLog={setAdding} showToast={showToast} onTalk={() => setTalking(true)} onSwitch={(v) => setView(v === 'recipes' ? 'recipes' : 'foodlog')} />}
+      {view === 'dashboard' && <Dashboard db={db} update={update} onCheckIn={() => setCheckingIn(true)} onReview={() => setCheckingIn('review')} onWeigh={(k) => setWeighing(k === 'resume' ? 'resume' : true)} setView={setView} onQuickAdd={(opt) => setAdding({ date: Store.todayISO(), mealId: meals[0].id, alc: opt === true, scan: !!(opt && opt.scan), describe: !!(opt && opt.describe) })} showToast={showToast} onOpenRecipe={(id) => { setOpenRecipeId(id); setView('recipes'); }} onOpenFridge={() => { setOpenFridge(true); setView('recipes'); }} onOpenPlay={() => setDexOpen(true)} onTalk={focusBox} isPremium={isPremium} aiCalls={aiCalls} premWeek={week} />}
+      {view === 'foodlog' && <FoodLog db={db} update={update} openLog={setAdding} showToast={showToast} onTalk={focusBox} onSwitch={(v) => setView(v === 'recipes' ? 'recipes' : 'foodlog')} />}
       {view === 'recipes' && <Recipes onSwitch={(v) => setView(v === 'recipes' ? 'recipes' : 'foodlog')} db={db} update={update} showToast={showToast} importUrl={recipeImport} onConsumeImport={() => setRecipeImport(null)} openRecipeId={openRecipeId} onConsumeOpen={() => setOpenRecipeId(null)} openFridge={openFridge} onConsumeFridge={() => setOpenFridge(false)} onLogRecipe={(mealId, recipe, mode, portion) => logRecipeServing(Store.todayISO(), mealId, recipe, mode, portion)} onLogOn={(date, recipe, portion) => logRecipeServing(date, mealsForDay(db, date)[0].id, recipe, 'single', portion)} onSaveMeal={saveRecipeAsMeal} isPremium={isPremium} />}
-      {view === 'train' && <TrainTab db={db} update={update} showToast={showToast} isPremium={isPremium} onTalk={() => setTalking(true)}
+      {view === 'train' && <TrainTab db={db} update={update} showToast={showToast} isPremium={isPremium} onTalk={focusBox}
         onFocusMode={(on) => {
           focusModeRef.current = on;
           setFocusMode(on);
@@ -25691,24 +25501,14 @@ function App() {
         onUpgrade={(feature) => { setPaywall({ reason: feature || 'training' }); window.MTRACK && MTRACK('paywall_view', { reason: feature || 'training' }); }} />}
       {/* Progress is a tab (35-reset), so it is a root with no way back - except when You opened it,
           where Back returns there. */}
-      {view === 'goals' && <Goals onTalk={() => setTalking(true)} onBack={goalsFrom === 'more' ? () => setView('more') : undefined} backLabel="You" db={db} update={update} showToast={showToast} onCheckIn={() => setCheckingIn(true)} onWeigh={() => setWeighing(true)} onOpenSetting={(key) => { setSettingFrom('goals'); setSettingScreen(key); setView('more'); }} />}
+      {view === 'goals' && <Goals onTalk={focusBox} onBack={goalsFrom === 'more' ? () => setView('more') : undefined} backLabel="You" db={db} update={update} showToast={showToast} onCheckIn={() => setCheckingIn(true)} onWeigh={() => setWeighing(true)} onOpenSetting={(key) => { setSettingFrom('goals'); setSettingScreen(key); setView('more'); }} />}
       {view === 'more' && <More onOpenProgress={() => setView('goals')} db={db} update={update} onSignOut={signOut} onReset={resetAll} onFreshReset={freshStart} onDeleteAccount={deleteAccount} onFreshStart={() => setFresh(true)} email={session.user.email} isAdmin={isAdmin} onOpenAdmin={() => setView('admin')} sub={sub} isPremium={isPremium} aiCalls={aiCalls} week={week} onUpgrade={(source) => openPremium(source || 'menu', week.inWeek ? 'week_ending' : week.offerEnds ? 'offer' : 'manual')} onManage={openPortal} rewards={rewards} showToast={showToast} initialScreen={settingScreen} onConsumeInitial={() => setSettingScreen(null)}
         backTo={settingFrom} onReturn={() => { setSettingFrom(null); try { window.scrollTo(0, 0); } catch (_) {} _setView('goals'); }} />}
       {view === 'admin' && isAdmin && <AdminPanel onBack={() => setView('more')} adminEmail={session.user.email} update={update} />}
       {/* Hidden while a workout is being logged: the session player is a focused mode, so the tab
           bar and the centre Add button get out of the way of the one control that matters there. */}
-      {!focusMode && <BottomNav view={view} setView={setView} onAdd={() => setAdding({ date: Store.todayISO(), mealId: meals[0].id })} />}
-      {/* The conversation lives HERE rather than inside Dashboard because its whole point is that it
-          can act: addEntry, addMeal and addEstimateItems are App's, and a tool loop that had to ask
-          a parent to write for it would be a worse version of the same thing. */}
-      {talking && (() => { const tday = Store.todayISO(); const tmeals = mealsForDay(db, tday); return (
-        <BuddyChatModal db={db} isPremium={isPremium} meals={tmeals} aiCalls={aiCalls} onClose={() => setTalking(false)}
-          onAdd={(mealId, item) => addEntry(tday, mealId, item)}
-          onAddMeal={(mealId, items) => addMeal(tday, mealId, items)}
-          onAddItems={(mealId, items) => addEstimateItems(tday, mealId, items)}
-          onSaveWeight={(kg) => { update(d => { d.weight_entries = d.weight_entries || []; const ex = d.weight_entries.find(x => x.date === tday); if (ex) ex.scale_weight = +kg.toFixed(2); else d.weight_entries.push({ id: Store.uid(), date: tday, scale_weight: +kg.toFixed(2) }); recomputeTrend(d); }); showToast('Logged ' + fmtWeight(kg, db.profile.weight_unit) + '. Nice one.'); }}
-          onOpenScreen={(view) => { setTalking(false); if (view === 'checkin') { setView('goals'); setCheckingIn(true); } else if (view === 'weigh') { setView('dashboard'); setWeighing(true); } else if (view === 'play') { setDexOpen(true); } else setView(view); }} />
-      ); })()}
+      {!focusMode && <BottomNav view={view} setView={setView} buddy={db.buddy} onAdd={() => setAdding({ date: Store.todayISO(), mealId: meals[0].id })}
+        onSnap={() => setAdding({ date: Store.todayISO(), mealId: suggestMealId(db, meals) || meals[0].id, scan: true })} />}
       {adding && <LogSheet db={db} update={update} meals={mealsForDay(db, adding.date)} target={adding} onAdd={(mealId, item) => addEntry(adding.date, mealId, item)} onAddMeal={(mealId, items) => addMeal(adding.date, mealId, items)} onAddItems={(mealId, items, replaceIds) => addEstimateItems(adding.date, mealId, items, replaceIds)} onClose={() => setAdding(null)} onSettle={(id) => openSettle(id, true)} isPremium={isPremium} aiCalls={aiCalls} />}
       {settleEntry && <PhotoUpdateSheet db={db} entry={settleEntry} autoCam={settle.cam} onClose={() => setSettle(null)}
         onSave={(item) => { setSettle(null); savePhotoUpdateWithUndo(update, showToast, settleEntry, item); }} />}
@@ -25744,6 +25544,7 @@ function App() {
       <Toast toast={toast} onClose={() => setToast(null)} lifted={focusMode} />
       {showWelcome && <WelcomeCarousel theme={(db.profile && db.profile.theme) || 'light'} buddy={db.buddy} why={WHY_PHRASE[(db.profile || {}).why]} onDone={() => setShowWelcome(false)} />}
     </div>
+    </BoxCtx.Provider>
   );
 }
 // Last line of defence: nothing upstream renders without one of these, so any exception that

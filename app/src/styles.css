@@ -737,9 +737,48 @@ input[type="range"] { min-height: 44px; accent-color: var(--accent); }
 .theme-dark .lv-band svg.lv-day { display: none; }
 .lv-band .ms-emote { top: auto; bottom: calc(21% + 46px); }
 .lv-band + .ms-dbox .ms-tail { left: calc(28.75% - 14.5px); }
-.ms-boxinput { display: flex; align-items: center; gap: 4px; margin-top: 12px; min-height: 48px; padding: 0 4px 0 12px; background: var(--bg); box-shadow: 0 0 0 1px var(--hairline-strong); }
+.ms-boxinput { display: flex; align-items: center; gap: 2px; margin: 14px -4px -2px; min-height: 48px; padding: 0 2px 0 12px; background: var(--bg); box-shadow: 0 0 0 2px var(--hairline-strong); }
+.ms-boxinput.on { box-shadow: 0 0 0 2px var(--link); }
 .ms-boxinput > button { min-width: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center; color: var(--link); }
 .ms-boxinput > button.ms-boxtype { flex: 1; justify-content: flex-start; color: var(--muted); font-size: 15px; text-align: left; }
+.ms-boxinput > input.ms-boxtype { flex: 1; min-width: 0; height: 44px; background: transparent; border: 0; outline: 0; font-size: 16px; color: var(--text); }
+.ms-boxinput > input.ms-boxtype::placeholder { color: var(--muted); }
+.ms-boxinput:focus-within { box-shadow: 0 0 0 2px var(--link); }
+/* THE TALK, INSIDE THE BOX (design 48, R4Home and R7Home). What you said sits as a pale chip on the
+   right; what Chompers read comes back as lines, each priced in pixel figures; then one outlined
+   button to log it and quiet links beside it; once it counts, a ticked note with Undo. */
+.ms-btalk { display: flex; flex-direction: column; gap: 8px; }
+.ms-bsaid { align-self: flex-end; max-width: 85%; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; padding: 8px 12px; background: var(--sunk); font-size: 15px; line-height: 1.35; }
+.ms-bsaid img { width: 120px; height: 90px; object-fit: cover; display: block; box-shadow: 0 0 0 2px var(--border); }
+.ms-bline { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 0; border-bottom: 1px solid var(--hairline); }
+.ms-bline:first-child { border-top: 1px solid var(--hairline); }
+.ms-bline-t { display: block; font-size: 15px; font-weight: 600; line-height: 1.3; }
+.ms-bline-d { display: block; font-size: 13px; color: var(--muted); line-height: 1.3; margin-top: 1px; }
+.ms-bacts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 10px; }
+.ms-bbtn { min-height: 44px; padding: 0 16px; font-size: 15px; font-weight: 700; color: var(--text); background: var(--card);
+  box-shadow: 0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border); }
+.ms-bbtn:active { background: var(--sunk); transform: translateY(1px); }
+.ms-blink { min-height: 44px; padding: 0 2px; font-size: 14px; font-weight: 600; color: var(--link); }
+.ms-bdone { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; padding: 0 4px 0 12px; background: var(--sunk); font-size: 14px; font-weight: 600; color: var(--good-ink); }
+.ms-bdone .ms-blink { flex-shrink: 0; }
+/* The day in the valley's sky (R7Home), and the macros as a strip under the band. */
+.lv-hud { position: absolute; left: 14px; top: 10px; z-index: 2; }
+.lv-hudbtn { display: flex; flex-direction: column; align-items: flex-start; text-align: left; min-height: 44px; padding: 4px 6px; margin: -4px -6px; }
+.lv-hudn { font-size: 34px; line-height: 1; }
+.lv-hudl { font-size: 14px; font-weight: 700; }
+.lv-huds { font-size: 13px; color: var(--muted); margin-top: 4px; }
+.ms-mstrip { margin: 0 -20px; padding: 4px 14px 2px; background: var(--card); box-shadow: 0 2px 0 0 var(--border); }
+.theme-dark .ms-mstrip { box-shadow: 0 2px 0 0 #3a3a48; }
+.ms-mstrip + .ms-dbox { margin-top: 18px; }
+.ms-mstrip + .ms-dbox .ms-tail { left: calc(28.75% - 14.5px); }
+.ms-plannotes:empty { display: none; }
+/* Hold to talk (R6Talk): the listening card stands over the tab bar on a dimmed screen. */
+.ms-listen { position: fixed; inset: 0; z-index: 90; display: flex; align-items: flex-end; justify-content: center; padding: 0 16px calc(110px + env(safe-area-inset-bottom)); background: rgba(20,16,28,.45); pointer-events: none; }
+.ms-listen .ms-dbox { width: 100%; max-width: 420px; margin: 0; }
+.ms-levels { display: flex; align-items: center; gap: 4px; height: 28px; margin-top: 6px; }
+.ms-levels > span { width: 6px; height: 8px; background: var(--link); animation: ms-level .7s steps(3) infinite alternate; }
+@keyframes ms-level { 0% { height: 6px; } 50% { height: 22px; } 100% { height: 12px; } }
+@media (prefers-reduced-motion: reduce) { .ms-levels > span { animation: none; height: 14px; } }
 
 .ms-valley + .ms-dbox .ms-tail { left: calc(50% - 63px - 12px); }
 /* Which layers show when. Sky items (stars, moon) are the dark theme's; the campfire, fireflies and

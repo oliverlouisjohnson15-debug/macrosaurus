@@ -1,7 +1,7 @@
 // Screenshot the built app (index.html) at 390px in ?demo, after a list of taps.
 //   node tools/shot.cjs out.png 'Progress|^Weekly shape|^Fri up, Sat big' [dark]
 // Each tap is a regex matched against a button's text or aria-label; '|' separates taps, so a tap
-// can't contain '|'. Add `sheet` to shoot an open sheet in the viewport. Prints whether each tap landed, then the page's first text.
+// can't contain '|'. SHOT_TYPE='82.4kg' types it into the box and sends it; SHOT_AFTER taps after that. Add `sheet` to shoot an open sheet in the viewport. Prints whether each tap landed, then the page's first text.
 // Fixed overlays (toasts, nav) are hidden so a full-page shot reads cleanly.
 const path = require('path');
 const { chromium } = require('playwright');
@@ -25,6 +25,9 @@ const { chromium } = require('playwright');
   }, rx);
   for (let i = 0; i < 6; i++) { await click('^(Maybe later|Nice one|Not now|Skip)$'); await p.waitForTimeout(300); }
   for (const s of (taps || '').split('|').filter(Boolean)) { console.log(s, await click(s)); await p.waitForTimeout(600); }
+  // SHOT_TYPE types into the box on screen and sends it (design 48: you talk in the box).
+  if (process.env.SHOT_TYPE) { await p.fill('.ms-boxtype', process.env.SHOT_TYPE); await p.press('.ms-boxtype', 'Enter'); await p.waitForTimeout(900);
+    for (const s of (process.env.SHOT_AFTER || '').split('|').filter(Boolean)) { console.log(s, await click(s)); await p.waitForTimeout(600); } }
   // `sheet` keeps fixed layers (a sheet or modal is one) and shoots the viewport instead.
   const sheet = flags.includes('sheet');
   if (!sheet) await p.addStyleTag({ content: '.fixed, nav { display: none !important }' });

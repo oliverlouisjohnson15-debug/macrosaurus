@@ -135,7 +135,42 @@ test('a tab box draws who, the line, the answers and the input, and nothing when
   const A = app();
   const db = { buddy: { name: 'Chompers', hatched: true, stage: 2 } };
   const r = render(A.TabBox, { db, text: 'Lunch is empty.', items: [{ label: 'Soup and roll', sub: '500 kcal', onClick() {} }], placeholder: 'Add food', onTalk() {} });
-  assert.ok(r.has('Chompers') && r.has('Lunch is empty.') && r.has('500 kcal') && r.has('Add food'));
-  assert.ok(r.html.includes('aria-label="Talk"'));
+  // The foot is a real text field now (design 48 round 9): you type into the box, not into a chat window.
+  assert.ok(r.has('Chompers') && r.has('Lunch is empty.') && r.has('500 kcal') && r.html.includes('placeholder="Add food"'));
+  assert.ok(r.html.includes('aria-label="Talk"') && r.html.includes('<input class="ms-boxtype"'));
   assert.strictEqual(render(A.TabBox, { db }).html, '');
+});
+
+test('an answer can be two lines and priced on the right, the way the drafts draw it', () => {
+  const A = app();
+  const r = render(A.Menu, { items: [{ label: 'Soup and roll', sub: 'Your usual Monday lunch', fig: '500', onClick() {} }] });
+  assert.ok(r.has('Soup and roll') && r.has('Your usual Monday lunch'));
+  assert.ok(/class="num text-\[13px\] tnum shrink-0">500</.test(r.html), 'the kcal is a pixel figure on the right');
+});
+
+test("the day's numbers sit in the valley's sky: kcal left, then eaten of the target", () => {
+  const A = app();
+  const et = { eff: { kcal: 2200, protein_g: 160, carbs_g: 220, fat_g: 70 } };
+  const r = render(A.TodayHud, { et, tot: { kcal: 1400 }, onDetails() {} });
+  assert.ok(r.has('800') && r.has('kcal left') && r.has('1,400 eaten of 2,200'));
+  assert.ok(r.html.includes('aria-label="800 kcal left. Open today in detail"'));
+  const over = render(A.TodayHud, { et, tot: { kcal: 2350 }, onDetails() {} });
+  assert.ok(over.has('150') && over.has('kcal over'));
+});
+
+test('a weight said to the box is read without the AI, and questions go to Chompers', () => {
+  const A = app();
+  assert.strictEqual(A.boxRoute('82.4kg'), 'weight');
+  assert.strictEqual(A.boxRoute('weighed 82.4 kg'), 'weight');
+  assert.strictEqual(A.boxRoute('how am I doing?'), 'question');
+  assert.strictEqual(A.boxRoute('should I eat more protein'), 'question');
+  assert.strictEqual(A.boxRoute('chilli con carne and rice'), 'food');
+  assert.strictEqual(A.boxRoute('82.4'), 'food');
+});
+
+test('there is no chat window: the tab bar button snaps, and holding it talks to the box', () => {
+  const A = app();
+  const r = render(A.SnapTalkButton, { onSnap() {}, buddy: { name: 'Mongo' } });
+  assert.ok(r.html.includes('aria-label="Snap a photo. Hold to talk"'));
+  assert.strictEqual(A.boxSay(''), false);
 });
