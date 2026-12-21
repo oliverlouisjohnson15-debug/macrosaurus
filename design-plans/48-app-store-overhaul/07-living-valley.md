@@ -15,7 +15,7 @@ Each layer has one cause, so you can read the valley at a glance.
 
 | Layer | Driven by | What you see |
 |---|---|---|
-| **Water** is this week | Days with anything logged in the last 7 | 0–1: a trickle at the spring. 2–3: a pool. 4–5: a stream. 6–7: a river. Log today and it rises today. |
+| **Water** is this week | Days with anything logged in the last 7 | 0: a dry spring. 1: a trickle. 2–3: a pool. 4–5: a stream. 6–7: a river. Log today and it rises today. |
 | **Green** is all time | Total days logged | 7 days: ferns at the water's edge. 30: cycads and horsetails along the stream. 90: a grove and a gingko under the volcano. Green never goes away. |
 | **Life** follows | Milestones | Dragonflies come when the stream runs. Vita, a neighbour, moves in at 30 days. Pterosaurs fly over at 90. A friend's dino visiting fits in here later (round 6, idea 6). |
 
