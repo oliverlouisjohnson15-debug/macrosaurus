@@ -923,7 +923,7 @@ body:has(.ms-a:not(.ms-side *), button[style*="background: var(--accent)"]:not(:
 .tl-name { font-size: 24px; line-height: 1.2; font-weight: 700; letter-spacing: -0.01em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .tl-link { min-height: 44px; padding: 0 10px; font-size: 15px; font-weight: 600; color: var(--link); white-space: nowrap; }
 .tl-link.quiet { color: var(--muted); }
-.ms-chip { min-width: 44px; }
+.ms-chip { min-width: 44px; flex-shrink: 0; }
 .tl-opt { width: 100%; min-height: 60px; padding: 8px 0; border-top: 1px solid var(--hairline); text-align: left; }
 .tl-opt:first-child { border-top: 0; }
 .tl-opt:disabled { opacity: 0.45; }
@@ -957,7 +957,10 @@ body:has(.ms-a:not(.ms-side *), button[style*="background: var(--accent)"]:not(:
 .lb-tabs > button.join > i { box-shadow: 24px 0 0 -1px var(--lb-track); }
 .lb-tabs > button > i > i { display: block; height: 4px; background: var(--lb-ink); }
 .lb-page { background: var(--lb-paper); flex: 1 0 auto; border-bottom: 1px solid var(--hairline); }
-.lb-h > button { display: block; width: 100%; text-align: left; padding: 10px 16px 10px; min-height: 56px; }
+.lb-h { display: flex; align-items: flex-start; }
+.lb-h > h1 { flex: 1; min-width: 0; }
+.lb-h > h1 > button { display: block; width: 100%; text-align: left; padding: 10px 8px 10px 16px; min-height: 56px; }
+.lb-h > .tl-link { flex-shrink: 0; padding: 0 16px; min-height: 50px; font-size: 16px; }
 .lb-h .tl-name { font-size: 25px; line-height: 30px; }
 .lb-sub { display: inline-block; max-width: 100%; font-size: 15px; line-height: 21px; color: var(--muted); border-bottom: 1px dotted var(--lb-pencil); }
 .lb-heads, .lb-line { display: grid; grid-template-columns: 40px 98px minmax(0, 1fr); width: 100%; text-align: left; align-items: center; background: linear-gradient(90deg, transparent 38px, var(--lb-margin) 38px, var(--lb-margin) 40px, transparent 40px); }
@@ -994,6 +997,16 @@ body:has(.ms-a:not(.ms-side *), button[style*="background: var(--accent)"]:not(:
 .lb-ask.one { display: flex; align-items: center; margin: 8px 16px; padding: 0 4px 0 12px; }
 .lb-ask.one b { flex: 1; min-width: 0; }
 .lb-ask .quiet { color: var(--muted); }
+/* One frame, cut into its answers: an either/or the plan leaves to you. */
+.lb-either { padding: 4px 16px 12px; }
+.lb-either > p { font-size: 14px; line-height: 20px; color: var(--muted); margin-bottom: 6px; }
+.lb-pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 2px; background: var(--lb-frame); border: 2px solid var(--lb-frame); }
+.lb-pick button { min-height: 48px; padding: 6px 10px; font-size: 15px; line-height: 19px; font-weight: 600; color: var(--text); background: var(--lb-paper); }
+.lb-pick button.on { background: var(--seg-on); color: var(--seg-on-text); }
+.lb-pick button:disabled { opacity: 0.5; }
+.lb-find { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; background: var(--border); border: 2px solid var(--border); }
+.lb-find button { min-height: 80px; padding: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; font-size: 15px; line-height: 19px; font-weight: 600; color: var(--text); background: var(--surface2); }
+.lb-find button:active { background: var(--sunk); }
 .lb-foot { flex-shrink: 0; position: sticky; bottom: 0; z-index: 10; background: var(--bg); padding: 8px 16px calc(6px + env(safe-area-inset-bottom)); }
 .lb-foot .ms-a, .lb-foot .pixel-btn { width: 100%; font-size: 20px; }
 .lb-aim { min-height: 24px; margin-bottom: 8px; display: flex; justify-content: space-between; gap: 12px; font-size: 15px; line-height: 24px; color: var(--muted); }
@@ -1033,7 +1046,7 @@ body:has(.ms-a:not(.ms-side *), button[style*="background: var(--accent)"]:not(:
 .lb-alt { width: 100%; min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; font-size: 16px; font-weight: 600; border-bottom: 1px solid var(--hairline); }
 /* Small phones: the numbers stay, the air goes. */
 @media (max-width: 374px) { .lb-reps { width: 44px !important; } .lb-heads, .lb-line { grid-template-columns: 32px 76px minmax(0, 1fr); background-image: linear-gradient(90deg, transparent 30px, var(--lb-margin) 30px, var(--lb-margin) 32px, transparent 32px); } .lb-no { width: 30px; } .lb-was { padding-left: 6px; font-size: 14px; } .lb-heads > * { padding-left: 6px; font-size: 13px; } .lb-big { font-size: 24px; } .lb-today > i { padding: 0 1px; } .lb-reps { width: 42px; } .lb-notch { width: 60px; } }
-@media (max-height: 740px) { .lb-top { height: 44px; } .lb-top > button { height: 44px; } .lb-h > button { padding: 6px 16px; min-height: 48px; } .lb-h .tl-name { font-size: 21px; line-height: 26px; } .lb-line { height: 52px; } .lb-line.now { height: 60px; } }
+@media (max-height: 740px) { .lb-top { height: 44px; } .lb-top > button { height: 44px; } .lb-h > h1 > button { padding: 6px 8px 6px 16px; min-height: 48px; } .lb-h > .tl-link { min-height: 44px; } .lb-h .tl-name { font-size: 21px; line-height: 26px; } .lb-line { height: 52px; } .lb-line.now { height: 60px; } }
 @media (max-height: 620px) { .lb-tabs > button { height: 44px; } .lb-line { height: 46px; } .lb-aim { margin-bottom: 4px; } .lb-acts { min-height: 44px; } .lb-foot { padding-top: 4px; } }
 
 .lb-when b { font-size: 16px; line-height: 22px; font-weight: 600; color: var(--text); }

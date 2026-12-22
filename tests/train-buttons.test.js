@@ -252,7 +252,7 @@ checkInside('the session menu', runner, S.about);
 checkInside('the movement\'s own settings', runner, S.menuMore);
 checkInside('the list of lifts', runner, S.all);
 checkInside('the weight sheet', runner, S.openWeight, ['kg', '2.5']);
-checkInside('the ways round a lift you cannot do', runner, (ui) => { S.log(ui, 8); S.cant(ui); });
+checkInside('the ways round a lift you cannot do', runner, (ui) => { S.log(ui, 8); S.change(ui); });
 checkInside('the gym editor', (spy) => {
   const d = db();
   d.training.gyms[1].machines = { machine_fly: { use: 'cu_x' } };

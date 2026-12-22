@@ -4999,7 +4999,7 @@ function Sheet({ title, onClose, children, wide, z = 80, pad = true, bodyClass =
   useSheetOpenClass();
   return (
     <div className="fixed inset-0 flex items-end sm:items-center justify-center sm:p-4" style={{ zIndex: z, background: 'var(--scrim)' }} onClick={onClose}>
-      <div className={'w-full sheet-panel sheet-up flex flex-col ' + (wide ? 'max-w-md' : 'max-w-sm')}
+      <div className={'w-full sheet-panel sheet-up flex flex-col ' + (wide ? 'sm:max-w-md' : 'sm:max-w-sm')}
         style={{ maxHeight: '92vh' }} onClick={e => e.stopPropagation()}>
         {/* 35-reset: a grabber and a plain title row instead of the filled ink bar. */}
         <div className="sm:hidden mx-auto mt-2 shrink-0" style={{ width: 40, height: 4, background: 'var(--hairline-strong)' }} aria-hidden="true" />
