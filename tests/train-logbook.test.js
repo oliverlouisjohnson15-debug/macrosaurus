@@ -81,7 +81,7 @@ test('hop to any lift and back: what you wrote is still there', () => {
 test('a machine that is taken goes to the end and comes round again', () => {
   const g = gym();
   run(g, (ui) => {
-    S.ready(ui); S.cant(ui).click('Come back to it');
+    S.ready(ui); S.press(ui, 'Do it later');
     assert.equal(S.liftName(ui), nameOf(g.items[1]));
     assert.equal(S.aria(S.lifts(ui).pop()).split(',')[0], nameOf(g.items[0]));
     S.press(ui, 'Undo');
@@ -93,7 +93,7 @@ test('swapping half way keeps the sets already done under the lift they were don
   const g = gym();
   run(g, (ui) => {
     S.log(ui, 7);
-    S.cant(ui);
+    S.change(ui);
     const alt = ui.host.querySelector('.lb-alt');
     const name = alt.querySelector('span').textContent;
     ui.clickEl(alt);

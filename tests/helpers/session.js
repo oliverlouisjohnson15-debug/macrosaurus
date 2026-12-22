@@ -67,9 +67,9 @@ function setWeight(ui, v) {
 // The sheets.
 const about = (ui) => ui.clickEl(ui.host.querySelector('.lb-h button'));
 const menuMore = (ui) => about(ui).click('More for this lift');
-const cant = (ui) => press(ui, 'Can’t do this one?');
+const change = (ui) => press(ui, 'Change ');
 const all = (ui) => press(ui, 'All lifts in this session');
 // Out to Train, with the session left running.
 const stepOut = (ui) => press(ui, 'Back');
 
-module.exports = { btns, aria, lifts, liftName, slots, weight, reps, gold, says, inSession, goLift, log, go, ready, later, setWeight, openWeight, keep, press, about, menuMore, cant, all, stepOut };
+module.exports = { btns, aria, lifts, liftName, slots, weight, reps, gold, says, inSession, goLift, log, go, ready, later, setWeight, openWeight, keep, press, about, menuMore, change, all, stepOut };

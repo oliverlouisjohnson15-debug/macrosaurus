@@ -229,6 +229,22 @@ test('"no particular one" in a session picked up again is kept, and stops asking
   } finally { ui.unmount(); }
 });
 
+test('Change is on the lift itself: your own machine for the line is one tap, and is kept for this gym', () => {
+  const { block, db, session } = glutesToday(true);
+  const ui = open(db, block, session);
+  try {
+    S.goLift(ui, 'Hip Dominant Leg Press');
+    S.change(ui);
+    assert.ok(ui.has('Photograph the machine') && ui.has('Search every lift'), 'both ways to one that is not listed');
+    ui.clickEl([...ui.host.querySelectorAll('.lb-alt')].find(b => /Hammer Strength leg press/.test(b.textContent)));
+    assert.ok(ui.has('On Hammer Strength leg press'), ui.text.slice(0, 600));
+    assert.ok(!ui.has('Just today'), 'the same job on your own machine is not a question');
+    assert.equal(db.training.gyms[0].lines['an4|Hip Dominant Leg Press'].use, HS.id);
+    S.change(ui).click('Photograph the machine');
+    assert.ok(ui.has('Take a photo'), 'the camera is two taps from the lift');
+  } finally { ui.unmount(); }
+});
+
 test('a press line left half-moved to dumbbells is tidied: blank leftovers go, logged sets stay', () => {
   const Store = require('../app/store.js');
   const it = 'blk_x_seated_bb_ohp_0_1_w1';

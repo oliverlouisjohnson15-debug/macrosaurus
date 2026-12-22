@@ -255,5 +255,8 @@ says one thing at a time. (5) Every lift is a numbered tab: go ahead, come back,
 is whatever the machine shows, to two decimals; never round it to 2.5, and prefer one used on it before.
 (7) A lift has one question on it at most, in the page, asked once. (8) Correct by tapping what is written, and
 Undo, never a confirm. (9) A live session keeps its button and its rest clock in view down to 320 by 560.
+(9a) **Change** sits beside the lift's name in every state and opens one sheet: photograph the
+machine, search every lift, then the plan's options, your machines and the same job, each with what you last
+lifted. Leaving a lift for later is one tap at the foot. An either/or in the plan is one frame cut in two.
 (10) A machine's name is maker, then lift ("Prime leg curl"), from `Training.styleName`. AI picks from our
 list and never writes a name.

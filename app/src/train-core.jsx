@@ -791,22 +791,12 @@ function ChoiceToggle({ item, custom, onPick, locked }) {
   const options = ((c && c.options) || []).filter(id => !!Training.byId(id, custom));
   if (options.length < 2) return null;
   return (
-    <div className="flex gap-1.5 flex-wrap" role="group" aria-label={c.label || 'Your choice'}>
+    <div className="lb-pick" role="group" aria-label={c.label || 'Your choice'}>
       {options.map(id => {
-        const ex = Training.byId(id, custom);
         const on = item.exerciseId === id;
         return (
-          <button key={id} type="button" aria-pressed={on} disabled={locked && !on}
-            onClick={(ev) => { ev.stopPropagation(); if (!on && !locked) onPick(id); }}
-            className="pixel-box px-2.5 text-[11px]" style={{
-              minHeight: 36,
-              // The same "this is the chosen one" treatment as the builder's chips.
-              background: on ? 'var(--seg-on)' : 'var(--surface2)',
-              color: on ? 'var(--seg-on-text)' : 'var(--text2)',
-              opacity: locked && !on ? 0.5 : 1,
-            }}>
-            {ex.name}
-          </button>
+          <button key={id} type="button" aria-pressed={on} disabled={locked && !on} className={on ? 'on' : ''}
+            onClick={(ev) => { ev.stopPropagation(); if (!on && !locked) onPick(id); }}>{Training.byId(id, custom).name}</button>
         );
       })}
     </div>
