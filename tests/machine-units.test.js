@@ -111,6 +111,7 @@ test('relabelLoads converts pounds typed as kilograms, marks pins, and only from
 // ---- the session screen --------------------------------------------------------------------------
 
 const { app, mount, accountWith } = require('./helpers/app.js');
+const S = require('./helpers/session.js');
 const A = app();
 
 function openSession(machines) {
@@ -128,13 +129,11 @@ function openSession(machines) {
   return { ui, db, first, gym };
 }
 
-test('a pin machine heads its weight column PIN and files its sets as pins', () => {
+test('a pin machine names its weight in pins and files its sets as pins', () => {
   const { ui, db, first } = openSession({ unit: 'pin', step: 1 });
   try {
-    assert.ok(/Set\s*pin\s*Reps/i.test(ui.text), 'the column is headed by what the machine shows: ' + ui.text.slice(0, 300));
-    const box = ui.host.querySelector('input[inputmode="decimal"]');
-    ui.type(box, 4);
-    ui.clickEl(ui.host.querySelector('button[aria-label="Mark set 1 done"]'));
+    assert.equal(S.weight(ui).getAttribute('aria-label'), 'Weight in pin', 'the weight is named by what the machine shows');
+    S.setWeight(ui, 4); S.log(ui, 8);
     const sets = db.training.logs[0].sets.filter(s => s.exerciseId === first);
     assert.ok(sets.length && sets.every(s => s.unit === 'pin'), 'sets on a pin machine are tagged: ' + JSON.stringify(sets));
     assert.strictEqual(sets[0].weightKg, 4);
@@ -144,10 +143,7 @@ test('a pin machine heads its weight column PIN and files its sets as pins', () 
 test('Machine units saves a spec for this machine at this gym', () => {
   const { ui, db, first, gym } = openSession(null);
   try {
-    // The session has a More of its own; the movement's is the last one on the screen.
-    const mores = Array.from(ui.host.querySelectorAll('button')).filter(b => b.textContent.trim() === 'More');
-    ui.clickEl(mores[mores.length - 1]);
-    ui.click('Machine units');
+    S.menuMore(ui).click('Machine units');
     assert.ok(ui.has('Plates, one side at a time'));
     ui.click('lb');
     ui.click('Save');

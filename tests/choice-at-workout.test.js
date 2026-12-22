@@ -11,6 +11,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { app, mount, accountWith } = require('./helpers/app.js');
+const S = require('./helpers/session.js');
 
 const A = app();
 const T = A.Training;
@@ -92,23 +93,18 @@ test('the live session swaps the line, refilled from that movement, and the bloc
   assert.deepEqual([...new Set(curls)], ['standing_leg_curl']);
 });
 
-test('once a set is ticked on the line, the toggle is locked', () => {
+test('once a set is logged on the line, the either/or is no longer offered', () => {
+  // Design 50: the choice is asked before the first set and gone after it, rather than drawn locked.
   const { db, block, session } = quadDayAccount();
   const first = session.exercises.find(e => e.order === 0);
-  db.training.logs = [{
-    id: 'log_q', dateISO: A.Store.todayISO(), blockId: block.id, sessionId: session.id, name: session.name,
-    startedAt: new Date().toISOString(), endedAt: null,
-    sets: [{ exerciseId: first.exerciseId, itemId: first.id, setIndex: 0, type: 'work', weightKg: 40, reps: 10, rir: 1, done: true }],
-  }];
   const ui = mount(A.SessionPlayer, {
     db, update(fn) { fn(db); }, showToast() {}, sessionId: session.id, blockId: block.id, onExit() {},
   });
   try {
-    const other = toggle(ui, 'Standing leg curl');
-    assert.ok(other, 'the options are still shown: ' + ui.text.slice(0, 300));
-    assert.ok(other.disabled, 'but the one not picked cannot be');
-    ui.clickEl(other);
-    assert.equal(toggle(ui, 'Lying leg curl').getAttribute('aria-pressed'), 'true');
+    assert.ok(toggle(ui, 'Standing leg curl'), 'asked before the first set');
+    S.log(ui, 10);
+    S.goLift(ui, S.liftName(ui));
+    assert.ok(!toggle(ui, 'Standing leg curl'), 'and not after it: ' + ui.text.slice(0, 300));
   } finally { ui.unmount(); }
-  assert.equal(db.training.blocks[0].sessions.find(s => s.id === session.id).exercises.find(e => e.order === 0).exerciseId, 'lying_leg_curl');
+  assert.equal(db.training.blocks[0].sessions.find(s => s.id === session.id).exercises.find(e => e.order === 0).exerciseId, first.exerciseId);
 });

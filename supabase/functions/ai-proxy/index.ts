@@ -12,7 +12,7 @@ const MAX_TOOLS_BYTES = 20000;                        // bound the definitions a
 // review, week plan and coverage read are the real thing for a free account, so the feature sells
 // itself; after that the usual gate applies. Claimed in premium_tastes before the call, released
 // again if the call fails, and never charged to the free monthly allowance.
-const TASTE_FEATURES = ['block_review', 'weekplan', 'coverage_advice'];
+const TASTE_FEATURES = ['block_review', 'weekplan', 'coverage_advice', 'machine_scan'];
 
 // Price per token (USD). Update if Anthropic pricing changes.
 const PRICES: Record<string, { in: number; out: number }> = {
@@ -117,6 +117,9 @@ function featureOf(prompt: string): string {
   // worth telling apart in ai_logs, since this one carries the whole exercise library on every call.
   // Signature must stay in step with BLOCK_TWEAK_PROMPT in app/src/prompts.jsx.
   if (p.includes('You are a strength coach adjusting a training block')) return 'block_tweak';
+  // Naming a gym machine from a photo (readMachinePhoto in app/src/train-names.jsx). Premium, with one
+  // free taste. Signature must stay in step with MACHINE_PROMPT in app/src/prompts.jsx.
+  if (p.includes('You are naming one gym machine')) return 'machine_scan';
   if (p.includes('You are a strength coach looking at a volume audit')) return 'coverage_advice';
   if (p.includes('You are a strength coach writing up a finished')) return 'block_review';
   // The wizard's "tell the coach" shortcut: fills in the days/experience/equipment form from a
@@ -298,6 +301,12 @@ Deno.serve(async (req) => {
           return json({ error: {
             type: 'premium_required', feature: 'coverage_advice',
             message: 'Reading your volume gaps and saying what to change is a Premium feature.',
+          } }, 402);
+        }
+        if (feature === 'machine_scan') {
+          return json({ error: {
+            type: 'premium_required', feature: 'machine_scan',
+            message: 'Naming a machine from a photo is a Premium feature.',
           } }, 402);
         }
         if (feature === 'block_review') {

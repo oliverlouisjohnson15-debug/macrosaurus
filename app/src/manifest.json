@@ -9,6 +9,8 @@
     "app/src/app.jsx",
     "app/src/box-talk.jsx",
     "app/src/train-core.jsx",
+    "app/src/train-live.jsx",
+    "app/src/train-names.jsx",
     "app/src/train-tab.jsx",
     "app/src/train-session.jsx",
     "app/src/train-build.jsx",

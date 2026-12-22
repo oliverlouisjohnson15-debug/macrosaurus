@@ -8,6 +8,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { app, render, mount, accountWith, React } = require('./helpers/app.js');
+const S = require('./helpers/session.js');
 
 const A = app();
 const T = A.Training;
@@ -106,9 +107,8 @@ test('a session started and not finished is still yours to carry on with', () =>
     db, update() {}, showToast() {}, isPremium: true, onUpgrade() {}, block, onOpen() {}, go() {},
   });
   assert.ok(r.has('In progress'), 'it says so: ' + r.text.slice(0, 400));
-  assert.ok(r.has('is still open'), 'and says which one');
   assert.ok(r.has('Carry on with ' + first.name.split(' - ')[0]), 'and the button goes back into it');
-  assert.ok(/You are 2 sets into this one/.test(r.text), 'with what is already saved: ' + r.text.slice(0, 500));
+  assert.ok(/In progress.{0,40}2 of \d+ sets/.test(r.text), 'with what is already saved: ' + r.text.slice(0, 300));
   // It is NOT one of the week's finished sessions.
   const total = T.weekSessions(block, 1).length;
   assert.ok(r.has(total + ' sessions left this week'), 'and the week has not ticked itself off: ' + r.text.slice(0, 300));
@@ -176,14 +176,11 @@ test('a session opened from history is edited on its own day, not moved to today
   });
   try {
     assert.ok(ui.has('Editing'), 'the screen says what it is: ' + ui.text.slice(0, 200));
-    // The clock lives in the More sheet now rather than in the header, so this has to open the
-    // sheet to be worth anything: a session being corrected reports the day, never an hour counted
-    // from the moment you opened it.
-    ui.click('More');
-    assert.ok(ui.has('Session · editing'), 'the sheet says editing: ' + ui.text.slice(0, 200));
-    assert.ok(!/elapsed/.test(ui.text), 'and does not run a clock on a session that finished days ago');
-    ui.click('Session notes');
-    ui.click('Add set');
+    // The clock lives in the options sheet, so this has to open it to be worth anything: a session
+    // being corrected never counts minutes from the moment you opened it.
+    S.menu(ui);
+    assert.ok(ui.has('This session') && !/min in/.test(ui.text), 'no clock on a session that finished days ago');
+    ui.click('Add a set');
   } finally { ui.unmount(); }
   const out = db.training.logs.filter(l => l.sessionId === session.id);
   assert.equal(out.length, 1, 'the edit goes into the session that was opened, not a new one');
@@ -203,9 +200,8 @@ test('the empty-session link actually starts an empty session', () => {
     onOpen() {}, onFreeform() { freeform = true; }, go() {},
   });
   try {
+    // One tap: nothing is saved until a set is, so there is nothing to confirm.
     ui.click('Empty session');
-    assert.ok(ui.has('Start an empty session?'), 'it says what one is: ' + ui.text.slice(0, 300));
-    ui.click('Start one');
   } finally { ui.unmount(); }
   assert.ok(freeform, 'and then starts one');
 });
@@ -230,7 +226,7 @@ test('a second empty session in one day is its own session', () => {
 
 // ---- 5. the session runner's own instruments ----------------------------------------------------
 
-test('the spine draws one cell per movement, and the gold one is the movement you are on', () => {
+test('the picture draws one column per movement, and marks the one you are on', () => {
   // It used to group its cells by movement AND paint the whole current movement gold, so a session
   // with nothing logged opened with two gold cells above the words "0 / 16 sets": the bar reading
   // started and the count reading not started, on the same line.
@@ -255,23 +251,16 @@ test('the spine draws one cell per movement, and the gold one is the movement yo
     db, update() {}, showToast() {}, sessionId: session.id, blockId: block.id, onExit() {},
   });
   try {
-    const cells = Array.from(ui.host.querySelectorAll('i')).filter(el => (el.getAttribute('style') || '').indexOf('height: 10px') !== -1);
-    assert.equal(cells.length, planned.length, 'one cell per movement of the session, not per set');
-    const bg = (el) => (el.getAttribute('style').match(/background:\s*([^;]+)/) || [])[1] || '';
-    assert.ok(bg(cells[0]).indexOf('--good') !== -1 && bg(cells[0]).indexOf('gradient') === -1,
-      'a finished movement is solid green: ' + bg(cells[0]));
-    // The one being trained is gold, and part-filled with the set already ticked inside it.
-    const part = cells[partIdx], ahead = cells[cells.length - 1];
-    assert.ok(bg(part).indexOf('--accent') !== -1, 'the movement you are on is gold: ' + bg(part));
-    assert.ok(bg(part).indexOf('gradient') !== -1 && bg(part).indexOf('--good') !== -1,
-      'and shows how far into it you are: ' + bg(part));
-    assert.equal(cells.filter(el => bg(el).indexOf('--accent') !== -1).length, 1, 'exactly one is gold');
-    assert.ok(bg(ahead).indexOf('--track') !== -1 && bg(ahead).indexOf('--good') === -1,
-      'and one you have not reached is empty');
-    // The count reads "N of M done" and lives in the title now rather than on the spine's right,
-    // which is what gave the cells the full width of the bar. It still has to count MOVEMENTS, the
-    // same things the cells draw, which is the part of this that is not cosmetic.
-    assert.ok(ui.has(partIdx + ' of ' + planned.length + ' done'), 'the count counts the same things the cells draw: ' + ui.text.slice(0, 120));
+    // Design 50 draws it as the sets themselves: a column per movement, a block per set.
+    const cols = S.lifts(ui), blocks = (c) => Array.from(c.querySelectorAll('i')).map(el => el.getAttribute('data-set'));
+    assert.equal(cols.length, planned.length, 'one column per movement of the session');
+    assert.deepEqual(cols.map(c => blocks(c).length), planned.map(e => e.target.sets || 2), 'one block per set');
+    assert.ok(blocks(cols[0]).every(x => x === 'done'), 'a finished movement is full: ' + blocks(cols[0]));
+    assert.equal(blocks(cols[partIdx]).filter(x => x === 'done').length, 1, 'the one you are in shows how far');
+    assert.equal(cols.findIndex(c => c.getAttribute('aria-pressed') === 'true'), partIdx, 'and is the only one marked');
+    assert.ok(blocks(cols[cols.length - 1]).every(x => x === 'todo'), 'and one you have not reached is empty');
+    // The count in the header counts the same blocks.
+    assert.ok(ui.has(sets.filter(x => x.done).length + ' of ' + sets.length + ' sets'), ui.text.slice(0, 120));
   } finally { ui.unmount(); }
 });
 
@@ -296,11 +285,8 @@ test('a movement you have never trained does not offer a dead History option', (
     db, update() {}, showToast() {}, sessionId: session.id, blockId: block.id, onExit() {},
   });
   try {
-    // Note and History live in the movement's More menu now, not as boxed buttons on every card.
-    const mores = Array.from(ui.host.querySelectorAll('button')).filter(b => b.textContent.trim() === 'More');
-    assert.ok(mores.length, 'one More per open movement');
-    ui.clickEl(mores[mores.length - 1]);
-    assert.ok(ui.findEl('Add a note'), 'the note is one tap into the menu');
+    S.menu(ui);
+    assert.ok(ui.findEl('How to do it'), 'the menu is open');
     assert.ok(!ui.findEl('History'), 'nothing to show, so no History option');
   } finally { ui.unmount(); }
 });
@@ -321,7 +307,7 @@ test('every set ticked puts finishing in front of you', () => {
   });
   try {
     assert.ok(ui.has('That is every set'), 'the one thing left to do is on screen: ' + ui.text.slice(-200));
-    assert.ok(ui.has('All ') && /All \d+ sets logged/.test(ui.text),
+    assert.ok(/All \d+ sets logged/.test(ui.text),
       'and a finished movement does not claim to have a set outstanding');
   } finally { ui.unmount(); }
 });
@@ -397,69 +383,55 @@ function runner(fx, onWrite) {
 
 test('resuming a session brings "last time" back with it', () => {
   // `lastTime` is worked out from your history when a session is first laid out, and it was not
-  // rebuilt on the way back in - so every weight placeholder and every carry-forward vanished the
-  // moment a phone locked itself between sets, which is the NORMAL way to be in a session.
+  // rebuilt on the way back in - so every weight to beat vanished the moment a phone locked itself
+  // between sets, which is the NORMAL way to be in a session.
   const fx = partWayAccount();
   const ui = runner(fx);
   try {
-    const kg = Array.from(ui.host.querySelectorAll('input[inputmode="decimal"]'));
-    assert.ok(kg.length, 'the runner drew its weight column');
-    assert.ok(kg.some(el => el.getAttribute('placeholder') === '60'),
-      'last week\'s 60kg is offered as the placeholder on a resumed session: '
-      + JSON.stringify(kg.map(el => el.getAttribute('placeholder'))));
+    assert.equal(S.weight(ui).value, '60', 'last week\'s 60kg is on the dial of a resumed session');
+    assert.ok(S.slots(ui).every(b => /Last time60 × 8/.test(b.textContent)), S.slots(ui).map(b => b.textContent).join(' | '));
   } finally { ui.unmount(); }
 });
 
-test('a bare tick logs last time\'s weight, and never invents an RIR', () => {
-  // The box opens empty under the effort-not-load rule, so a tick with nothing typed used to log a
-  // set of NO weight: no tonnage, no e1RM, no record check. "The same as last time" is the one
-  // honest thing to write there. Effort is not - it is the one number only the lifter has.
+test('one tap logs last time\'s weight, and never invents an RIR', () => {
+  // The weight is already there, so a set at the same load is a single tap. Effort is never filled
+  // in - it is the one number only the lifter has.
   const fx = partWayAccount();
   let wrote = null;
   const ui = runner(fx, (d) => { wrote = d; });
   try {
-    const tick = Array.from(ui.host.querySelectorAll('button'))
-      .filter(b => /^Mark set \d done$/.test(b.getAttribute('aria-label') || ''))[0];
-    assert.ok(tick, 'there is an unticked set to press');
-    ui.clickEl(tick);
+    S.log(ui, 8);
     const log = wrote.training.logs.filter(l => l.id === 'log_live')[0];
     const first = log.sets.filter(s => s.done)[0];
     assert.equal(first.weightKg, 60, 'the weight came forward from last time');
-    assert.ok(first.reps > 0, 'and the reps came from what was being asked for');
+    assert.equal(first.reps, 8, 'and the reps are the ones tapped');
     assert.equal(first.rir, null, 'but the effort is left blank rather than assumed');
   } finally { ui.unmount(); }
 });
 
-test('with no history behind it, a bare tick leaves the weight alone', () => {
+test('with no history behind it, the weight is asked for rather than guessed', () => {
   // There is nothing honest to carry forward on a movement you have never done, and inventing one
   // is the thing this whole rule exists to stop.
   const fx = partWayAccount({ noHistory: true });
   let wrote = null;
   const ui = runner(fx, (d) => { wrote = d; });
   try {
-    const tick = Array.from(ui.host.querySelectorAll('button'))
-      .filter(b => /^Mark set \d done$/.test(b.getAttribute('aria-label') || ''))[0];
-    ui.clickEl(tick);
+    assert.ok(ui.has('Set the weight first') && S.pad(ui).every(b => b.disabled), 'no weight, no logging by accident');
+    S.log(ui, 8);                                                 // through "No weight used"
     const log = wrote.training.logs.filter(l => l.id === 'log_live')[0];
-    assert.equal(log.sets.filter(s => s.done)[0].weightKg, 0, 'no last time, no weight');
+    assert.equal(log.sets.filter(s => s.done)[0].weightKg, 0, 'and it can still be said to have none');
   } finally { ui.unmount(); }
 });
 
-test('the warm-up offer is made where a ramp would follow, and retires once it is taken', () => {
-  // The ramp is worked out FROM the weight in set one, and set one opens empty, so the feature was
-  // invisible to exactly the people who had never found it.
+test('the warm-up is worked out before the first set, and goes once you are under the bar', () => {
   const fx = partWayAccount();
   const ui = runner(fx);
   try {
-    assert.ok(ui.has('Put it in set 1'), 'the offer is on the movement you are on: ' + ui.text.slice(0, 300));
+    if (ui.has('No particular one')) ui.click('No particular one');
+    assert.match(ui.text, /Warm up \d[\d.]* × \d/, 'as weights, not a feature to find: ' + ui.text.slice(0, 400));
+    S.log(ui, 8);
+    assert.doesNotMatch(ui.text, /Warm up \d/, 'and gone after the first set');
   } finally { ui.unmount(); }
-
-  const seen = partWayAccount();
-  seen.db.training.prefs = Object.assign({}, seen.db.training.prefs, { sawWarmupHint: true });
-  const ui2 = runner(seen);
-  try {
-    assert.ok(!ui2.has('Put it in set 1'), 'and it is gone once you have typed a weight yourself');
-  } finally { ui2.unmount(); }
 });
 
 test('finishing a movement moves you to the next one with work left, not the next one along', () => {
@@ -505,8 +477,9 @@ test('there is a way to finish whether or not every set is ticked', () => {
   const part = partWayAccount({ done: [0] });
   const ui = runner(part);
   try {
-    assert.ok(ui.has('sets ticked'), 'the count is stated rather than a question asked: ' + ui.text.slice(-220));
-    assert.ok(!ui.has('That is every set'), 'and the committing version is held back while work is open');
+    assert.ok(!ui.has('That is every set'), 'the committing version is held back while work is open');
+    S.menu(ui);
+    assert.ok(ui.has('Finish here') && /\d+ sets? saved/.test(ui.text), 'with the count, and no question: ' + ui.text.slice(-220));
   } finally { ui.unmount(); }
 
   // Everything ticked is a different KIND of object: the thing you came to do, so it takes the gold.

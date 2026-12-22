@@ -244,3 +244,12 @@ Unlogged days are gaps, never zeros. (4) Tap, drag or arrow keys read a point in
 `ChartStrip`, with a 2px `--link` cursor on the plot; nothing floats over the data. Each bar is a
 button with its value in its name. (5) Only a personal best is gold. Pixel figures stay ungrouped
 (their comma reads as a point) and units are Plex.
+
+**9. Train.** Added 2026-12-22 with design-plans/50. (1) A session is always drawn as its sets: one
+column a lift, one block a set (`SetStack`, or `SessionGlyph` small). Never a second picture of the same
+thing. (2) `--set-done` is done, `--set-up` is better than last time, `--set-todo` is to come; nothing is
+red. (3) A live session is one screen with no scrolling, down to 320 by 560. The reps pad is at the bottom,
+its gold key is what you did last time, and tapping it logs the set. (4) The strip says one thing at a
+time, most urgent first. A new message earns a place in that order, not a second box. (5) A machine's
+name is maker, then lift ("Prime leg curl"), from `Training.styleName`. AI picks from our list and
+never writes a name.

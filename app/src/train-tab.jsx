@@ -63,13 +63,14 @@ function TrainTab({ db, update, showToast, isPremium, onUpgrade, onFocusMode, on
 
   // Starting a session is the single most common action, so it is one call from anywhere. If more
   // than one gym is saved we ask which one first, because that is the whole point of saving two.
-  function startSession(session, blk) {
+  function startSession(session, blk, opts) {
+    const extra = opts && opts.short ? { short: true } : null;
     const gyms = gymsOf(db);
     if (gyms.length > 1) {
-      setPendingStart({ sessionId: session ? session.id : null, blockId: blk ? blk.id : null });
+      setPendingStart(Object.assign({ sessionId: session ? session.id : null, blockId: blk ? blk.id : null }, extra));
       return;
     }
-    go('player', { sessionId: session ? session.id : null, blockId: blk ? blk.id : null });
+    go('player', Object.assign({ sessionId: session ? session.id : null, blockId: blk ? blk.id : null }, extra));
   }
   // A session that is not in the plan: a class, a holiday gym, ten minutes of arms on the way past.
   // It goes through the same gym question as a planned one, because standing somewhere with no
@@ -99,8 +100,8 @@ function TrainTab({ db, update, showToast, isPremium, onUpgrade, onFocusMode, on
     if (blk && Training.blockSlots(blk).length) go('kit', { blockId: blk.id, fresh: true });
     else go('schedule', { blockId: blk.id, fresh: true });
   }
-  function startProgramme(key, startISO) {
-    startBlock(Training.programmeBlock(key, { custom: t.custom, startISO: startISO, kit: t.prefs.kit, gym: currentGym(db) }));
+  function startProgramme(key, startISO, opts) {
+    startBlock(Training.programmeBlock(key, { additions: !!(opts && opts.additions), custom: t.custom, startISO: startISO, kit: t.prefs.kit, gym: currentGym(db) }));
   }
   // On the shelf, not running: competes with nothing until it is started from Saved programmes.
   function saveBlockForLater(blk) {
@@ -139,7 +140,7 @@ function TrainTab({ db, update, showToast, isPremium, onUpgrade, onFocusMode, on
 
   if (screen.name === 'player') {
     return page(<SessionPlayer db={db} update={update} showToast={showToast} onFocusMode={onFocusMode}
-      sessionId={screen.sessionId} blockId={screen.blockId} freeform={screen.freeform} openLogId={screen.logId}
+      sessionId={screen.sessionId} blockId={screen.blockId} freeform={screen.freeform} openLogId={screen.logId} short={screen.short}
       gym={currentGym(db)}
       onExit={() => stepOut(screen.from || 'home')}
       onFinish={() => closeSession(screen.from || 'home')} />, true);
@@ -162,7 +163,7 @@ function TrainTab({ db, update, showToast, isPremium, onUpgrade, onFocusMode, on
   // The programme gallery as a page of its own, for the routes that arrive from somewhere other than
   // the tab's home: Blocks, and Your blocks.
   if (screen.name === 'programmes') {
-    return page(<ProgrammesScreen db={db} onBack={() => go(screen.from || 'home')}
+    return page(<ProgrammesScreen db={db} block={block} go={go} onBack={() => go(screen.from || 'home')}
       onStart={startProgramme} onCustomise={(key) => customiseProgramme(key, screen.from)}
       onCommunity={(pub) => go('library', { pub: pub })} onCommunityAll={() => go('library')} />);
   }
@@ -246,7 +247,7 @@ function TrainTab({ db, update, showToast, isPremium, onUpgrade, onFocusMode, on
     return page(<BlockPlace db={db} block={block} go={go} />);
   }
   if (screen.name === 'progress') {
-    return page(<TrainProgress db={db} onBack={() => go('home')} go={go} onTab={(v) => go(v === 'lifts' ? 'progress' : 'history')}
+    return page(<TrainProgress db={db} update={update} showToast={showToast} onBack={() => go('home')} go={go} onTab={(v) => go(v === 'lifts' ? 'progress' : 'history')}
       onOpenExercise={(id) => go('exercise', { exerciseId: id })} />);
   }
   // The character sheet is no longer a Train destination. It answered nothing anyone opens this tab
@@ -290,56 +291,36 @@ function programmeMatches(p, pick) {
   return true;
 }
 
-// A week of training at a glance: seven squares, the training days filled with what they train.
-function WeekStrip({ days }) {
-  const by = {};
-  days.forEach(d => { by[d.dayOfWeek] = d; });
+// A programme drawn as its week: seven days, each training day the session itself (a column a lift, a
+// block a set). The same picture as the block map on Train, so a plan looks like what running it will.
+function WeekGlyphs({ days, letters }) {
   return (
-    <div className="grid gap-[3px]" style={{ gridTemplateColumns: 'repeat(7, 1fr)' }} aria-hidden="true">
+    <div className="grid items-center" style={{ gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', justifyItems: 'center' }} aria-hidden="true">
+      {letters && WEEK_LETTERS.map((l, i) => <span key={i} className="text-[12px]" style={{ color: 'var(--muted)' }}>{l}</span>)}
       {WEEK_LETTERS.map((l, i) => {
-        const d = by[i];
-        return (
-          <div key={i} className="flex flex-col items-center gap-1">
-            <span className="text-[11px]" style={{ color: 'var(--muted)' }}>{l}</span>
-            {/* The Seg's "selected" fill, not gold: gold is the screen's one primary action
-                (DESIGN.md, Colour), and a card sits right next to the Start button. */}
-            <span className="pf w-full flex items-center justify-center text-[11px]" style={{
-              height: 24,
-              background: d ? 'var(--seg-on)' : 'var(--sunk)',
-              color: d ? 'var(--seg-on-text)' : 'transparent',
-            }}>{d ? (DAY_KIND_SHORT[d.kind] || d.name.slice(0, 2).toUpperCase()) : '·'}</span>
-          </div>
-        );
+        const d = days.filter(x => x.dayOfWeek === i)[0];
+        return <span key={'d' + i} style={{ padding: '2px 0' }}>{d ? <SessionGlyph cols={d.cols} fill="var(--text)" /> : <SessionGlyph rest />}</span>;
       })}
     </div>
   );
 }
 
-function ProgrammeTile({ entry, onOpen }) {
+// One programme, one row: its name and whose it is, what it asks of you, and its week drawn underneath.
+function ProgrammeRow({ entry, onOpen }) {
   const p = entry.show;
   const fam = entry.family;
   const sets = entry.variants.map(v => v.sets);
   const lo = Math.min(...sets), hi = Math.max(...sets);
   return (
-    <button onClick={onOpen} className="pixel-box text-left w-full p-3 flex flex-col gap-2.5 active:opacity-95" style={{ background: 'var(--card)' }}>
-      <WeekStrip days={p.days} />
-      {/* Its name, what kind of plan it is, and whose it is - the name now says something, so it
-          leads again, with the split right under it so nobody has to open a card to find out. */}
-      <div className="min-w-0">
-        <div className="text-[15px] leading-tight" style={{ fontWeight: 700 }}>{fam ? fam.name : p.name}</div>
-        <div className="text-[13px] mt-0.5 leading-tight" style={{ color: 'var(--text2)' }}>{fam ? fam.type : p.type}</div>
-        <div className="text-[12px] mt-1 truncate" style={{ color: 'var(--link)', fontWeight: 600 }}>{programmeBy(fam || p)}</div>
-      </div>
-      <div className="text-[12px] tnum mt-auto" style={{ color: 'var(--muted)' }}>
-        {p.daysPerWeek} days · {lo === hi ? lo : lo + '-' + hi} sets/wk
-      </div>
-      {/* A family is one card: the versions are named here so nobody has to open it to know they
-          exist, and picked inside. */}
-      {fam && (
-        <div className="text-[12px] leading-snug" style={{ color: 'var(--text2)', fontWeight: 600 }}>
-          {entry.variants.length} versions: {entry.variants.map(v => v.variant.short.toLowerCase()).join(', ')}
-        </div>
-      )}
+    <button type="button" onClick={onOpen} className="tl-prog">
+      <span className="flex items-baseline justify-between gap-3">
+        <span className="text-[17px] leading-tight min-w-0" style={{ fontWeight: 700 }}>{fam ? fam.name : p.name}</span>
+        <span className="text-[13px] tnum whitespace-nowrap" style={{ color: 'var(--muted)' }}>{p.daysPerWeek} days · {lo === hi ? lo : lo + '–' + hi} sets</span>
+      </span>
+      <span className="block text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{fam ? fam.type : p.type} <span style={{ color: 'var(--text2)' }}>{programmeBy(fam || p)}</span></span>
+      <WeekGlyphs days={p.days} />
+      {/* A family is one row: its versions are named so nobody has to open it to know they exist. */}
+      {fam && <span className="block text-[13px] leading-snug" style={{ color: 'var(--text2)' }}>{entry.variants.length} versions: {entry.variants.map(v => v.variant.short.toLowerCase()).join(', ')}</span>}
     </button>
   );
 }
@@ -354,7 +335,7 @@ function programmeCards(custom) {
     const sum = Training.programmeSummary(p.key, custom);
     const days = p.template.map(d => ({
       name: d.name, focus: d.focus || null, kind: d.kind, dayOfWeek: d.dayOfWeek,
-      mins: sessionMins(d.exercises),
+      mins: sessionMins(d.exercises), cols: planCols(d.exercises),
       lines: d.exercises.map(e => ({
         // A programme written to be read in its author's words shows them (see Training.lineTitle).
         names: p.namesAsWritten && e.sourceName && !(e.choice && e.choice.options && e.choice.options.length > 1) ? [e.sourceName]
@@ -406,6 +387,8 @@ function ProgrammePreview({ entry, initial, why, onStart, onClose, kit, custom }
   const [pick, setPick] = useState(initial || entry.variants[0].key);
   const p = entry.variants.filter(v => v.key === pick)[0] || entry.variants[0];
   const diff = useMemo(() => fam ? Training.variantDiff(p.key) : {}, [fam, p.key]);
+  const extra = p.additions;
+  const [withExtra, setWithExtra] = useState(false);
   const mins = Math.round(p.days.reduce((a, d) => a + d.mins, 0) / Math.max(1, p.days.length));
   return (
     <Sheet title={fam ? fam.name : p.name} onClose={onClose} wide z={85}>
@@ -442,7 +425,7 @@ function ProgrammePreview({ entry, initial, why, onStart, onClose, kit, custom }
           </SheetBox>
         ))}
       </div>
-      <WeekStrip days={p.days} />
+      <WeekGlyphs days={p.days} letters />
       <Section title="The week" className="!mb-0">
         {p.days.map((d, di) => (
           <div key={di} className="py-3" style={di ? { borderTop: '2px solid var(--border)' } : null}>
@@ -472,10 +455,13 @@ function ProgrammePreview({ entry, initial, why, onStart, onClose, kit, custom }
           </div>
         ))}
       </Section>
+      {/* The gaps the author left, offered and priced, never put in quietly. */}
+      {extra && <div><RowToggle label="Fill the gaps" on={withExtra} onClick={() => setWithExtra(!withExtra)} />
+        <p className="text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{extra.note + ' ' + (extra.sets > 0 ? 'Adds ' + extra.sets + (extra.sets === 1 ? ' set' : ' sets') + ' a week. ' : '') + 'Off, it runs exactly as written.'}</p></div>}
       {/* Pinned to the foot of the sheet: the week is long, and the one thing to do with it should
           never be a scroll away. */}
       <div className="sticky bottom-0 -mx-4 px-4 pt-3 pb-1 flex flex-col gap-1.5" style={{ background: 'var(--card)', boxShadow: '0 -2px 0 0 var(--border)' }}>
-        <Btn className="w-full" onClick={() => onStart(p.key)}>{fam ? 'Start ' + p.variant.label : 'Start this programme'}</Btn>
+        <Btn className="w-full" onClick={() => onStart(p.key, withExtra && !!extra)}>{fam ? 'Start ' + p.variant.label : 'Start this programme'}</Btn>
         <div className="text-[13px] text-center leading-snug" style={{ color: 'var(--muted)' }}>
           {Training.programmeHasSlots(p.key) ? 'Three quick questions: when, your kit, and which days.' : 'Two quick questions: when, and which days.'}
         </div>
@@ -546,6 +532,7 @@ function ProgrammeGallery({ db, onStart, onCustomise, onCommunity, onCommunityAl
   }, [pick, q]);
   const [open, setOpen] = useState(null);
   const [starting, setStarting] = useState(null);
+  const [withExtra, setWithExtra] = useState(false);
   if (!list.length) return null;
   const pills = programmeFilters(list);
   const needle = q.trim().toLowerCase();
@@ -557,7 +544,7 @@ function ProgrammeGallery({ db, onStart, onCustomise, onCommunity, onCommunityAl
   const startName = startP ? (startP.family && openE && openE.family ? openE.family.name + ' · ' + startP.variant.label : startP.name) : '';
   return (
     <div className={className}>
-      <label className="flex items-center gap-2 pl-3 pr-1 field-focus mb-3" style={{ minHeight: 52, margin: 2 }}>
+      <label className="flex items-center gap-2 pl-3 pr-1 field-focus" style={{ minHeight: 52, margin: '2px 2px 14px' }}>
         <span style={{ color: 'var(--muted)' }}><Icon.search width="24" /></span>
         <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search programmes, splits or authors"
           aria-label="Search programmes" className="flex-1 min-w-0 bg-transparent outline-none text-[15px]" style={{ minHeight: 44 }} />
@@ -568,8 +555,8 @@ function ProgrammeGallery({ db, onStart, onCustomise, onCommunity, onCommunityAl
         </div>
       )}
       <Section title="Macrosaurus picks" right="Checked line by line" className="!mb-4">
-        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 pt-3">
-          {shown.map(e => <ProgrammeTile key={e.id} entry={e} onOpen={() => setOpen(e.id)} />)}
+        <div>
+          {shown.map(e => <ProgrammeRow key={e.id} entry={e} onOpen={() => setOpen(e.id)} />)}
         </div>
         {!shown.length && <div className="text-[13px] py-3" style={{ color: 'var(--muted)' }}>None of ours match. Try All, or another word.</div>}
       </Section>
@@ -585,10 +572,10 @@ function ProgrammeGallery({ db, onStart, onCustomise, onCommunity, onCommunityAl
         </p>
       </Section>
       {openE && !starting && <ProgrammePreview key={openE.id} entry={openE} initial={sug ? sug.key : null} why={openE.family ? suggestionWhy(sug, openE.family) : null}
-        kit={t.prefs.kit} custom={t.custom} onClose={() => setOpen(null)} onStart={(key) => setStarting(key)} />}
+        kit={t.prefs.kit} custom={t.custom} onClose={() => setOpen(null)} onStart={(key, extra) => { setStarting(key); setWithExtra(!!extra); }} />}
       {startP && openE && (
         <StartProgrammeSheet db={db} name={startName} by={programmeBy(startP)} onClose={() => setStarting(null)} kitFirst={Training.programmeHasSlots(startP.key)}
-          onStart={(iso) => { const key = startP.key; setStarting(null); setOpen(null); onStart(key, iso); }}
+          onStart={(iso) => { const key = startP.key; setStarting(null); setOpen(null); if (withExtra) onStart(key, iso, { additions: true }); else onStart(key, iso); }}
           onCustomise={() => { const key = startP.key; setStarting(null); setOpen(null); onCustomise(key); }} />
       )}
     </div>
@@ -601,13 +588,17 @@ function initialsOf(name) {
 }
 
 // The gallery as a page, for the routes that are not the tab's home.
-function ProgrammesScreen({ db, onBack, onStart, onCustomise, onCommunity, onCommunityAll }) {
+function ProgrammesScreen({ db, block, go, onBack, onStart, onCustomise, onCommunity, onCommunityAll }) {
+  const prog = block ? Training.blockProgress(block, Store.todayISO()) : null;
+  const running = !!(block && prog && !prog.done);
   return (
     <div className="fade-in">
-      <SubHeader back={onBack} backLabel="Back" title="Pick a programme" />
-      <div className="text-[13px] mb-4 leading-snug" style={{ color: 'var(--muted)' }}>
-        Written plans, ready to run. Tap one to see the whole week.
-      </div>
+      <SubHeader back={onBack} backLabel="Back" title="Programmes" />
+      {/* The one you are on comes first: its days, kit, coverage and review are all behind it. */}
+      {go && <Section menu title={running ? 'Running now' : 'Yours'} className="!mb-5">
+        <Row icon={<Icon.dumbbell width="24" />} title={running ? block.name : 'Saved programmes and settings'}
+          sub={running ? 'Week ' + prog.week + ' of ' + block.weeks + '. Its days, your kit, coverage and settings' : 'What you have run, imports, units and rest'} onClick={() => go('block')} />
+      </Section>}
       <ProgrammeGallery db={db} onStart={onStart} onCustomise={onCustomise} onCommunity={onCommunity} onCommunityAll={onCommunityAll} className="mb-4" />
     </div>
   );
@@ -708,33 +699,19 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
   // gym to remember them at and only until you have answered either way.
   const homeGym = currentGym(db);
   const seeds = homeGym && !t.prefs.sawGymSeed ? Training.suggestGymMachines(t.logs, t.blocks, t.custom, homeGym) : [];
-  /* ---- the week you are LOOKING at, which is not always the week you are IN ----
-     `null` means "follow the block", so the card opens on the current week every time and only
-     stays somewhere else while you are deliberately reading ahead.
-
-     Reading a future week used to mean the block BUILDER - three taps away, past the start-date
-     field and the volume editors, on a screen that edits the whole four-week programme rather than
-     answering "what is on Thursday". SessionPreview was built to be that answer and has always
-     accepted any session of any block; nothing ever handed it a day outside this week.
-
-     TrainHeroic's athletes ask for the opposite of a day-by-day calendar - "show what week I am on"
-     and "the whole week at once" - which is the shape this card already had. So this adds the one
-     thing it was missing, a way to MOVE between weeks, and changes nothing about how a week reads. */
-  const [weekAt, setWeekAt] = useState(null);
-  const [weekPick, setWeekPick] = useState(false);
-  const shownWeek = block && prog ? (weekAt || prog.week) : 1;
-  const viewingAhead = !!(block && prog && shownWeek !== prog.week);
-  // A week that has not happened yet has nothing to REPORT, only something to show. A past week you
-  // are looking back at does, so the two are not the same case.
-  const shownWeekPlan = viewingAhead ? weekPlan(block, shownWeek, t.logs) : thisWeek;
-  const doneShown = shownWeekPlan.filter(x => x.log && !x.live).length;
   /* Move a session to another day by dropping it there. THIS week only - every week carries its own
      copy of the session, so next Thursday is not touched - which is the same thing the "move" on a
      session's own screen does, and what somebody means when the gym is shut. A session with anything
      logged against it is a record and stays put. */
   function moveSessionDay(sessionId, key) {
-    const dow = +key;
-    const row = shownWeekPlan.filter(x => x.session.id === sessionId)[0];
+    // A map cell is "week:day"; a plain day is this session's own week.
+    const at = String(key).split(':'), dow = +at[at.length - 1];
+    const sess = (block.sessions || []).filter(x => x.id === sessionId)[0];
+    const row = sess ? { session: sess } : null;
+    if (sess && at.length > 1 && +at[0] !== (sess.week || 1)) {
+      if (showToast) showToast('A session moves within its own week.');
+      return;
+    }
     if (!row || !(dow >= 0 && dow <= 6) || row.session.dayOfWeek === dow) return;
     const was = row.session.dayOfWeek;
     const apply = (to) => trainUpdate(update, (tr) => {
@@ -743,12 +720,12 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
       if (s) Training.setSessionDay(s, to);
     });
     apply(dow);
-    if (showToast) showToast(row.session.name.split(' - ')[0] + ' moved to ' + WEEKDAYS_FULL[dow] + ' this week.', 'Undo', () => apply(was));
+    if (showToast) showToast(row.session.name.split(' - ')[0] + ' moved to ' + WEEKDAYS_FULL[dow] + ((sess.week || 1) === prog.week ? ' this week.' : ', week ' + sess.week + '.'), 'Undo', () => apply(was));
   }
   const zone = useDragToZone({
     onDrop: moveSessionDay,
-    canDrag: (id) => { const r = shownWeekPlan.filter(x => x.session.id === id)[0]; return !!r && !r.log; },
-    label: (id) => { const r = shownWeekPlan.filter(x => x.session.id === id)[0]; return r ? r.session.name.split(' - ')[0] : ''; },
+    canDrag: (id) => !t.logs.some(l => l.sessionId === id),
+    label: (id) => { const r = ((block && block.sessions) || []).filter(x => x.id === id)[0]; return r ? r.name.split(' - ')[0] : ''; },
     disabled: !block || !prog || prog.done,
   });
   // A session started this morning and left half-way is NOT one of the week's done sessions, and
@@ -770,22 +747,13 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
   // Monday-first, like every dayOfWeek in this module. app.jsx counts from Sunday because it indexes
   // Date.getDay(); borrowing that here would move every session by a day.
   const todayDow = (new Date(today + 'T00:00:00').getDay() + 6) % 7;
-  const restDays = block && prog && !blockDone ? Training.restDaysOfWeek(block, prog.week) : [];
-  // The block's weeks, for the ladder at the top. Memoised for the same reason the spine was: it
-  // walks every week against every log and only changes when the store does.
-  const weeks = useMemo(() => (block ? Training.blockWeeks(block, t.logs, today) : []), [block, t.logs, today]);
-  const weeksDone = weeks.reduce((a, w) => a + w.done, 0);
-  const weeksTotal = weeks.reduce((a, w) => a + w.total, 0);
-  const [whyEmpty, setWhyEmpty] = useState(false);
   const [askOpen, setAskOpen] = useState(false);   // "Ask Chompers", from the More list (round 11)
   /* ---- merging days: fewer gym days this week than the plan has ----
      Two or more of the week's unlogged sessions become one, for THAT week only (Training.mergeSessions).
      `mergeOpen` is the sheet, holding the ids it opens with: the best suggestion when the nudge opened
      it, nothing when the footer did. */
   const [mergeOpen, setMergeOpen] = useState(null);
-  const mergeWeek = block && prog && !blockDone ? shownWeek : null;
-  const mergeable = mergeWeek != null ? shownWeekPlan.filter(x => !x.log) : [];
-  const overbooked = !!(block && prog && !viewingAhead && Training.weekOverbooked(block, t.logs, today));
+  const overbooked = !!(block && prog && Training.weekOverbooked(block, t.logs, today));
   const mergeTop = overbooked ? (Training.mergeSuggestions(block, prog.week, { logs: t.logs, custom: t.custom, todayISO: today })[0] || null) : null;
   function applyMerge(ids) {
     let made = null;
@@ -827,7 +795,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
      own "Open Lower B" is two buttons for one session, which is the complaint this is answering. No
      ticks, no banner: the ordinary way in is the right one. */
   const openRec = openRecord(db);
-  const resumeCovered = !!(block && !blockDone && live && !viewingAhead);
+  const resumeCovered = !!(block && !blockDone && live);
   const resume = openRec && !resumeCovered ? (() => {
     const log = openRec.logId
       ? t.logs.filter(l => l.id === openRec.logId)[0]
@@ -841,504 +809,345 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
     return { name: name.split(' - ')[0], ticked: ticked };
   })() : null;
 
-  /* CHOMPERS ON TRAIN (design 48, round 11). Today's one decision, as one line inside the session
-     card: a session whose day has passed this week, still unlogged ("do it today?"), or the coach's
-     line (a stalled lift: swap it or keep it). No box on top of the page; asking lives in More. */
+  /* CHOMPERS ON TRAIN (design 48, round 11). The coach's one line, inside the session card (a stalled
+     lift: swap it or keep it). A session whose day has gone by is not a question any more: the card
+     says when it was for, and Start does it now. */
   const coach = seeds.length || resume ? null : (() => {
-        const late = block && prog && !blockDone && !viewingAhead && !live
-          ? thisWeek.filter(x => !x.log && x.session.dayOfWeek < todayDow && restDays.indexOf(todayDow) < 0)[0] : null;
-        const nm = late ? late.session.name.split(' - ')[0] : null;
-        const ta0 = late ? null : Game.trainingAsk(Training.trainingSummary(db.training, today), new Date().getHours());
-        // "Keep it this block" is a full answer: that lift's stall isn't raised again in this block.
+        const sum = Training.trainingSummary(db.training, today);
+        const ta = Game.trainingAsk(sum, new Date().getHours());
+        // "Keep it" is a full answer: that lift's stall isn't raised again in this block. And a stall is
+        // only news on the day you are about to do the lift.
         const kept = (t.prefs.stallKept || []);
-        const ta = ta0 && ta0.kind === 'stalled' && block && kept.indexOf(block.id + ':' + ta0.lift) >= 0 ? null : ta0;
-        const line = late ? nm + ' was ' + WEEKDAYS_FULL[late.session.dayOfWeek] + '. Do it today instead?'
-          : !ta ? null
-          : ta.kind === 'week_done' ? 'Week ' + ta.week + ' of ' + ta.weeks + ' done, every session of it.'
-          : ta.kind === 'trained_today' ? 'Session in. ' + (ta.sessionsLast7 >= 3 ? ta.sessionsLast7 + ' this week.' : 'Protein next.')
-          : ta.kind === 'block_finished' ? '"' + ta.name + '" is finished. See what moved before you build the next one.'
-          : ta.kind === 'lapsed' ? ta.days + ' days since your last session. The block is where you left it.'
-          : ta.kind === 'stalled' ? ta.lift + ' hasn\u2019t moved in a month. Swapping the exercise usually helps more than pushing.'
+        const mine = next && !live ? (next.session.exercises || []).map(e => (Training.byId(e.exerciseId, t.custom) || {}).name) : [];
+        const stuck = block && !blockDone ? ((sum && sum.stalledLifts) || []).filter(l => mine.indexOf(l) >= 0 && kept.indexOf(block.id + ':' + l) < 0)[0] : null;
+        const line = stuck ? stuck + ' hasn\u2019t moved in a month. Swapping it usually helps more than pushing.'
+          : ta && ta.kind === 'lapsed' && !live ? ta.days + ' days since your last session. The block is where you left it.'
           : null;
-        const stallItems = ta && ta.kind === 'stalled' && block ? [
-          { key: 'swap', label: 'Swap ' + ta.lift, onClick: () => go('builder', { blockId: block.id, from: 'home' }) },
-          { key: 'keep', label: 'Keep it', onClick: () => trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { stallKept: (tr.prefs.stallKept || []).concat([block.id + ':' + ta.lift]) }); }) },
+        const stallItems = stuck ? [
+          { key: 'swap', label: 'Swap it', onClick: () => go('builder', { blockId: block.id, from: 'home' }) },
+          { key: 'keep', label: 'Keep it', onClick: () => trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { stallKept: (tr.prefs.stallKept || []).concat([block.id + ':' + stuck]) }); }) },
         ] : null;
-        const items = stallItems || (late ? [
-          { key: 'move', label: 'Move it to today', onClick: () => moveSessionDay(late.session.id, String(todayDow)) },
-          { key: 'keep', label: 'Leave it', onClick: () => trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { lateAsked: (tr.prefs.lateAsked || []).concat([today + ':' + late.session.id]) }); }) },
-        ] : null);
-        const asked = late && (t.prefs.lateAsked || []).indexOf(today + ':' + late.session.id) >= 0;
         // Training is logged in the session player, never typed: this box only decides and answers.
-        if (asked || !line) return null;
-        return { text: line, items };
+        if (!line) return null;
+        return { text: line, items: stallItems };
   })();
-  const coachInCard = !!(coach && block && !blockDone && !viewingAhead && next);
+  const coachInCard = !!(coach && block && !blockDone && next);
+
+  /* ---- THE SESSION IN FRONT OF YOU ----
+     The next one, unless you have tapped another on the map. Any session of the block can stand here,
+     so reading ahead, looking back and doing Thursday's on Tuesday are all the same tap. */
+  const [pick, setPick] = useState(null);          // session id tapped on the map
+  const [liftAt, setLiftAt] = useState(0);          // which lift's line is showing under the picture
+  const [changing, setChanging] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [allWeeks, setAllWeeks] = useState(false);
+  const plans = useMemo(() => (block && prog ? Array.from({ length: block.weeks || 1 }, (_, i) => weekPlan(block, i + 1, t.logs)) : []), [block, t.logs, today]);
+  const rows = plans.reduce((a, w) => a.concat(w), []);
+  const hero = (pick && rows.filter(x => x.session.id === pick)[0]) || next || null;
+  const heroLive = !!(hero && hero.live), heroDone = !!(hero && hero.log && !hero.live);
+  const heroWeek = hero ? hero.session.week || 1 : 1;
+  const mergeWeek = block && prog && !blockDone ? (hero ? heroWeek : prog.week) : null;
+  const mergeable = mergeWeek != null ? (plans[mergeWeek - 1] || []).filter(x => !x.log) : [];
+  const isNext = !!(hero && next && hero.session.id === next.session.id);
+  const short = (s) => s.name.split(' - ')[0];
+  const items = useMemo(() => (hero && !heroDone ? Training.applyGym(Training.sessionItems(hero.session), homeGym, t.custom, block) : []), [hero && hero.session, heroDone, homeGym, t.custom, block]);
+  // What a lift did the time before a given session: what decides whether a set was a beat.
+  const before = useMemo(() => {
+    const seen = {};
+    const logs = t.logs.slice().sort((a, b) => (a.dateISO < b.dateISO ? -1 : 1));
+    return (exId, log) => {
+      const key = exId + '|' + log.id;
+      if (seen[key]) return seen[key];
+      let out = [];
+      for (let i = logs.length - 1; i >= 0; i--) {
+        if (logs[i].id === log.id || logs[i].dateISO >= log.dateISO) continue;
+        out = (logs[i].sets || []).filter(s => s.exerciseId === exId && s.done && (!s.type || s.type === 'work'));
+        if (out.length) break;
+      }
+      return (seen[key] = out);
+    };
+  }, [t.logs]);
+  const nameLine = (it) => {
+    const sl = Training.lineSlot(block, it);
+    if (sl && !sl.answered && Training.slotOf(sl.key)) return Training.slotOf(sl.key).name;
+    return Training.lineTitle(block, it, t.custom);
+  };
+  const heroCols = !hero ? [] : hero.log ? (() => {
+    // A log keeps lifts by line, so each column can say what it is and what was done on it.
+    const ids = [], by = {};
+    (hero.log.sets || []).forEach(s => { if ((s.type || 'work') === 'warmup') return; const k = s.itemId || s.exerciseId; if (!by[k]) { by[k] = []; ids.push(k); } by[k].push(s); });
+    const cols = logCols(hero.log, before);
+    return ids.filter(k => by[k].some(s => s.done || !s.optional)).map((k, i) => {
+      const ex = by[k][0].exerciseId, did = by[k].filter(s => s.done);
+      return { key: k, name: (Training.byId(ex, t.custom) || {}).name || ex, sets: cols[i] || [],
+        detail: did.length ? setsSummary(did, kg => machineStr(kg, Training.loadSpecFor(ex, { gym: homeGym, custom: t.custom, prefs: t.prefs }), units)) : 'Not done' };
+    });
+  })() : items.map((it, i) => {
+    const last = (() => { const h = Training.exerciseHistory(t.logs, it.exerciseId); return h.length ? h[h.length - 1] : null; })();
+    const spec = Training.loadSpecFor(it.exerciseId, { gym: homeGym, custom: t.custom, prefs: t.prefs });
+    const mate = it.supersetGroup && items[i + 1] && items[i + 1].supersetGroup === it.supersetGroup;
+    return { key: it.id || i, name: nameLine(it), join: !!mate, joined: !!it.supersetGroup,
+      sets: Array.from({ length: it.target.sets || 1 }, () => 'todo').concat(Array.from({ length: +it.target.setsOptional || 0 }, () => 'opt')),
+      detail: Training.setsLabel(it.target) + ' × ' + Training.repLabel(it.target).replace('-', '–') + (last && +last.topWeight > 0 ? ' · ' + machineStr(last.topWeight, spec, units) : '') };
+  });
+  const at = Math.min(liftAt, Math.max(0, heroCols.length - 1));
+  const heroSets = heroCols.reduce((a, c) => a + c.sets.filter(s => s !== 'opt').length, 0);
+  const heroDid = heroCols.reduce((a, c) => a + c.sets.filter(s => s === 'done' || s === 'up').length, 0);
+  const heroUps = heroCols.filter(c => c.sets.indexOf('up') >= 0).length;
+  const heroLate = !!(hero && !hero.log && heroWeek === prog.week && hero.session.dayOfWeek < todayDow);
+  const heroDay = !hero ? '' : heroWeek === prog.week && hero.session.dayOfWeek === todayDow ? 'Today'
+    : (WEEKDAYS_FULL[hero.session.dayOfWeek] || 'No day set') + (heroWeek !== prog.week ? ', week ' + heroWeek : '');
+  const open = (x) => { setPick(x.session.id); setLiftAt(0); try { window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' }); } catch (_) {} };
+
+  // The programme's own gap, offered once: what nothing in the week trains directly.
+  const addKey = block && !blockDone && block.sourceRef && block.sourceRef.kind === 'programme' && !block.sourceRef.additions ? block.sourceRef.name : null;
+  const gap = addKey && (Training.PROGRAMME_ADDITIONS[addKey] || {}).short && (t.prefs.addAsked || []).indexOf(block.id) < 0 ? Training.PROGRAMME_ADDITIONS[addKey] : null;
+  const gapAnswered = (tr) => { tr.prefs = Object.assign({}, tr.prefs, { addAsked: (tr.prefs.addAsked || []).concat([block.id]) }); };
+  function addGap() {
+    const was = JSON.parse(JSON.stringify(block));
+    trainUpdate(update, (tr) => {
+      const b = tr.blocks.filter(x => x.id === block.id)[0];
+      if (b) Training.addToRunning(b, { fromWeek: prog.week, logs: tr.logs, custom: tr.custom });
+      gapAnswered(tr);
+    });
+    showToast && showToast('Added from this week on. Each one says it is ours.', 'Undo', () => trainUpdate(update, (tr) => {
+      const i = tr.blocks.findIndex(x => x.id === was.id);
+      if (i >= 0) tr.blocks[i] = Object.assign({}, tr.blocks[i], { sessions: was.sessions, sourceRef: was.sourceRef });
+    }));
+  }
+
+  // Four weeks at a time, with the one you are in second, so a long block still fits a phone.
+  const total = plans.length;
+  const from = total <= 4 || allWeeks ? 1 : Math.max(1, Math.min(prog.week - 1, total - 3));
+  const weeksShown = plans.map((w, i) => i + 1).filter(w => allWeeks || total <= 4 || (w >= from && w < from + 4));
+  const lost = thisWeek.filter(x => !(x.session.dayOfWeek >= 0 && x.session.dayOfWeek <= 6));
+  const buddyCalled = ((db.buddy || {}).hatched === false ? null : (db.buddy || {}).name) || 'Chompers';
 
   return (
     <div className="fade-in">
-      {/* The block's NAME only, as the page bar's context. The ladder's own title bar says which week,
-          an inch below, and the two together read as the page saying it twice. No "Train" title:
-          the tab bar already says where you are (design-plans/34-overhaul/01). */}
+      {/* The block's NAME, as the page bar's context. The tab bar already says this is Train. */}
       <PageBar context={block && !blockDone ? block.name : 'Your training'} />
       {seeds.length > 0 && (() => {
         const nm = (id) => (Training.byId(id, t.custom) || {}).name || id;
         const first = seeds[0];
         const dismiss = () => trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { sawGymSeed: true }); });
         return (
-          <BuddySays db={db}>
-            {'You keep swapping ' + nm(first.from) + ' for ' + nm(first.to) + (seeds.length > 1 ? ' (and ' + (seeds.length - 1) + ' more like it)' : '') + '. Remember ' + (seeds.length > 1 ? 'those' : 'that') + ' for ' + homeGym.name + '?'}
-            <div className="flex gap-2 mt-3">
-              <Btn onClick={() => {
-                seeds.forEach(p => rememberAtGym(update, homeGym.id, p.from, p.to));
-                dismiss();
-                showToast && showToast('Remembered at ' + homeGym.name + '. Change it any time in Training settings.');
-              }}>Yes, remember</Btn>
-              <Btn kind="ghost" onClick={dismiss}>Not now</Btn>
-            </div>
-          </BuddySays>
+          <div className="mb-5"><CoachNote db={db}
+            text={'You keep swapping ' + nm(first.from) + ' for ' + nm(first.to) + (seeds.length > 1 ? ' (and ' + (seeds.length - 1) + ' more like it)' : '') + '. Remember ' + (seeds.length > 1 ? 'those' : 'that') + ' for ' + homeGym.name + '?'}
+            items={[{ key: 'yes', label: 'Yes, remember', onClick: () => {
+              seeds.forEach(p => rememberAtGym(update, homeGym.id, p.from, p.to));
+              dismiss();
+              showToast && showToast('Remembered at ' + homeGym.name + '. Change it any time in Training settings.');
+            } }, { key: 'no', label: 'Not now', onClick: dismiss }]} /></div>
         );
       })()}
-
-      {/* Chompers' note, when it has nowhere better to sit: no session card on the page. A quiet line,
-          never a box (round 11). */}
       {coach && !coachInCard && <div className="mb-5"><CoachNote db={db} text={coach.text} items={coach.items} /></div>}
 
-      {/* A session left open, on the screens where nothing else says so. Same shape as the draft
-          card further down - a thing in progress, what state it is in, and the way back into it -
-          because that is the same promise-to-yourself object. */}
+      {/* A session left open that the card below cannot show: one outside the plan. */}
       {resume && (
         <button onClick={() => go('player', { sessionId: openRec.sessionId, blockId: openRec.blockId, logId: openRec.logId, freeform: openRec.freeform })}
-          className="pixel-box w-full text-left p-4 mb-4 flex items-center justify-between gap-3"
-          style={{ background: 'color-mix(in srgb, var(--accent) 12%, var(--card))' }}>
+          className="w-full text-left px-3 mb-5 flex items-center justify-between gap-3" style={{ background: 'var(--sunk)', minHeight: 60 }}>
           <span className="min-w-0">
-            <span className="pf text-[11px] uppercase block" style={{ color: 'var(--accent-ink)', letterSpacing: '0.1em' }}>Still open</span>
-            <span className="block text-[13px] font-semibold mt-1 truncate">{resume.name}</span>
-            <span className="block text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>
-              {resume.ticked} set{resume.ticked === 1 ? '' : 's'} in, all saved
-            </span>
+            <span className="block text-[15px] truncate" style={{ fontWeight: 600 }}>{resume.name} is still open</span>
+            <span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{resume.ticked} set{resume.ticked === 1 ? '' : 's'} in, all saved</span>
           </span>
-          <span className="pf text-[11px] uppercase shrink-0" style={{ color: 'var(--accent-ink)' }}>carry on ›</span>
+          <span className="shrink-0 text-[15px]" style={{ color: 'var(--link)', fontWeight: 600 }}>Carry on</span>
         </button>
       )}
 
-      {/* ---- HOW FAR THROUGH THE BLOCK ----
-          The spine that used to sit here drew every block you had ever run: months of history on the
-          screen you open to decide the next hour, which is why nobody could tell what it was for.
-          This answers a question you DO have here - how far into this block am I, and how much is
-          left - and it earns its place against the week card below by showing what that one cannot:
-          where this week sits among the others.
-
-          Countable cells, never a smooth bar. That is the house rule for every meter in the app, and
-          it is most of why the spine failed: proportional-width blocks read as a chart to parse
-          rather than a quantity to count. Here you can see at a glance that week one is complete,
-          that you are three of four into week two, and that two weeks are untouched.
-
-          The arithmetic is `Training.blockWeeks`, shared with `blockSpine`, so there is one
-          definition of a finished week rather than two that drift. */}
-
-      {/* The block spine used to sit here: every block you had run, drawn end to end. It went
-          because Olly could not tell what it was for, which is the only verdict that matters on an
-          object whose entire job is to be understood at a glance. It answered "what have I done
-          over months" on the screen people open to answer "what do I do in the next hour", and it
-          spent the most valuable strip on the page doing it.
-
-          What it carried that was worth keeping moved: the block's name and week are the page's
-          kicker now, and Blocks is a labelled button again. `Training.blockSpine` stays in the
-          engine, tested, for whatever wants a history of blocks later - the Blocks screen is the
-          obvious home, since that is where the question is actually asked. */}
-
-      {/* ---- the block ---- */}
       {block && !blockDone && (<>
-
-        {/* ---- WHAT TO DO NOW ----
-            One card, one action, at the top of the work rather than at the bottom of a panel that
-            first walked you through the week's arithmetic. While you are reading a week you are not
-            in, it steps aside entirely: offering this week's session off week three's page is the
-            app answering a question nobody asked. */}
-        {!viewingAhead && next && (
+        {/* ---- the session, drawn as its sets ---- */}
+        {hero ? (
           <Card hero className="mb-6">
-            <div className="p-4">
-              <div className="flex items-baseline justify-between gap-2 text-[13px]" style={{ fontWeight: 600 }}><span style={{ color: 'var(--link)' }}>{live ? 'In progress' : 'Next'}{WEEKDAYS_FULL[next.session.dayOfWeek] ? ' · ' + WEEKDAYS_FULL[next.session.dayOfWeek] : ''}</span><span className="tnum" style={{ color: 'var(--muted)', fontWeight: 400 }}>about {sessionMins(next.session.exercises, t.prefs.restSec)} min</span></div>
-              <button onClick={() => onOpen(next.session, block)} className="block text-left text-[24px] leading-tight mt-1" style={{ fontWeight: 700, minHeight: 44 }} aria-label={'Open ' + next.session.name.split(' - ')[0]}>{next.session.name.split(' - ')[0]}</button>
-              {next.session.focus && <div className="text-[15px] -mt-0.5 mb-1" style={{ color: 'var(--text2)', fontWeight: 600 }}>{next.session.focus}</div>}
-              <div className="text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>
-                {live
-                  ? (() => {
-                    const ticked = (live.log.sets || []).filter(x => x.done && (x.type || 'work') !== 'warmup').length;
-                    const planned = (next.session.exercises || []).reduce((a, e) => a + (e.target.sets || 0), 0);
-                    return 'You are ' + ticked + ' set' + (ticked === 1 ? '' : 's') + ' into this one'
-                      + (planned ? ' of ' + planned : '') + '. Everything you ticked is saved.';
-                  })()
-                  : (() => {
-                    const items = (next.session.exercises || []).slice().sort((a, b) => a.order - b.order);
-                    if (!items.length) return (next.session.exercises || []).length + ' movements';
-                    const style = Training.styleOf(block.style);
-                    const lead = items[0];
-                    const leadEx = Training.byId(Training.stationFor(block, lead, homeGym, t.custom).id, t.custom);
-                    const effort = style.toFailure
-                      ? ((lead.target.rirLast == null ? lead.target.rir : lead.target.rirLast) > 0
-                        ? 'stopping short this week'
-                        : (lead.target.rir > 0 ? 'last set to failure' : 'to failure'))
-                      : lead.target.rir + ' RIR';
-                    const leadSlot = Training.lineSlot(block, lead);
-                    const leadName = leadSlot && !leadSlot.answered && Training.slotOf(leadSlot.key) ? Training.slotOf(leadSlot.key).name : Training.lineTitle(block, lead, t.custom, leadEx ? leadEx.id : null);
-                    return 'Opens with ' + leadName + ' '
-                      + Training.setsLabel(lead.target) + '×' + Training.repLabel(lead.target) + ' · ' + effort
-                      + (items.length > 1 ? ', then ' + (items.length - 1) + ' more.' : '.');
-                  })()}
+            <div className="p-3.5">
+              <div className="text-[13px]" style={{ color: 'var(--muted)' }}>
+                {heroLive ? <b style={{ color: 'var(--link)', fontWeight: 600 }}>In progress</b> : heroDone ? 'Done ' + relativeDay(hero.log.dateISO, today).toLowerCase() : isNext ? <><b style={{ color: 'var(--link)', fontWeight: 600 }}>Next</b> · {heroLate ? 'was ' : ''}{heroDay}</> : heroDay}
               </div>
-              {coachInCard && <div className="ms-coach-in"><CoachNote db={db} text={coach.text} items={coach.items} /></div>}
-              <button onClick={() => (onResume ? onResume(next.session, block) : onOpen(next.session, block))}
-                className="pixel-btn w-full mt-4 text-[15px] flex items-center justify-center gap-2" style={{ minHeight: 48, fontWeight: 700, background: 'var(--accent)', color: 'var(--on-accent)' }}>
-                <Icon.play width="16" /> {live ? 'Carry on with ' : 'Start '}{next.session.name.split(' - ')[0]}
-              </button>
+              <div className="flex items-baseline justify-between gap-3">
+                <button onClick={() => onOpen(hero.session, block)} className="text-left text-[26px] min-w-0" style={{ fontWeight: 700, lineHeight: 1.2, letterSpacing: '-0.01em', minHeight: 44 }} aria-label={'Open ' + short(hero.session)}>{short(hero.session)}</button>
+                <span className="text-[13px] whitespace-nowrap" style={{ color: 'var(--muted)' }}>
+                  {heroLive || heroDone ? heroDid + ' of ' + heroSets + ' sets' : heroSets + ' sets, about ' + sessionMins(hero.session.exercises, t.prefs.restSec) + ' min'}
+                </span>
+              </div>
+              {heroCols.length > 0 && <>
+                <div className="mt-2"><SetStack area={Math.min(80, Math.max(2, ...heroCols.map(c => c.sets.length)) * 18)} cols={heroCols.map((c, i) => Object.assign({}, c, { on: i === at }))} onPick={setLiftAt} tone={heroDone ? null : 'today'} /></div>
+                <div className="flex items-baseline justify-between gap-3 mt-3" style={{ minHeight: 21 }} aria-live="polite">
+                  <span className="text-[15px] truncate" style={{ fontWeight: 600 }}>{heroCols[at].name}</span>
+                  <span className={'text-[13px] tnum ' + (heroCols[at].detail.length > 26 ? 'text-right' : 'whitespace-nowrap')} style={{ color: 'var(--muted)' }}>{heroCols[at].detail}</span>
+                </div>
+              </>}
+              {coachInCard && isNext && <div className="ms-coach-in"><CoachNote db={db} text={coach.text} items={coach.items} /></div>}
+              {heroDone && <p className="text-[13px] mt-2" style={{ color: heroUps ? 'var(--good-ink)' : 'var(--muted)' }}>{heroUps ? heroUps + (heroUps === 1 ? ' lift' : ' lifts') + ' beat the time before' : 'Level with the time before'}</p>}
+              <div className="flex gap-2.5 mt-3">
+                {heroDone ? (
+                  <Btn kind="ghost" className="flex-1" style={{ minHeight: 52 }} onClick={() => go('player', { logId: hero.log.id, sessionId: hero.session.id, blockId: block.id, from: 'home' })}>See or fix every set</Btn>
+                ) : (
+                  <Btn className="flex-1 min-w-0" style={{ minHeight: 52 }} onClick={() => (onResume ? onResume(hero.session, block) : onOpen(hero.session, block))}>
+                    <span className="truncate">{heroLive ? 'Carry on with ' : 'Start '}{short(hero.session)}</span>
+                  </Btn>
+                )}
+                {isNext || (!heroDone && !next) ? !heroLive && <button type="button" onClick={() => setChanging(true)} className="tl-link" style={{ minHeight: 52 }}>Change</button>
+                  : <button type="button" onClick={() => { setPick(null); setLiftAt(0); }} className="tl-link" style={{ minHeight: 52 }}>{next ? 'Back to next' : 'Close'}</button>}
+              </div>
+              {!isNext && !heroDone && !heroLive && <button type="button" onClick={() => setChanging(true)} className="tl-link" style={{ paddingLeft: 0, marginBottom: -8 }}>Change this session</button>}
             </div>
           </Card>
-        )}
-        {!viewingAhead && !next && (
-          <Card className="p-4 mb-4" style={{ background: 'color-mix(in srgb, var(--good) 12%, var(--surface2))' }}>
-            <div className="text-[12.5px] text-center" style={{ color: 'var(--good-ink)' }}>
-              Week {prog.week} done. That is the whole week, in the bag.
-            </div>
-          </Card>
+        ) : (
+          <Card hero className="mb-6"><div className="p-4 flex items-center gap-3">
+            <span className="shrink-0" style={{ lineHeight: 0 }}><BuddyAvatar buddy={db.buddy || {}} px={2} /></span>
+            <div><div className="text-[20px]" style={{ fontWeight: 700 }}>Week {prog.week} done</div>
+              <p className="text-[15px]" style={{ color: 'var(--muted)' }}>That is the whole week. Tap any day below to look at it.</p></div>
+          </div></Card>
         )}
 
-        {/* WHERE THIS WEEK SITS IN THE BLOCK. Under the hero, not over it (DESIGN.md Page rules 1:
-            the hero comes first): the next hour matters more than the block's arithmetic. */}
-        {weeks.length > 1 && (
-          <div className="mb-6">
-            <div className="flex items-baseline justify-between text-[13px] mb-2"><span style={{ fontWeight: 600 }}>Week {prog.week} of {block.weeks}</span><span className="tnum" style={{ color: 'var(--muted)' }}>{weeksDone} of {weeksTotal} sessions</span></div>
-            <PipMeter value={weeksDone} target={Math.max(1, weeksTotal)} scale={1} cells={Math.max(4, Math.min(24, weeksTotal))} color="var(--weight)" small overIsFine />
+        {/* ---- the block, as every session in it ----
+            One row a week, one cell a day, each cell the session itself. How far through you are, what
+            this week holds and what went up are one picture instead of a meter, a strip and a count. */}
+        <section className="mb-5" aria-label={'Week ' + prog.week + ' of ' + block.weeks}>
+          <div className="flex items-baseline justify-between gap-3 mb-1.5">
+            <h2 className="text-[15px]" style={{ fontWeight: 700 }}>Week {prog.week} of {block.weeks}</h2>
+            <span className="text-[13px]" style={{ color: 'var(--muted)' }}>{thisWeek.length - thisWeek.filter(x => x.log && !x.live).length ? (n => n + (n === 1 ? ' session' : ' sessions') + ' left this week')(thisWeek.length - thisWeek.filter(x => x.log && !x.live).length) : 'This week is done'}</span>
           </div>
-        )}
-
-        {/* ---- THE WEEK, AS SEVEN DAYS ----
-            Every day of the week, training and rest alike, drawn rather than described. The old card
-            listed the four sessions and then said "Rest on Fri and Sat and Sun" underneath in prose -
-            a sentence spending a line to describe the three gaps that were already visible the moment
-            the week had a shape. Seven columns and the rest days draw themselves.
-
-            The head is the week PICKER. Reading ahead used to open a disclosure inside the card; it
-            is the same list, hung off the one control on this card that was already naming the week. */}
-        <Card className="p-0 mb-4 overflow-hidden">
-          {/* Only a control where there is somewhere to go. On a one-week block the head was still a
-              full-width button that toggled a panel guarded on `block.weeks > 1`, so it did nothing
-              at all - and told assistive tech it had expanded a region that never opened. */}
-          {block.weeks > 1 ? (
-            <button onClick={() => setWeekPick(!weekPick)} className="w-full" aria-label="Choose which week to look at"
-              aria-expanded={weekPick}>
-              <CardHead title={viewingAhead ? 'Week ' + shownWeek : 'This week'}
-                right={weekRangeLabel(block.startISO, shownWeek) + '  ›'} />
-            </button>
-          ) : (
-            <CardHead title="This week" right={weekRangeLabel(block.startISO, shownWeek)} />
-          )}
-          {weekPick && block.weeks > 1 && (
-            <div className="p-2.5 flex flex-col gap-1.5" style={{ borderBottom: '2px solid var(--border)', background: 'var(--surface2)' }}>
-              {Array.from({ length: block.weeks }, (_, i) => i + 1).map(w => (
-                <button key={w} onClick={() => { setWeekAt(w === prog.week ? null : w); setWeekPick(false); }}
-                  className="w-full p-2.5 flex items-center justify-between gap-2 text-left"
-                  style={{ border: '2px solid var(--border)', background: w === shownWeek ? 'color-mix(in srgb, var(--accent) 16%, var(--card))' : 'var(--card)' }}>
-                  <span className="pf text-[11px] uppercase" style={{ color: w === shownWeek ? 'var(--accent-ink)' : 'var(--text2)', letterSpacing: '0.1em' }}>
-                    Week {w}{w === prog.week ? ' · now' : ''}
-                  </span>
-                  <span className="text-[11px]" style={{ color: Training.weekSessions(block, w).some(x => x.deload) ? 'var(--warn)' : 'var(--muted)' }}>
-                    {Training.weekSessions(block, w).some(x => x.deload) ? 'deload' : weekRangeLabel(block.startISO, w)}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-          <div className="grid" style={{ gridTemplateColumns: 'repeat(7, minmax(0, 1fr))' }}>
-            {Array.from({ length: 7 }, (_, dow) => {
-              // EVERY session on this day, not the first one. Taking `[0]` made the second session
-              // of a double day invisible and untappable - and two-a-days are a state this app now
-              // deliberately supports, since the schedule screen allows two sessions on one weekday
-              // and warns rather than blocks. The count under the strip reads the FULL plan, so the
-              // footer said "1 session left this week" over a strip showing nothing left to do.
-              const onDay = shownWeekPlan.filter(x => x.session.dayOfWeek === dow);
-              const slot = onDay[0];
-              const extra = onDay.length - 1;
-              const isToday = !viewingAhead && dow === todayDow;
-              const done = !!(slot && slot.log && !slot.live);
-              const inPlay = !!(slot && slot.live);
-              const isNext = !!(slot && !viewingAhead && next && slot.session.id === next.session.id);
-              const cell = (
-                <>
-                  <span className="pf text-[11px] uppercase block" style={{ letterSpacing: '0.06em', color: isToday ? 'var(--accent-ink)' : 'var(--muted2)' }}>
-                    {(WEEKDAYS[dow] || '')[0]}
-                  </span>
-                  <span className="block mx-auto mt-1.5 flex items-center justify-center" style={{
-                    width: 22, height: 22,
-                    border: '2px solid ' + (done ? 'var(--good)' : inPlay || isNext ? 'var(--accent)' : slot ? 'var(--border)' : '#cfc8ba'),
-                    background: done ? 'var(--good)' : inPlay || isNext ? 'var(--accent)' : 'transparent',
-                    color: 'var(--card)',
-                  }}>
-                    {done ? <Tick size={12} /> : inPlay ? <span className="pf text-[11px]" style={{ color: 'var(--on-accent)' }}>&hellip;</span> : null}
-                  </span>
-                  <span className="block text-[11px] mt-1.5 truncate" style={{ lineHeight: 1.2, color: done ? 'var(--good-ink)' : slot ? (inPlay || isNext ? 'var(--accent-ink)' : 'var(--text2)') : 'var(--muted2)' }}>
-                    {slot ? slot.session.name.split(' - ')[0] : 'Rest'}
-                  </span>
-                  {extra > 0 && (
-                    <span className="block pf text-[11px] mt-0.5" style={{ color: 'var(--accent-ink)' }}>+{extra}</span>
-                  )}
-                </>
-              );
-              const hot = zone.dragging != null && zone.over === String(dow);
-              const style = {
-                borderRight: dow < 6 ? '2px solid var(--border)' : 'none',
-                padding: '9px 2px', textAlign: 'center', minHeight: 74,
-                background: hot ? 'color-mix(in srgb, var(--accent) 30%, var(--card))'
-                  : done ? 'color-mix(in srgb, var(--good) 12%, var(--surface2))'
-                  : inPlay || isNext ? 'color-mix(in srgb, var(--accent) 14%, var(--surface2))' : 'var(--card)',
-                // The held session leaves its column looking held, not deleted.
-                opacity: slot && zone.dragging === slot.session.id ? 0.5 : 1,
-              };
-              const drop = zone.zoneProps(dow);
-              const grab = slot ? zone.cellProps(slot.session.id, String(dow)) : null;
-              // A rest day is not a control. It was never one before either, and giving it a target
-              // that does nothing is worse than leaving it plainly inert.
-              return slot ? (
-                <button key={dow} style={Object.assign({}, style, grab.style)} {...drop} onPointerDown={grab.onPointerDown}
-                  aria-label={slot.session.name.split(' - ')[0] + ', ' + (WEEKDAYS_FULL[dow] || '')
-                    + (done ? ', done' : inPlay ? ', in progress' : isNext ? ', up next' : '')}
-                  onClick={() => { if (zone.justDropped()) return; return inPlay && onResume ? onResume(slot.session, block) : onOpen(slot.session, block); }}>
-                  {cell}
-                </button>
-              ) : (
-                // A rest day is not a control, but it still has to say which day it is: the column
-                // header is a single letter, and "T" is Tuesday and Thursday alike to anything that
-                // cannot see the order.
-                <div key={dow} style={style} {...drop} role="note" aria-label={(WEEKDAYS_FULL[dow] || '') + ', rest day'}>{cell}</div>
-              );
-            })}
+          <div className="tl-map text-[12px] text-center" style={{ color: 'var(--muted)' }} aria-hidden="true">
+            <span />{WEEK_LETTERS.map((l, i) => <span key={i} style={i === todayDow ? { color: 'var(--text)', fontWeight: 700 } : null}>{l}</span>)}
           </div>
-          {zone.ghostNode}
-          {/* Short on days. Only when the week plainly cannot fit otherwise - more sessions left than
-              days left - and only with a merge worth offering. The footer's "Merge days" is there
-              the rest of the time. */}
-          {overbooked && mergeTop && (
-            <div className="px-3 py-2.5 flex items-center justify-between gap-3" style={{ borderTop: '2px solid var(--border)', background: 'color-mix(in srgb, var(--accent) 10%, var(--surface2))' }}>
-              <span className="text-[12px] leading-snug min-w-0">
-                Short on days? Merge {mergeTop.name} into one session
-                {mergeTop.plan.ref ? ' the size of your ' + mergeTop.plan.ref.name + ' day' : ''}.
-              </span>
-              <button onClick={() => setMergeOpen({ ids: mergeTop.ids })} className="hit shrink-0 text-[12px]" style={{ color: 'var(--link)', fontWeight: 600 }}>
-                Show me
-              </button>
-            </div>
-          )}
-          {/* A merge is a one-off, and it says so, with the way back next to it. */}
-          {shownWeekPlan.filter(x => x.session.merged).map(({ session, log }) => (
-            <div key={session.id} className="px-3 py-2 flex items-center justify-between gap-3 text-[12px]" style={{ borderTop: '2px solid var(--border)' }}>
-              <span className="min-w-0 leading-snug" style={{ color: 'var(--muted)' }}>
-                {session.name} merged for this week. Next week is back to normal.
-              </span>
-              {!log && (
-                <button onClick={() => splitMerge(session)} className="hit shrink-0" style={{ color: 'var(--link)' }}>Split back</button>
-              )}
+          {weeksShown.map(w => (
+            <div key={w} className="tl-map">
+              <span className="num text-[14px]" style={{ color: w === prog.week ? 'var(--text)' : 'var(--muted)' }} aria-hidden="true">{w}</span>
+              {Array.from({ length: 7 }, (_, dow) => {
+                const on = plans[w - 1].filter(x => x.session.dayOfWeek === dow);
+                const drop = w >= prog.week ? zone.zoneProps(w + ':' + dow) : {};
+                const hot = zone.dragging != null && zone.over === w + ':' + dow;
+                if (!on.length) return <div key={dow} className="tl-cell" {...drop} style={hot ? { background: 'var(--sunk)', borderColor: 'var(--text)' } : null} role="note" aria-label={WEEKDAYS_FULL[dow] + (w !== prog.week ? ', week ' + w : '') + ', rest day'}><SessionGlyph rest /></div>;
+                // Two sessions on one day: the first tap shows one, the next tap the other.
+                const i = on.findIndex(x => hero && x.session.id === hero.session.id), x = on[Math.max(0, i)];
+                const nxt = !!(next && x.session.id === next.session.id);
+                const g = zone.cellProps(x.session.id, w + ':' + dow);
+                return (
+                  <button key={dow} type="button" className="tl-cell" {...drop} onPointerDown={g.onPointerDown}
+                    onClick={() => { if (zone.justDropped()) return; open(on[(i + 1) % on.length]); }}
+                    aria-pressed={i >= 0} style={Object.assign({}, g.style, i >= 0 || hot ? { background: 'var(--card)', borderColor: 'var(--text)' } : null, zone.dragging === x.session.id ? { opacity: 0.5 } : null)}
+                    aria-label={short(x.session) + ', ' + WEEKDAYS_FULL[dow] + (w !== prog.week ? ', week ' + w : '') + (x.live ? ', in progress' : x.log ? ', done' : nxt ? ', up next' : '') + (on.length > 1 ? ', and ' + (on.length - 1) + ' more' : '')}>
+                    <SessionGlyph cols={x.log ? logCols(x.log, before) : planCols(Training.sessionItems(x.session), nxt ? 'next' : 'todo')} />
+                    {on.length > 1 && <span className="text-[11px]" style={{ position: 'absolute', right: 2, top: 0, color: 'var(--link)', fontWeight: 700 }}>+{on.length - 1}</span>}
+                  </button>
+                );
+              })}
             </div>
           ))}
-          {viewingAhead && shownWeekPlan.some(x => !x.log) && (
-            <div className="text-[11px] px-3 pb-2 leading-snug" style={{ color: 'var(--muted2)' }}>
-              Hold a session and drag it to another day to move it, this week only.
-            </div>
-          )}
-          {/* ONE FOOTER, not two (design-plans/34-overhaul/05). How much of the week is left, and the
-              way to change which days it falls on, used to be two ruled bands for one thought. */}
-          {!viewingAhead && (
-            <div className="flex items-center justify-between gap-3 text-[12px] px-3 py-2.5" style={{ borderTop: '2px solid var(--border)' }}>
-              <span className="min-w-0" style={{ color: 'var(--muted)', textWrap: 'pretty' }}>
-                {doneShown >= shownWeekPlan.length
-                  ? 'That is the whole week done.'
-                  : (shownWeekPlan.length - doneShown) + ' session' + (shownWeekPlan.length - doneShown === 1 ? '' : 's') + ' left this week'
-                    + (live ? '. ' + live.session.name.split(' - ')[0] + ' is still open.' : '.')
-                    // The drag hint, said once, in the footer of the strip it is about.
-                    + (doneShown < shownWeekPlan.length ? ' Hold one to move it.' : '')}
-              </span>
-              {/* The way to change which days you train, on the object that shows them. It was
-                  reachable only by moving one session inside the builder, one week at a time, which
-                  is a different act - that is "the gym was shut on Thursday", this is "I do not
-                  train Thursdays". */}
-              <span className="shrink-0 flex items-center gap-3">
-                {mergeable.length >= 2 && (
-                  <button onClick={() => setMergeOpen({ ids: [] })} className="hit" style={{ color: 'var(--link)' }}>
-                    Merge days
-                  </button>
-                )}
-                <button onClick={() => go('schedule', { blockId: block.id })} className="hit flex items-center gap-1" style={{ color: 'var(--link)' }}>
-                  Change days <Icon.chevron width="14" height="14" />
-                </button>
-              </span>
-            </div>
-          )}
-          {viewingAhead && mergeable.length >= 2 && (
-            <button onClick={() => setMergeOpen({ ids: [] })} className="w-full py-2.5 text-[12px]" style={{ borderTop: '2px solid var(--border)', color: 'var(--link)' }}>
-              Fewer days in week {shownWeek}? Merge sessions
-            </button>
-          )}
-          {/* Anything the week cannot place. A session whose weekday is missing or out of range - an
-              import with more days than a week has, an older block built before the day was clamped
-              - belongs to no column, and a strip that iterates Monday to Sunday would simply not
-              draw it. It would be a session in the plan, counted by the line below, that you could
-              not open from this screen at all. */}
-          {(() => {
-            const lost = shownWeekPlan.filter(x => !(x.session.dayOfWeek >= 0 && x.session.dayOfWeek <= 6));
-            if (!lost.length) return null;
-            return (
-              <div className="px-3 py-2.5" style={{ borderTop: '2px solid var(--border)' }}>
-                <div className="pf text-[11px] uppercase mb-1.5" style={{ color: 'var(--muted)', letterSpacing: '0.1em' }}>No day set</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {lost.map(({ session, live: inPlay }) => (
-                    <button key={session.id} onClick={() => (inPlay && onResume ? onResume(session, block) : onOpen(session, block))}
-                      className="px-2.5 py-2 text-[12px]" style={{ border: '2px solid var(--border)', background: 'var(--surface2)' }}>
-                      {session.name.split(' - ')[0]}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            );
-          })()}
-          {(isDeload || isIntro) && !viewingAhead && (
-            <div className="text-[11px] px-3 py-2 leading-snug" style={{ borderTop: '2px solid var(--border)', background: 'color-mix(in srgb, var(--warn) 14%, var(--surface2))', color: 'var(--warn-ink)' }}>
-              {isDeload
-                ? 'Deload week. Lighter on purpose, so the next four weeks start on a fresh body.'
-                : 'Intro week, and it is meant to feel easy. Everything stops a rep or two further from failure than it will from next week on: this is the week that earns the ' + (block.weeks - 1) + ' after it.'}
-            </div>
-          )}
-          {viewingAhead && (
-            <button onClick={() => { setWeekAt(null); setWeekPick(false); }}
-              className="w-full py-3 text-[12px]" style={{ borderTop: '2px solid var(--border)', background: 'var(--surface2)' }}>
-              Back to week {prog.week}
-            </button>
-          )}
-        </Card>
-        {mergeOpen && mergeWeek != null && (
-          <MergeDaysSheet block={block} week={mergeWeek} logs={t.logs} custom={t.custom} today={today}
-            restSec={t.prefs.restSec} initial={mergeOpen.ids} onApply={applyMerge} onClose={() => setMergeOpen(null)} />
-        )}
+          {zone.ghostNode}
+          <div className="flex flex-wrap items-center gap-x-4 text-[12px] mt-1.5" style={{ color: 'var(--muted)', paddingLeft: 22 }}>
+            {[['--set-done', 'Set done'], ['--set-up', 'Beat last time'], ['--set-todo', 'To come']].map(([c, l]) => (
+              <span key={l} className="flex items-center gap-1.5"><i aria-hidden="true" style={{ width: 9, height: 9, background: 'var(' + c + ')' }} />{l}</span>
+            ))}
+            {total > 4 && <button type="button" className="tl-link ml-auto" style={{ padding: 0, fontSize: 13 }} onClick={() => setAllWeeks(!allWeeks)}>{allWeeks ? 'Fewer weeks' : 'All ' + total + ' weeks'}</button>}
+          </div>
+          {lost.map(x => (
+            <button key={x.session.id} type="button" className="tl-opt" onClick={() => open(x)}><span className="text-[15px]" style={{ fontWeight: 600 }}>{short(x.session)}</span><span className="text-[13px]" style={{ color: 'var(--muted)' }}> · no day set</span></button>
+          ))}
+        </section>
 
+        {/* What is unusual about this week, and what the week cannot fit: one line each, no boxes. */}
+        {(isDeload || isIntro) && <p className="text-[13px] mb-4" style={{ color: 'var(--text2)' }}>{isDeload ? <><b>Deload week.</b> Lighter on purpose, so the next weeks start on a fresh body.</> : <><b>Intro week.</b> It is meant to feel easy. Everything stops a rep or two further from failure than it will from next week.</>}</p>}
+        {overbooked && mergeTop && (
+          <div className="mb-4"><CoachNote db={db} text={'Short on days? Merge ' + mergeTop.name + ' into one session' + (mergeTop.plan.ref ? ' the size of your ' + mergeTop.plan.ref.name + ' day' : '') + '.'}
+            items={[{ key: 'show', label: 'Show me', onClick: () => setMergeOpen({ ids: mergeTop.ids }) }]} /></div>
+        )}
+        {thisWeek.filter(x => x.session.merged).map(({ session, log }) => (
+          <div key={session.id} className="flex items-center justify-between gap-3 text-[13px] mb-3" style={{ color: 'var(--muted)' }}>
+            <span className="min-w-0">{session.name} merged for this week. Next week is back to normal.</span>
+            {!log && <button onClick={() => splitMerge(session)} className="tl-link" style={{ fontSize: 13 }}>Split back</button>}
+          </div>
+        ))}
+        {gap && !coach && !overbooked && (
+          <div className="mb-4"><CoachNote db={db} text={gap.short} items={[
+            { key: 'add', label: 'Add both', onClick: addGap },
+            { key: 'no', label: 'Not now', onClick: () => trainUpdate(update, gapAnswered) },
+          ]} /></div>
+        )}
       </>)}
 
       {block && blockDone && (
-        <Card className="p-4 mb-4" style={{ background: 'color-mix(in srgb, var(--good) 12%, var(--surface2))' }}>
-          <div className="pf text-[11px] uppercase mb-2" style={{ color: 'var(--good)' }}>Programme finished</div>
-          <div className="text-[15px] font-bold mb-1">{block.name}</div>
-          <div className="text-[12px] mb-4 leading-snug" style={{ color: 'var(--muted)' }}>
-            All {block.weeks} weeks are behind you. See what moved, then run it again or pick your next programme below.
-          </div>
-          <button onClick={() => go('review', { blockId: block.id })} className="pixel-btn w-full h-14 font-bold" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}>
-            See how it went
-          </button>
+        <Card hero className="mb-6"><div className="p-4">
+          <div className="text-[13px]" style={{ color: 'var(--good-ink)', fontWeight: 600 }}>Programme finished</div>
+          <div className="text-[20px]" style={{ fontWeight: 700 }}>{block.name}</div>
+          <p className="text-[15px] mt-1 mb-3" style={{ color: 'var(--muted)' }}>All {block.weeks} weeks are behind you. See what moved, then run it again or pick your next programme below.</p>
+          <Btn className="w-full" style={{ minHeight: 52 }} onClick={() => go('review', { blockId: block.id })}>See how it went</Btn>
           {/* A programme with versions runs them in turn: the next emphasis is one tap, the same
               movements, so last block's weights are still there to beat. */}
           {nextUp && onStartProgramme && (
-            <button onClick={() => onStartProgramme(nextUp.key, today)} className="w-full text-left mt-3 p-3 pixel-box" style={{ background: 'var(--card)', boxShadow: 'none' }}>
-              <div className="text-[14px] font-bold">Next: {nextUp.variant.label}</div>
-              <div className="text-[12px] mt-0.5 leading-snug" style={{ color: 'var(--muted)' }}>
-                {(Training.familyOf(nextUp.key) || {}).name}, the next version along. Same movements, so your weights carry over.
-              </div>
+            <button onClick={() => onStartProgramme(nextUp.key, today)} className="tl-opt mt-2">
+              <span className="block text-[15px]" style={{ fontWeight: 600, color: 'var(--link)' }}>Next: {nextUp.variant.label}</span>
+              <span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{(Training.familyOf(nextUp.key) || {}).name}, the next version along. Same movements, so your weights carry over.</span>
             </button>
           )}
-        </Card>
+        </div></Card>
       )}
 
-      {/* ---- nothing running: the programmes ARE the empty state ----
-          Like Cook, where the recipes are the page rather than a link to one: the buddy says one
-          line, and the plans sit right under it, each a tap from its whole week. */}
+      {/* Nothing running: the programmes are the page, as recipes are Cook's. */}
       {!block && (
-        <div className="flex items-start gap-3 mb-4">
-          <div className="pixel-box p-1 shrink-0" style={{ background: 'var(--surface3)', boxShadow: 'none', lineHeight: 0 }}>
-            <BuddyAvatar buddy={db.buddy || {}} px={2} />
-          </div>
+        <div className="flex items-center gap-3 mb-4">
+          <span className="shrink-0" style={{ lineHeight: 0 }}><BuddyAvatar buddy={db.buddy || {}} px={2} /></span>
           <div className="min-w-0">
-            <div className="text-[15px] font-bold mb-1 leading-tight">
-              {t.logs.length ? 'Nothing running right now' : 'Pick a programme'}
-            </div>
-            <div className="text-[12px] leading-snug" style={{ color: 'var(--muted)' }}>
-              {t.logs.length
-                ? 'Pick your next programme and I will keep the numbers from the last one.'
-                : 'Written plans, ready to run. Tap one to see the whole week, then start it.'}
-            </div>
+            <div className="text-[20px] leading-tight" style={{ fontWeight: 700 }}>{t.logs.length ? 'Nothing running right now' : 'Pick a programme'}</div>
+            <p className="text-[15px] leading-snug" style={{ color: 'var(--muted)' }}>{t.logs.length ? 'Pick the next one and I will keep the numbers from the last.' : 'Written plans, ready to run. Each one is drawn as its week.'}</p>
           </div>
         </div>
       )}
       {(!block || blockDone) && (
         <>
-          {blockDone && <div className="text-[15px] font-bold mb-3">Pick your next programme</div>}
+          {blockDone && <h2 className="text-[17px] mb-3" style={{ fontWeight: 700 }}>Pick your next programme</h2>}
           <ProgrammeGallery db={db} className="mb-4" onStart={onStartProgramme} onCustomise={(key) => onCustomiseProgramme(key)}
             onCommunity={(pub) => go('library', { pub: pub })} onCommunityAll={() => go('library')} />
         </>
       )}
-      {!block && onFreeform && (
-        <button onClick={() => setWhyEmpty(true)} className="w-full py-2 mb-4 text-[12px]" style={{ color: 'var(--link)' }}>
-          Or start an empty session and log what you did
-        </button>
+
+      {/* The three ways off this page. Everything about the running programme (its days, kit, coverage,
+          saved ones, settings) is behind Programmes, which is where somebody looks for it. */}
+      <nav className="tl-ways" aria-label="More in Train">
+        <button type="button" onClick={() => go('progress')}>Lifts</button>
+        {block && !blockDone ? <button type="button" onClick={() => go('programmes', { from: 'home' })}>Programmes</button> : <button type="button" onClick={() => go('block')}>My training</button>}
+        {onFreeform && <button type="button" onClick={onFreeform}>Empty session</button>}
+      </nav>
+      {onTalk && typeof TabBox === 'function' && (
+        <button type="button" className="tl-link w-full" onClick={() => { setAskOpen(true); setTimeout(() => { const el = document.querySelector('.ms-asksheet .ms-boxtype'); el && el.focus(); }, 60); }}>Ask {buddyCalled} about your training</button>
       )}
 
-      {/* ---- the gap used to shout from here, and it has been moved to where it can be acted on ----
-              A volume gap is a question about what to BUILD. Once a block is running it is not a
-              question any more: you chose this plan, and being told every time you open the tab that
-              it is short on calves is nagging you about a decision already made. Worse since imports
-              run as written, where the gap is the coach's deliberate choice and not an oversight.
-              It lives on the draft screen while you are building, and behind Your blocks after, both
-              of which are places you went looking for it. ---- */}
-
-      {/* The "last session" card used to sit here: which session, when, its sets and its tonnage,
-          with a way into History. It is History's first row with different furniture - the same
-          session, the same two numbers, one screen apart - and the tab it sat on is the one you open
-          to decide the next hour rather than to admire the last one. History is a labelled button a
-          few pixels below, which is the honest way to offer a record of what you did. */}
-
-      {/* ---- MORE: everything below the week, as one list (design-plans/34-overhaul/05) ------------
-          It used to be five controls in three shapes: a "Change this block" card, a row of three
-          buttons and a centred "Empty session" link. They are all places to go, so they take the
-          app's own list for places to go - SettingsRow, as on You - with a chevron each and a muted
-          line where the name alone does not say enough.
-          - History, Progress and Blocks are unconditional, as before: Blocks has to stay reachable
-            at the end of every block, and Progress answers "am I getting stronger".
-          - Empty session is for the days that are not in the plan: a class, a holiday gym, a bit of
-            arms on the way past. Only once there is a block for it to be an exception to. */}
-      {(() => {
-        const rows = [
-          { key: 'history', label: 'History', status: 'Sessions and lifts', icon: 'history', onClick: () => go('history') },
-          // The library, reachable while one is running: the next programme is chosen before this
-          // one ends, not after.
-          block && !blockDone && { key: 'programmes', label: 'Programmes', status: 'Macrosaurus picks and the community', icon: 'book', onClick: () => go('programmes', { from: 'home' }) },
-          { key: 'block', label: block && !blockDone ? 'My programme' : 'Programmes', status: block && !blockDone ? (block.weeks + ' weeks · ' + (block.sessions || []).slice().sort((x, y) => x.dayOfWeek - y.dayOfWeek).map(x => WEEKDAYS[x.dayOfWeek]).filter((d, i, arr) => arr.indexOf(d) === i).join(' ')) : 'Start or pick one', icon: 'calendar', onClick: () => go('block') },
-          block && !blockDone && onFreeform && { key: 'empty', label: 'Empty session', status: 'For a day that is not in the plan', icon: 'plus', onClick: () => setWhyEmpty(true) },
-          onTalk && typeof TabBox === 'function' && { key: 'ask', label: 'Ask ' + (((db.buddy || {}).hatched === false ? null : (db.buddy || {}).name) || 'Chompers'), status: 'Swaps, soreness, what to lift next', node: <BuddyAvatar buddy={db.buddy || {}} px={1.1} />,
-            onClick: () => { setAskOpen(true); setTimeout(() => { const el = document.querySelector('.ms-asksheet .ms-boxtype'); el && el.focus(); }, 60); } },
-        ].filter(Boolean);
-        return (
-          <Section menu title="More">
-            {rows.map(r => <Row key={r.key} icon={r.node || <PixelGlyph kind={r.icon} size={24} />} title={r.label} sub={r.status} onClick={r.onClick} />)}
-          </Section>
-        );
-      })()}
-
-      {/* This used to set a piece of state that nothing rendered, so the link was a dead button: the
-          one way into a session outside the plan, and it did nothing at all. */}
       {askOpen && <Sheet title="Ask about your training" onClose={() => setAskOpen(false)}>
         <div className="ms-asksheet"><TabBox db={db} text="A swap, a sore knee, what to lift next. Ask me anything about your training." mode="ask"
           placeholder="Ask about your training" onTalk={onTalk} /></div>
       </Sheet>}
-      {whyEmpty && (
-        <ConfirmDialog title="Start an empty session?"
-          body="Nothing prescribed - you add the movements as you go. It is for the days that are not in your programme: a class, a holiday gym, a bit of arms on the way past. It still counts towards your volume and your records, and it does not touch the week's plan."
-          confirmLabel="Start one" confirmKind="accent"
-          onConfirm={onFreeform} onClose={() => setWhyEmpty(false)} />
+      {changing && hero && (
+        <Sheet title={'Change ' + short(hero.session)} onClose={() => setChanging(false)}>
+          <OptionRows onClose={() => setChanging(false)} rows={[
+            { label: 'Short on time', sub: 'About ' + sessionMins(hero.session.exercises, t.prefs.restSec) + ' min as planned. Cut it to fit', onClick: () => onResume && onResume(hero.session, block, { short: true }) },
+            { label: 'Move to another day', sub: 'This week only. You can also hold it on the map and drag', onClick: () => setMoving(true) },
+            mergeable.length >= 2 && { label: 'Merge days', sub: 'Two sessions made into one, for week ' + heroWeek, onClick: () => setMergeOpen({ ids: [] }) },
+            { label: 'Change training days', sub: 'For the rest of the programme', onClick: () => go('schedule', { blockId: block.id }) },
+            { label: 'See or edit the session', sub: 'Every lift, its order, sets and reps', onClick: () => onOpen(hero.session, block) },
+          ]} />
+        </Sheet>
+      )}
+      {moving && hero && (
+        <Sheet title={'Move ' + short(hero.session)} onClose={() => setMoving(false)}>
+          <OptionRows onClose={() => setMoving(false)} rows={WEEKDAYS_FULL.map((d, i) => {
+            const there = plans[heroWeek - 1].filter(x => x.session.dayOfWeek === i && x.session.id !== hero.session.id);
+            return { label: d + (heroWeek === prog.week && i === todayDow ? ', today' : ''), on: hero.session.dayOfWeek === i, disabled: hero.session.dayOfWeek === i,
+              sub: hero.session.dayOfWeek === i ? 'It is here now' : there.length ? 'Also has ' + there.map(x => short(x.session)).join(' and ') : 'Rest day', onClick: () => moveSessionDay(hero.session.id, String(i)) };
+          })} />
+        </Sheet>
+      )}
+      {mergeOpen && mergeWeek != null && (
+        <MergeDaysSheet block={block} week={mergeWeek} logs={t.logs} custom={t.custom} today={today}
+          restSec={t.prefs.restSec} initial={mergeOpen.ids} onApply={applyMerge} onClose={() => setMergeOpen(null)} />
       )}
 
-      {/* Pricing copy, so it is for people who have not bought yet. A subscriber being told what is
-          free and what is Premium is being sold something they already own. */}
+      {/* Pricing copy, so it is for people who have not bought yet. */}
       {!isPremium && t.logs.length === 0 && (
-        <div className="text-[11px] leading-snug mt-4 text-center" style={{ color: 'var(--muted2)' }}>
+        <p className="text-[13px] leading-snug mt-4 text-center" style={{ color: 'var(--muted)' }}>
           Logging and the programmes are free and always will be. The coaching write-ups are the Premium part.
-        </div>
+        </p>
       )}
-
     </div>
   );
 }

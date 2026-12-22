@@ -14,6 +14,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { app, mount, accountWith } = require('./helpers/app.js');
+const S = require('./helpers/session.js');
 
 const A = app();
 const T = A.Training;
@@ -109,7 +110,8 @@ check('the Train tab', (spy) => ({
     db: db(), update: (fn) => { spy(); fn({ training: { blocks: [], logs: [], custom: [] } }); },
     showToast: spy, isPremium: true, onUpgrade: spy, onFocusMode: spy,
   },
-}));
+// Already chosen when the page opens: the lift the card is describing, and the session it is showing.
+}), ['Hack squat, 2 sets', 'Lower A, Tuesday, up next']);
 
 check('the session preview', (spy) => {
   const d = db();
@@ -232,10 +234,7 @@ function checkInside(name, make, open, selected) {
     assert.deepEqual(dead, [], 'these did nothing when pressed: ' + dead.join(' | '));
   });
 }
-const lastMore = (ui) => {
-  const mores = Array.from(ui.host.querySelectorAll('button')).filter(b => b.textContent.trim() === 'More');
-  ui.clickEl(mores[mores.length - 1]);
-};
+
 const runner = (spy) => {
   const d = db();
   const block = d.training.blocks[0];
@@ -249,10 +248,11 @@ const runner = (spy) => {
   };
 };
 
-checkInside('the movement menu', runner, lastMore);
-checkInside('the session menu', runner, (ui) => ui.clickEl(Array.from(ui.host.querySelectorAll('button')).filter(b => b.textContent.trim() === 'More')[0]));
-checkInside('the machine units sheet', runner, (ui) => { lastMore(ui); ui.click('Machine units'); }, ['kg']);
-checkInside('the machine setup sheet', runner, (ui) => { lastMore(ui); ui.click('Machine setup'); });
+checkInside('the session menu', runner, S.menu);
+checkInside('the movement\'s own settings', runner, S.menuMore);
+checkInside('the list of lifts', runner, (ui) => S.press(ui, 'Every lift in this session'));
+checkInside('the machine units sheet', runner, (ui) => { S.menuMore(ui); ui.click('Machine units'); }, ['kg']);
+checkInside('the machine setup sheet', runner, (ui) => { S.menuMore(ui); ui.click('Machine setup'); });
 checkInside('the gym editor', (spy) => {
   const d = db();
   d.training.gyms[1].machines = { machine_fly: { use: 'cu_x' } };

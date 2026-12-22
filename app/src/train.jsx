@@ -2446,47 +2446,6 @@ function HowItWorks({ onBack }) {
 
 // A small labelled action under an exercise. Four of these replaced four stacked full-width blocks:
 // same reach, a quarter of the height, and the set table now starts where your thumb already is.
-// Beating your best used to happen in silence. It is the single most motivating thing that occurs in
-// a gym and the app said nothing at all, which is a waste of the one moment that is genuinely worth
-// celebrating. Rare, earned, and tied to a real number, so it never reads as a participation badge.
-// Auto-dismisses, because a modal you have to close mid-set is a punishment, not a reward.
-function PRFlash({ pr, db, units, onClose }) {
-  const t = tdb(db);
-  const ex = Training.byId(pr.exerciseId, t.custom);
-  const buddy = db.buddy || {};
-  useEffect(() => {
-    const h = setTimeout(onClose, 2600);
-    return () => clearTimeout(h);
-  }, []);
-  return (
-    <div className="fixed inset-0 z-[92] flex items-center justify-center p-6 pointer-events-none" aria-live="polite">
-      <div className="confetti" aria-hidden="true">
-        {Array.from({ length: 22 }).map((_, i) => (
-          <i key={i} style={{
-            left: (5 + i * 4.3) + '%', animationDelay: (i % 6) * 0.16 + 's',
-            animationDuration: (1.9 + (i % 4) * 0.3) + 's',
-            background: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-          }} />
-        ))}
-      </div>
-      <button onClick={onClose} className="pixel-box p-5 text-center fade-in pointer-events-auto max-w-[300px]"
-        style={{ background: 'var(--card)', boxShadow: '0 0 0 4px var(--accent)' }}>
-        {/* The buddy's real sprite, at its real stage, wearing what the person actually bought it.
-            This used to render a bare SpriteSheet pinned to stage 3, so a hatchling flexed like a
-            Rexosaur and 180 Amber of Ember Aura was invisible on the one screen that celebrates. */}
-        <div className="flex justify-center mb-2">
-          <BuddyAvatar buddy={buddy} px={4} />
-        </div>
-        <div className="pf text-[13px] mb-2" style={{ color: 'var(--accent-ink)' }}>New best</div>
-        <div className="text-[15px] font-bold leading-tight mb-1">{ex ? ex.name : 'Personal record'}</div>
-        <div className="pf text-[16px] tnum mb-2">{pr.bwKg > 0
-            ? (pr.weightKg > 0 ? 'Bodyweight + ' + toDisplayWeight(pr.weightKg, units) + unitLabel(units) : pr.weightKg < 0 ? 'Bodyweight − ' + toDisplayWeight(-pr.weightKg, units) + unitLabel(units) : 'Bodyweight')
-            : machineStr(pr.weightKg, Training.loadSpecFor(pr.exerciseId, { gym: currentGym(db), custom: t.custom, prefs: t.prefs }), units)} × {pr.reps}</div>
-        <div className="text-[12px]" style={{ color: 'var(--muted)' }}>{pr.label}</div>
-      </button>
-    </div>
-  );
-}
 
 /* ---- the send-off -------------------------------------------------------------------------------
    Finishing a session used to be a toast: "14 sets logged. Good work.", sliding past the button you
@@ -2509,95 +2468,65 @@ function signOffLine(praise, facts, who, units) {
   if (k === 'short') return { head: 'In and out', body: praise.sets + (praise.sets === 1 ? ' set' : ' sets') + ' and gone. A short session you actually did beats the perfect one you skipped, every time.' };
   return { head: 'Logged', body: praise.sessionsLast7 >= 3 ? praise.sets + ' sets down, and that is ' + praise.sessionsLast7 + ' sessions this week. You are in a proper rhythm.' : praise.sets + ' sets down and all of it recorded. Get some protein in while you are still warm.' };
 }
-function SessionSignOff({ db, facts, units, onDone }) {
+/* THE SEND-OFF. The session you just did, drawn the way it was drawn all along, with one number on it:
+   how many lifts beat last time. That is the only figure that says whether training is working, so it
+   is the one that gets the size. What each of them went from and to is under it; every set is one tap
+   further down, and so is the way back in if you pressed Finish by accident. */
+function SessionSignOff({ db, facts, units, onDone, onBack }) {
   useBackClose(onDone);
+  const [all, setAll] = useState(false);
   const praise = Game.sessionPraise(facts);
   const line = signOffLine(praise, facts, buddyName(db), units);
+  const party = praise && (praise.kind === 'block_done' || praise.kind === 'first' || praise.kind === 'pr');
+  const lifts = facts.lifts || [], ups = lifts.filter(l => l.up), compared = lifts.filter(l => l.was).length;
+  const n = compared ? ups.length : facts.sets;
   const buddy = db.buddy || {};
-  const stage = Math.min((buddy.stage != null ? buddy.stage : 0), BUDDY_STAGES.length - 1);
-  // Confetti belongs to the genuinely rare ones. On an ordinary Tuesday it would be the participation
-  // badge the whole design is trying not to be.
-  const party = praise && (praise.kind === 'block_done' || praise.kind === 'pr' || praise.kind === 'first');
-  const stat = (label, value) => (
-    <div className="flex-1 text-center">
-      <div className="pf text-[13px] tnum">{value}</div>
-      <div className="text-[11px] mt-1" style={{ color: 'var(--muted)' }}>{label}</div>
-    </div>
-  );
+  const next = facts.next ? 'Next is ' + facts.next.name + (facts.next.when ? ' ' + facts.next.when : '') + '.' : null;
+  const said = facts.blockFinished || facts.first || !compared ? (line ? line.body : 'Session saved.')
+    : ups.length ? (ups.length * 2 >= compared ? 'That is how it grows.' : 'Some up, some level. That still counts.')
+    : 'Level or under today. One day is just one day.';
   return (
-    <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-3" style={{ background: 'rgba(0,0,0,0.72)' }} role="dialog" aria-modal="true">
+    <div className="tl fade-in" role="dialog" aria-modal="true" aria-label="Session finished">
       {party && (
         <div className="confetti" aria-hidden="true">
           {Array.from({ length: 22 }).map((_, i) => (
-            <i key={i} style={{
-              left: (5 + i * 4.3) + '%', animationDelay: (i % 6) * 0.16 + 's',
-              animationDuration: (2 + (i % 4) * 0.3) + 's',
-              background: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-            }} />
+            <i key={i} style={{ left: (5 + i * 4.3) + '%', animationDelay: (i % 6) * 0.16 + 's', animationDuration: (2 + (i % 4) * 0.3) + 's', background: CONFETTI_COLORS[i % CONFETTI_COLORS.length] }} />
           ))}
         </div>
       )}
-      <div className="w-full max-w-sm pixel-box fade-in max-h-[88vh] overflow-y-auto" style={{ background: 'var(--card)' }}>
-        <div style={{ borderBottom: '3px solid var(--border)', lineHeight: 0 }}>
-          {/* Same world as everywhere else. This was a bare sprite on the card's own cream, so the
-              one screen you reach by finishing a session showed a buddy standing nowhere - and a
-              bought sky, the most visible thing anybody buys, did not appear on it. */}
-          <BuddyScene buddy={buddy} stageIndex={stage} px={3} w="100%" h={PROGRESS_WORLD_H} terrarium
-            floor={terraFloor(PROGRESS_WORLD_H)} plant shadowW={44} eq={equippedCosmetics(buddy)} />
-        </div>
-        <div className="p-5">
-        <div className="pf text-[11px] text-center mb-2" style={{ color: 'var(--accent-ink)' }}>{(line ? line.head : 'Logged').toUpperCase()}</div>
-        <div className="text-[13px] leading-relaxed text-center mb-4">{line ? line.body : 'Session saved.'}</div>
-
-        {/* Tonnage only appears when there is tonnage. A bodyweight session, or one logged without
-            weights, would otherwise be handed a celebratory "0 kg moved", which is the app calling
-            the work they just did nothing. */}
-        <div className="flex items-start gap-1 py-3 mb-4" style={{ borderTop: '2px solid var(--border)', borderBottom: '2px solid var(--border)' }}>
-          {stat(facts.sets === 1 ? 'set' : 'sets', facts.sets)}
-          {facts.tonnageKg > 0 && stat('moved', fmtTonnage(facts.tonnageKg, units))}
-          {stat(facts.minutes === 1 ? 'minute' : 'minutes', facts.minutes)}
-          {facts.movementsTotal > 0 && stat('movements', facts.movementsDone + '/' + facts.movementsTotal)}
-        </div>
-
-        {/* A record is the one thing here worth its own frame. Named, with the number, because
-            "1 PR" is a badge and "Incline dumbbell press, heaviest ever" is the thing you tell
-            somebody about. Capped at three: past that it is a list, not a moment. */}
-        {(facts.prList || []).map((p, i) => (
-          <div key={i} className="pixel-box p-3 mb-2 text-[12px] leading-snug"
-            style={{ borderColor: 'var(--good)', background: 'var(--card)', color: 'var(--good-ink)' }}>
-            <span className="font-bold">{p.name}</span> · {p.label}
+      <div className="pt-6">
+        <h1 className="tl-name">{facts.name}, done</h1>
+        <p className="text-[14px]" style={{ color: 'var(--muted)' }}>
+          {facts.sets} {facts.sets === 1 ? 'set' : 'sets'} in {facts.minutes} min{facts.weekOf ? ' · ' + facts.weekDone + ' of ' + facts.weekOf + ' this week' : ''}
+        </p>
+      </div>
+      <div className="mt-6"><SetStack cols={facts.cols || []} area={140} block={26} still /></div>
+      <div className="flex items-center gap-4 mt-6">
+        <span className="num" style={{ fontSize: 56, lineHeight: 1, color: compared && ups.length ? 'var(--good-ink)' : 'var(--text)' }}>{n}</span>
+        <span className="text-[17px] leading-snug" style={{ fontWeight: 600 }}>
+          {compared ? (n === 1 ? 'lift' : 'lifts') + ' beat last time' : (n === 1 ? 'set' : 'sets') + ' logged'}
+          {compared > 0 && <span className="block text-[13px]" style={{ color: 'var(--muted)', fontWeight: 400 }}>out of {compared} you have done before{facts.prs ? ', ' + facts.prs + (facts.prs === 1 ? ' new best' : ' new bests') : ''}</span>}
+        </span>
+      </div>
+      <div className="mt-4">
+        {(all ? lifts : ups.slice(0, 4)).map((l, i) => (
+          <div key={i} className="py-2.5 flex items-start justify-between gap-3" style={{ borderTop: '1px solid var(--hairline)' }}>
+            <span className="text-[15px] min-w-0">{l.name}{l.best && <span className="text-[13px]" style={{ color: 'var(--good-ink)' }}> · new best</span>}</span>
+            <span className="text-[15px] tnum text-right shrink-0" style={{ maxWidth: '58%' }}>
+              {all ? <span style={{ color: l.up ? 'var(--good-ink)' : 'var(--text2)' }}>{l.detail}</span>
+                : <><span style={{ color: 'var(--muted)' }}>{l.was} → </span><b style={{ color: 'var(--good-ink)' }}>{l.now}</b></>}
+            </span>
           </div>
         ))}
-
-        {/* What you actually lifted, movement by movement.
-
-            STACKED, not two columns. It was a name on the left and every set on the right, and the
-            set list is the one thing here with no upper bound: four sets of a compound come to
-            "62.5kg x 10 · 62.5kg x 10 · 62.5kg x 9 · 62.5kg x 9", which is far wider than half a
-            phone. The number column was `shrink-0`, so it took the whole row and left the name a
-            column about one character wide - and because the app sets `overflow-wrap: break-word` on
-            this size, the name did not overflow, it WRAPPED, one letter per line, into a fifteen-line
-            tower with the weights running off the edge beside it. A row whose right-hand side has no
-            natural width cannot be a row; the two facts go one above the other, where each gets the
-            full width and the long one wraps like the sentence it is. */}
-        {(facts.movements || []).length > 0 && (
-          <div className="pixel-box mb-4" style={{ background: 'var(--card)' }}>
-            {facts.movements.map((m, i) => (
-              <div key={i} className="px-3 py-2.5" style={i ? { borderTop: '2px solid var(--track)' } : null}>
-                <div className="text-[12px] leading-snug font-bold" style={{ color: m.logged ? 'var(--text)' : 'var(--muted2)' }}>{m.name}</div>
-                <div className="text-[11px] tnum leading-snug mt-0.5" style={{ color: 'var(--muted)' }}>{m.detail}</div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* The one place the streak is worth mentioning: a session is an active day now, and the
-            person who trained instead of logging their dinner should be told their run is safe. */}
-        <div className="text-[11px] text-center mb-4 leading-snug" style={{ color: 'var(--muted2)' }}>
-          Today counts toward your streak.
-        </div>
-        <button onClick={onDone} className="pixel-btn w-full h-14 font-bold" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}>Done</button>
-        </div>
+        {lifts.length > 0 && <button type="button" className="tl-link" style={{ paddingLeft: 0 }} aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Just what went up' : 'See every set'}</button>}
+      </div>
+      <div className="flex items-center gap-3 mt-2 mb-4 p-3" style={{ background: 'var(--sunk)' }}>
+        <span className="shrink-0" style={{ lineHeight: 0 }}><BuddyAvatar buddy={buddy} px={2} /></span>
+        <p className="text-[15px] leading-snug">{said}{next ? ' ' + next : ''}</p>
+      </div>
+      <div className="tl-foot flex flex-col gap-1">
+        <Btn style={{ minHeight: 56 }} onClick={onDone}>Back to Train</Btn>
+        {onBack && <button type="button" className="tl-link quiet self-center" onClick={onBack}>Not finished? Back to the session</button>}
       </div>
     </div>
   );
@@ -2835,7 +2764,7 @@ function LiftSpark({ series, tone }) {
   );
 }
 
-function TrainProgress({ db, onBack, onOpenExercise, go, onTab }) {
+function TrainProgress({ db, update, showToast, onBack, onOpenExercise, go, onTab }) {
   useBackClose(onBack);
   const t = tdb(db);
   const units = t.prefs.units;
@@ -2843,6 +2772,8 @@ function TrainProgress({ db, onBack, onOpenExercise, go, onTab }) {
   const trends = Training.liftTrends(t.logs, { custom: t.custom });
   const [q, setQ] = useState('');
   const [lookAll, setLookAll] = useState(false);
+  const [tidying, setTidying] = useState(false);
+  const messy = useMemo(() => nameTidyCount(t), [t.custom, t.logs, t.prefs]);
   const buddy = db.buddy || {};
 
   const row = (r, i) => {
@@ -2900,6 +2831,9 @@ function TrainProgress({ db, onBack, onOpenExercise, go, onTab }) {
       <SubHeader back={onBack} backLabel="Train" title="History" />
       {onTab && <div className="mb-4"><Seg value="lifts" onChange={onTab} options={[{ v: 'sessions', l: 'Sessions' }, { v: 'lifts', l: 'Lifts' }]} /></div>}
 
+      {update && (messy.twice > 0 || messy.rename > 2) && <Section menu className="!mb-4"><Row icon={<Icon.sliders width="24" />} title="Tidy names"
+        sub={[messy.twice ? messy.twice + (messy.twice === 1 ? ' machine' : ' machines') + ' saved more than once' : null, messy.rename ? messy.rename + ' to put in one style' : null].filter(Boolean).join(', ')} onClick={() => setTidying(true)} /></Section>}
+      {tidying && <NameTidySheet db={db} update={update} showToast={showToast} onClose={() => setTidying(false)} />}
       {trends.rows.length === 0 ? (
         <Card className="p-4">
           <div className="text-[13px] mb-1">Not enough logged yet.</div>

@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const T = require('../app/training.js');
 const { app, mount, accountWith } = require('./helpers/app.js');
+const S = require('./helpers/session.js');
 
 const A = app();
 
@@ -69,7 +70,7 @@ test('the setup shows above the first set, and goes once a set is ticked', () =>
   const { ui } = openAt('Seat 4, back pad 2');
   try {
     assert.ok(ui.has('Setup: Seat 4, back pad 2'), ui.text.slice(0, 500));
-    ui.clickEl(ui.host.querySelector('button[aria-label="Mark set 1 done"]'));
+    S.log(ui, 8);
     assert.ok(!ui.has('Setup: Seat 4'), 'out of the way once you are under the weight');
   } finally { ui.unmount(); }
 });
@@ -77,9 +78,7 @@ test('the setup shows above the first set, and goes once a set is ticked', () =>
 test('Machine setup saves a note for this machine at this gym', () => {
   const { ui, db, first } = openAt(null);
   try {
-    const mores = Array.from(ui.host.querySelectorAll('button')).filter(b => b.textContent.trim() === 'More');
-    ui.clickEl(mores[mores.length - 1]);
-    ui.click('Machine setup');
+    S.menuMore(ui).click('Machine setup');
     const box = Array.from(ui.doc.querySelectorAll('input[type="text"]')).pop();
     ui.type(box, 'Seat 3, handles wide');
     ui.click('Save');

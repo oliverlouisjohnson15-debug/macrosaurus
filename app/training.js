@@ -599,6 +599,7 @@
     // ---- abs, loaded. Fifteen of twenty-one were bodyweight, which is a muscle you cannot
     // progressively overload in a method whose whole progression is the weight.
     'cable_reverse_crunch|Cable reverse crunch|cable|core|ab||mid',
+    'seated_cable_crunch|Seated cable crunch|cable|core|ab||sho',
     'weighted_hanging_knee_raise|Weighted hanging knee raise|dumbbell|core|ab|ob|len',
     'barbell_ab_rollout|Barbell ab rollout|barbell|core|ab|ob|len',
     'captains_chair_leg_raise|Captain\'s chair leg raise|bodyweight|core|ab|ob|len',
@@ -865,6 +866,7 @@
     hack_squat: 'Full depth if your hips allow it. Cutting it short trades away most of the quad stimulus.',
     leg_press: 'Do not let the lower back round off the pad at the bottom. That is your depth limit.',
     standing_calf: 'Full stretch at the bottom, pause at the top. Bouncing is the calf getting away with it.',
+    seated_cable_crunch: 'Sit facing away from the stack, or on the pulldown seat. Round down and bring the ribs to the hips.',
     cable_crunch: 'Round the spine down toward the knees. Hinging at the hips makes it a hip flexor exercise.',
     pike_pushup: 'Hips high, head travels to the floor between the hands.',
     kb_swing: 'It is a hinge and a hip snap, not a squat and a lift. The arms are rope.',
@@ -1156,6 +1158,129 @@
     if (!VARIANTS_BY_PARENT[v.variantOf]) VARIANTS_BY_PARENT[v.variantOf] = [];
     VARIANTS_BY_PARENT[v.variantOf].push(v);
   });
+  /* ---- one name per lift ---------------------------------------------------------------------------
+   * The library grew from several written programmes, and each brought its own spelling: "Machine crunch"
+   * and "Machine ab crunch", "Skullcrusher" and "Skull crusher". Two rows for one lift splits its
+   * history in half, so the second spelling is retired here. Only the SAME lift: a seated and a
+   * standing machine, or two different pressing machines, stay two.
+   *
+   * A retired id still resolves (an old log, a shared programme, a phone on last month's build), its
+   * name is still found by a search, and `oneName` moves what somebody has logged onto the one kept.
+   */
+  var SAME_LIFT = {
+    '45_hyper': '45_hyperextension', 'reverse_pec_deck_single': '1_arm_reverse_pec_deck', 'machine_crunch2': 'machine_crunch',
+    'overhead_cable_triceps_extension': 'overhead_ext_cable', 'overhead_dumbbell_triceps_extension': 'overhead_ext_db',
+    'machine_dip': 'dip_machine', 'kneeling_cable_crunch': 'cable_crunch', 'skullcrusher': 'skull_crusher',
+    'reverse_nordic2': 'reverse_nordic', 'lat_pulldown_wide': 'lat_pulldown_wide_grip', '1_arm_cable_pulldown': 'pulldown_single',
+    'ez_preacher': 'ez_bar_preacher_curl', 'seated_machine_adduction': 'hip_adduction', 'standing_dumbbell_curl': 'db_curl',
+    'barbell_squat': 'back_squat', 'bar_pushdown': 'triceps_pressdown',
+  };
+  var KEPT_NAME = {
+    '1_arm_reverse_pec_deck': 'Single-arm reverse pec deck', machine_crunch: 'Machine crunch', skull_crusher: 'Skullcrusher',
+    lat_pulldown_wide_grip: 'Wide-grip lat pulldown', ez_bar_preacher_curl: 'EZ-bar preacher curl', overhead_ext_db: 'Overhead dumbbell triceps extension',
+    overhead_ext_cable: 'Overhead cable triceps extension',
+  };
+  function liftId(id) { return Object.prototype.hasOwnProperty.call(SAME_LIFT, id) ? SAME_LIFT[id] : id; }
+  Object.keys(SAME_LIFT).forEach(function (old) {
+    var was = BY_ID[old], keep = BY_ID[SAME_LIFT[old]];
+    [was.name, keep.name].forEach(function (n) { if (!ALIASES[norm(n)]) ALIASES[norm(n)] = keep.id; });
+    BY_ID[old] = keep;
+  });
+  Object.keys(ALIASES).forEach(function (k) { ALIASES[k] = liftId(ALIASES[k]); });
+  Object.keys(KEPT_NAME).forEach(function (id) { BY_ID[id].name = KEPT_NAME[id]; });
+  EXERCISES = EXERCISES.filter(function (e) { return !SAME_LIFT[e.id]; });
+  // The same swap inside anything that lists lifts: a template, a plan row, a slot. In place.
+  function oneNameRow(e) {
+    var hit = false, one = function (id) { var to = liftId(id); if (to !== id) hit = true; return to; };
+    var uniq = function (list, not) { return list.map(one).filter(function (x, i, a) { return a.indexOf(x) === i && x !== not; }); };
+    if (e.exerciseId) e.exerciseId = one(e.exerciseId);
+    if (e.baseExerciseId) e.baseExerciseId = one(e.baseExerciseId);
+    if (e.alts && e.alts.some(function (x) { return SAME_LIFT[x]; })) e.alts = uniq(e.alts, e.exerciseId);
+    if (e.choice && e.choice.options && e.choice.options.some(function (x) { return SAME_LIFT[x]; })) e.choice.options = uniq(e.choice.options, null);
+    return hit;
+  }
+  /* Everything one person has saved, moved onto the kept ids. No set is ever dropped, and running it
+     twice changes nothing. Returns the same object when there is nothing to do. */
+  function oneName(tr) {
+    if (!tr) return tr;
+    var txt = JSON.stringify(tr);
+    if (!Object.keys(SAME_LIFT).some(function (k) { return txt.indexOf('"' + k + '"') !== -1; })) return tr;
+    var out = JSON.parse(txt);
+    (out.logs || []).forEach(function (l) {
+      (l.sets || []).forEach(function (st) { st.exerciseId = liftId(st.exerciseId); });
+      var n = l.exerciseNotes;
+      if (n) Object.keys(n).forEach(function (k) { var to = liftId(k); if (to !== k) { n[to] = n[to] && n[to] !== n[k] ? n[to] + '\n' + n[k] : n[k]; delete n[k]; } });
+    });
+    (out.blocks || []).forEach(function (b) { (b.sessions || []).forEach(function (x) { (x.exercises || []).forEach(oneNameRow); }); });
+    (out.custom || []).forEach(function (c) { if (c.variantOf) c.variantOf = liftId(c.variantOf); });
+    var keys = function (map) {
+      if (map) Object.keys(map).forEach(function (k) {
+        var to = liftId(k);
+        if (to !== k) { map[to] = map[to] && typeof map[to] === 'object' ? Object.assign({}, map[k], map[to]) : map[to] == null ? map[k] : map[to]; delete map[k]; }
+      });
+    };
+    (out.gyms || []).forEach(function (g) {
+      keys(g.machines);
+      Object.keys(g.machines || {}).forEach(function (k) { var m = g.machines[k]; if (m && m.use) { m.use = liftId(m.use); if (m.use === k) delete m.use; } });
+      Object.keys(g.lines || {}).forEach(function (k) { var m = g.lines[k]; if (m && m.use) m.use = liftId(m.use); });
+    });
+    if (out.prefs) {
+      keys(out.prefs.machineLoads);
+      keys(out.prefs.machineSetup);
+      if (Array.isArray(out.prefs.dislikes)) out.prefs.dislikes = out.prefs.dislikes.map(liftId);
+      Object.keys(out.prefs.kit || {}).forEach(function (k) { if (typeof out.prefs.kit[k] === 'string') out.prefs.kit[k] = liftId(out.prefs.kit[k]); });
+    }
+    (out.rotations || []).forEach(function (r) { r.from = liftId(r.from); r.to = liftId(r.to); });
+    return JSON.stringify(out) === txt ? tr : out;
+  }
+
+  /* ---- and one STYLE of name, for the machines people save themselves ------------------------------
+   * "Incline Hammer Strength Press", "Hammer Strength Incline Press" and "hammer strength incline
+   * press" are one machine. The style is: maker, then the lift, in sentence case. The maker comes from
+   * its own field when it has one, and the words are only ever tidied, never swapped for others. */
+  var NAME_FIX = { dec: 'deck', peck: 'pec', tricep: 'triceps', bicep: 'biceps', pull: 'pull', flye: 'fly', flyes: 'fly', flies: 'fly', excercise: 'exercise', extention: 'extension' };
+  var NAME_CAPS = { rdl: 'RDL', sldl: 'SLDL', ez: 'EZ', jm: 'JM', smith: 'Smith', romanian: 'Romanian', bulgarian: 'Bulgarian', nordic: 'Nordic', zottman: 'Zottman', pendlay: 'Pendlay', arnold: 'Arnold', bayesian: 'Bayesian', larsen: 'Larsen', gironda: 'Gironda', kroc: 'Kroc', zercher: 'Zercher', copenhagen: 'Copenhagen', meadows: 'Meadows', 't-bar': 'T-bar', 'v-squat': 'V-squat', 'v-bar': 'V-bar', 'y-raise': 'Y-raise', ii: 'II' };
+  function styleName(name, brand) {
+    var raw = String(name || '').replace(/^\s*[A-Za-z]\d{1,2}\s*[:.)]\s*/, '').replace(/\s+/g, ' ').trim();
+    if (!raw) return '';
+    var maker = String(brand || splitBrand(raw).brand || '').trim();
+    var rest = maker ? raw.replace(new RegExp('\\(?\\b' + maker.replace(/[^A-Za-z0-9]+/g, '[^A-Za-z0-9]*') + '\\b\\)?', 'i'), ' ').replace(/\s+/g, ' ').trim() : raw;
+    if (!rest) return maker;
+    var words = rest.split(' ').map(function (w, i, a) {
+      var k = w.toLowerCase();
+      if (k === 'dec' && !(i > 0 && /^pec?k?$/i.test(a[i - 1]))) return k;
+      return NAME_CAPS[k] || NAME_FIX[k] || (/\d/.test(w) || (w.length > 1 && w.length < 4 && w === w.toUpperCase() && /[A-Z]/.test(w)) ? w : k);
+    }).join(' ');
+    return maker ? maker + ' ' + words : words.charAt(0).toUpperCase() + words.slice(1);
+  }
+  // A library lift done on somebody's machine: "Hammer Strength incline press", not "Hammer Strength
+  // Machine incline press".
+  function machineName(brand, ex) {
+    var lift = String((ex && ex.name) || '').replace(/^Machine /, '').replace(/ machine (?=press|row|curl)/, ' ').replace(/\s*\(machine\)/i, '');
+    return brand ? styleName(brand + ' ' + lift, brand) : (ex && ex.name) || '';
+  }
+  /* What could be tidied: machines saved more than once (the one with the most sets is kept), and names
+     not in the one style. Offered, never applied on its own. */
+  function nameTidy(tr) {
+    var custom = (tr && tr.custom) || [], n = {};
+    ((tr && tr.logs) || []).forEach(function (l) { (l.sets || []).forEach(function (s) { if (s.done) n[s.exerciseId] = (n[s.exerciseId] || 0) + 1; }); });
+    var clean = custom.map(function (c) { return Object.assign({}, c, { name: styleName(c.name, c.brand) || c.name }); });
+    var group = {}, sets = [];
+    clean.forEach(function (c, i) {
+      var twin = findDuplicate(c, clean.slice(0, i));
+      var g = twin ? group[twin.id] : null;
+      if (!g) { g = []; sets.push(g); }
+      g.push(c); group[c.id] = g;
+    });
+    var twice = sets.filter(function (g) { return g.length > 1; }).map(function (g) {
+      var order = g.slice().sort(function (a, b) { return (n[b.id] || 0) - (n[a.id] || 0); });
+      return { keep: order[0], fold: order.slice(1), counts: order.map(function (c) { return n[c.id] || 0; }),
+        was: order.map(function (c) { return custom.filter(function (x) { return x.id === c.id; })[0].name; }) };
+    });
+    var rename = custom.map(function (c, i) { return { id: c.id, from: c.name, to: clean[i].name }; }).filter(function (r) { return r.to !== r.from; });
+    return { twice: twice, rename: rename };
+  }
+
   // The movement a variation came from, or the movement itself when it is not one. Custom variations
   // (the ones people build by hand) carry the same variantOf field, so they answer here too.
   function baseOf(id, custom) {
@@ -2015,8 +2140,10 @@
   // was. WITH one, the step is the smallest jump THAT machine can make, because a 10lb stack cannot
   // be told to go up 2.5kg.
   var LB = 2.20462;
-  function loadUnit(ex, spec) {
+  function loadUnit(ex, spec, atKg) {
     if (spec && spec.explicit) return specStepKg(spec);
+    // A rack that has a 7.5 has a 10 and no 9.5: the weight you are on says which rack it is.
+    if (ex && ex.equipment === 'dumbbell' && +atKg > 0 && atKg % 2 !== 0 && atKg % 2.5 === 0) return 2.5;
     return (ex && ex.equipment === 'dumbbell') ? 2 : 2.5;
   }
   // One notch of the machine, in the units weightKg is stored in. For a pin machine weightKg IS the
@@ -2034,7 +2161,7 @@
   function loadStep(ex, weightKg, style, spec) {
     var w = +weightKg || 0;
     if (!w) return 0;
-    var inc = loadUnit(ex, spec);
+    var inc = loadUnit(ex, spec, w);
     // A pin has no "big lower-body jump": one pin is one pin.
     if (spec && spec.explicit && spec.unit === 'pin') return inc;
     // On a style where every set is already all-out, a percentage jump is the wrong tool: there is
@@ -2053,7 +2180,7 @@
   function backOffLoad(topKg, ex, spec) {
     var w = +topKg || 0;
     if (!w) return 0;
-    var inc = loadUnit(ex, spec);
+    var inc = loadUnit(ex, spec, w);
     return round(Math.max(inc, Math.round((w * 0.85) / inc) * inc), 4);
   }
 
@@ -3331,6 +3458,9 @@
   //
   //   `template` = [{ kind, name, dayOfWeek, exercises: [{ id, exerciseId, order, target }] }]
   function blockFromTemplate(template, opts) {
+    // A shared programme may carry a retired spelling of a lift (see SAME_LIFT).
+    template = JSON.parse(JSON.stringify(template || []));
+    template.forEach(function (d) { (d.exercises || []).forEach(oneNameRow); });
     // Same rule as everywhere else a weekday is defaulted. A template that already carries days keeps
     // them; one that does not takes the recommended week, not 0,1,2,3.
     var tplDows = defaultDows((template || []).length);
@@ -3776,6 +3906,33 @@
     }
     return null;
   }
+  /* ---- a photo of a machine, read ------------------------------------------------------------------
+     The reader may only answer with a lift from OUR list and a maker, so the same machine photographed
+     twice, by two people, comes out with the same name. */
+  function scanLibrary() {
+    return EXERCISES.filter(function (e) { return !e.variantOf && ['machine', 'cable', 'smith'].indexOf(e.equipment) !== -1; });
+  }
+  function readMachineScan(raw, custom, planId) {
+    var r = raw || {};
+    var lifts = (Array.isArray(r.lifts) ? r.lifts : []).map(function (l) {
+      var ex = byId(liftId(String((l && l.id) || '')));
+      return ex && !isCardio(ex) ? { id: ex.id, sure: Math.max(0, Math.min(1, +l.sure || 0)) } : null;
+    }).filter(function (l, i, a) { return l && a.findIndex(function (x) { return x && x.id === l.id; }) === i; })
+      .sort(function (a, b) { return b.sure - a.sure; }).slice(0, 3);
+    if (r.machine === false || !lifts.length) return { ok: false };
+    var typed = String(r.maker || '').trim().slice(0, 40);
+    var maker = typed && !/^(unknown|none|null|n\/a|generic)$/i.test(typed) ? (splitBrand(typed + ' press').brand || typed) : null;
+    var unit = ['kg', 'lb', 'pin'].indexOf(r.unit) !== -1 ? r.unit : null;
+    var load = unit || r.per_side === true ? { unit: unit || 'kg', step: +r.step > 0 && +r.step <= 50 ? +r.step : unit === 'pin' ? 1 : unit === 'lb' ? 10 : 5, perSide: r.per_side === true && unit !== 'pin' } : null;
+    var options = lifts.map(function (l) {
+      var ex = byId(l.id), name = machineName(maker, ex);
+      return { id: l.id, sure: l.sure, name: name, lift: ex.name, saved: maker ? findDuplicate({ name: name, brand: maker, variantOf: l.id }, custom) : null };
+    });
+    // The plan's own lift, when the photo leaves it open: standing at the leg press on a leg press line.
+    var top = options[0].sure, plan = planId && options.filter(function (o) { return o.id === planId && top - o.sure < 0.25; })[0];
+    if (plan) options = [plan].concat(options.filter(function (o) { return o !== plan; }));
+    return { ok: true, maker: maker, load: load, options: options, sure: top >= 0.75 && (options.length < 2 || !!plan || top - options[1].sure >= 0.25) };
+  }
   // What a movement is "like", for one nobody has described yet: two or more muscles doing the work
   // is a compound, a trunk movement is core, and a single muscle is isolation. Only a starting
   // point for the person to correct; a movement with a parent takes its parent's pattern instead.
@@ -3831,9 +3988,13 @@
         if (m && m.use === fromId) m.use = intoId;
         if (m && m.use === k) delete m.use;
       });
+      Object.keys(g.lines || {}).forEach(function (k) { if (g.lines[k] && g.lines[k].use === fromId) g.lines[k].use = intoId; });
     });
     if (tr.prefs) {
       fold(tr.prefs.machineLoads);
+      var setup = tr.prefs.machineSetup;
+      if (setup && setup[fromId]) { if (!setup[intoId]) setup[intoId] = setup[fromId]; delete setup[fromId]; }
+      Object.keys(tr.prefs.kit || {}).forEach(function (k) { tr.prefs.kit[k] = swap(tr.prefs.kit[k]); });
       if (tr.prefs.dislikes) tr.prefs.dislikes = tr.prefs.dislikes.map(swap);
     }
     (tr.rotations || []).forEach(function (r) { r.from = swap(r.from); r.to = swap(r.to); });
@@ -5946,6 +6107,17 @@
       ],
     },
   };
+  // Both of Quinton's plans train the front and side delts hard and nothing else in the shoulder, and
+  // neither has a line for the abs.
+  var QP_PULL = { day: 'Pull', op: 'add', after: 'chest_supported_row', line: addLine('reverse_pec_deck', 2, 10, 15, 0, 0, 90, ['machine_rear_delt', 'cable_rear_fly'], 1, 'the plan has no rear-delt work of its own.', 'Reverse Pec Deck') };
+  var QP_LEGS = { day: 'Legs', op: 'add', line: addLine('cable_crunch', 2, 10, 15, 0, 0, 90, ['machine_crunch', 'hanging_leg_raise'], 0, 'nothing in the week trains the abs.', 'Cable Crunch') };
+  PROGRAMME_ADDITIONS.qp5 = { note: 'Rear delts on Pull and abs on Legs. Nothing in the plan trains either directly.', short: 'Nothing trains rear delts or abs directly.', ops: [QP_PULL, QP_LEGS] };
+  PROGRAMME_ADDITIONS.qp3 = { note: 'Rear delts on Pull and abs on Legs. Nothing in the plan trains either directly.', short: 'Nothing trains rear delts or abs directly.', ops: [QP_PULL, QP_LEGS] };
+
+  // Every written programme speaks in the kept names (SAME_LIFT); its author's own words stay in sourceName.
+  PROGRAMMES.forEach(function (p) { (p.template || []).forEach(function (d) { (d.exercises || []).forEach(oneNameRow); }); });
+  Object.keys(PROGRAMME_ADDITIONS).forEach(function (k) { PROGRAMME_ADDITIONS[k].ops.forEach(function (o) { oneNameRow(o.line); if (o.exerciseId) o.exerciseId = liftId(o.exerciseId); if (o.after) o.after = liftId(o.after); }); });
+
   // The template with an additions layer applied, as a new template. The programme itself is never
   // mutated: a copy is made first, so turning the layer off again is just not asking for it.
   function applyAdditions(template, ops) {
@@ -6231,6 +6403,45 @@
   }
   // A fresh block off one of them. Fresh every call - new block id, new session ids - so starting the
   // same programme twice is two blocks rather than one overwriting the other.
+  /* The additions put into a programme that is already running: from `fromWeek` on, on sessions with nothing
+     logged. The lines are the ones a block built with them would have, in the same places, so there is
+     one definition of what an addition is. Returns how many sessions changed. */
+  function addToRunning(block, opts) {
+    opts = opts || {};
+    var key = block && block.sourceRef && block.sourceRef.kind === 'programme' ? block.sourceRef.name : null;
+    var extra = key && !block.sourceRef.additions ? PROGRAMME_ADDITIONS[key] : null;
+    if (!extra) return 0;
+    var logged = {};
+    (opts.logs || []).forEach(function (l) { if (l && l.sessionId) logged[l.sessionId] = 1; });
+    var fresh = programmeBlock(key, { additions: true, weeks: 1, custom: opts.custom });
+    var n = 0;
+    (block.sessions || []).forEach(function (s) {
+      if ((s.week || 1) < (opts.fromWeek || 1) || logged[s.id]) return;
+      var like = fresh.sessions.filter(function (f) { return f.name === s.name; })[0];
+      if (!like) return;
+      var lines = (s.exercises || []).slice().sort(function (a, b) { return a.order - b.order; }), did = 0;
+      var from = like.exercises.slice().sort(function (a, b) { return a.order - b.order; });
+      from.forEach(function (e, i) {
+        if (!e.addedBy || lines.some(function (x) { return x.exerciseId === e.exerciseId; })) return;
+        var line = JSON.parse(JSON.stringify(e));
+        line.id = 'add_' + s.id + '_' + i;
+        line.supersetGroup = null;
+        var op = extra.ops.filter(function (o) { return o.day === s.name && o.op === 'replace' && o.line.exerciseId === e.exerciseId; })[0];
+        var at = op ? lines.map(function (x) { return x.exerciseId; }).indexOf(op.exerciseId) : -1;
+        if (at >= 0) lines[at] = line;
+        else {
+          var before = i > 0 ? lines.map(function (x) { return x.exerciseId; }).indexOf(from[i - 1].exerciseId) : -1;
+          lines.splice(before >= 0 ? before + 1 : lines.length, 0, line);
+        }
+        did++;
+      });
+      if (!did) return;
+      s.exercises = lines.map(function (x, i) { return Object.assign({}, x, { order: i }); });
+      n++;
+    });
+    if (n) block.sourceRef = Object.assign({}, block.sourceRef, { additions: true });
+    return n;
+  }
   function programmeBlock(key, opts) {
     opts = opts || {};
     var p = programmeOf(key);
@@ -8493,6 +8704,75 @@
     };
   }
 
+  /* ---- short on time --------------------------------------------------------------------------------
+     Fit what is left of a session into the minutes you have, giving up the least first:
+
+       1. pair neighbouring isolation lifts, which loses rest and no work
+       2. take isolation lifts down to two sets, from the end of the session back
+       3. drop an isolation lift whose muscle another lift in the session already trains
+       4. take compounds down to two sets, from the end back
+       5. drop what isolation is left, from the end back
+
+     It stops the moment the session fits, so 45 minutes asked of a 50 minute session costs one pairing.
+     `lines` are [{ key, exerciseId, sets, rest, superset, started }] with `sets` the sets still to do. A lift
+     already started is never dropped. Returns what to do, never does it: the screen shows the list first. */
+  var WORK_SEC = 40;
+  function linesMinutes(lines) {
+    var sec = 0, groups = {};
+    lines.forEach(function (l) {
+      sec += l.sets * ((l.rest || 120) + WORK_SEC);
+      if (l.superset) (groups[l.superset] = groups[l.superset] || []).push(l);
+    });
+    Object.keys(groups).forEach(function (g) {
+      var m = groups[g];
+      if (m.length < 2) return;
+      // Everybody in the round but the last goes straight on.
+      sec -= m.slice(0, -1).reduce(function (a, l) { return a + Math.min(l.sets, m[m.length - 1].sets) * (l.rest || 120); }, 0);
+    });
+    return Math.round(sec / 60);
+  }
+  function fitSession(lines, minutes, opts) {
+    var custom = opts && opts.custom;
+    var ls = lines.map(function (l) { return Object.assign({}, l); });
+    var ops = [], n = 0;
+    var exOf = function (l) { return byId(l.exerciseId, custom) || {}; };
+    var small = function (l) { var p = exOf(l).pattern; return p === 'isolation' || p === 'core'; };
+    var over = function () { return linesMinutes(ls) > minutes; };
+    var cut = function (l, to) {
+      var was = ops.filter(function (o) { return o.type === 'sets' && o.key === l.key; })[0];
+      if (was) was.to = to; else ops.push({ type: 'sets', key: l.key, from: l.sets, to: to });
+      l.sets = to;
+    };
+    var drop = function (l) {
+      ls = ls.filter(function (x) { return x !== l; });
+      ops = ops.filter(function (o) { return o.key !== l.key && !(o.type === 'pair' && (o.a === l.key || o.b === l.key)); });
+      if (l.superset) ls.forEach(function (x) { if (x.superset === l.superset && ls.filter(function (y) { return y.superset === l.superset; }).length < 2) x.superset = null; });
+      ops.push({ type: 'drop', key: l.key, sets: l.sets });
+    };
+    var i;
+    for (i = 0; i < ls.length - 1 && over(); i++) {
+      var a = ls[i], b = ls[i + 1];
+      if (!small(a) || !small(b) || a.superset || b.superset || !a.sets || !b.sets) continue;
+      var share = (exOf(a).primary || []).some(function (m) { return (exOf(b).primary || []).indexOf(m) >= 0; });
+      if (share) continue;                       // two curls back to back is a drop set, not a pair
+      a.superset = b.superset = 'fit' + (++n);
+      ops.push({ type: 'pair', a: a.key, b: b.key });
+    }
+    for (i = ls.length - 1; i >= 0 && over(); i--) if (small(ls[i]) && ls[i].sets > 2) cut(ls[i], 2);
+    for (i = ls.length - 1; i >= 0 && over(); i--) {
+      var l = ls[i];
+      if (!small(l) || l.started || !l.sets) continue;
+      var mine = exOf(l).primary || [];
+      var covered = mine.length && mine.every(function (m) {
+        return ls.some(function (o) { return o !== l && o.sets && ((exOf(o).primary || []).indexOf(m) >= 0 || (exOf(o).secondary || []).indexOf(m) >= 0); });
+      });
+      if (covered) drop(l);
+    }
+    for (i = ls.length - 1; i >= 0 && over(); i--) if (ls[i] && !small(ls[i]) && ls[i].sets > 2) cut(ls[i], 2);
+    for (i = ls.length - 1; i >= 0 && over(); i--) if (ls[i] && small(ls[i]) && !ls[i].started && ls[i].sets) drop(ls[i]);
+    return { ops: ops, lines: ls, before: linesMinutes(lines), after: linesMinutes(ls), fits: linesMinutes(ls) <= minutes };
+  }
+
   // Which weekday numbers a block trains, so the nutrition side can line carb-cycling high days up
   // with training days. This is the hook into Engine.cycling (see WORKOUTS_PLAN.md sec 9).
   // The weekdays a block does NOT train, which is a different thing from the days it has no session
@@ -8573,7 +8853,9 @@
     blockProgress: blockProgress, completion: completion, sessionOpen: sessionOpen,
     reviewBlock: reviewBlock, trainingSummary: trainingSummary,
     tuneTargets: tuneTargets, targetChanges: targetChanges, nextBlock: nextBlock, prefillSets: prefillSets, deloadAdvice: deloadAdvice, readinessAdjust: readinessAdjust,
-    trainingDaysOfWeek: trainingDaysOfWeek, restDaysOfWeek: restDaysOfWeek, round: round,
+    SAME_LIFT: SAME_LIFT, liftId: liftId, oneName: oneName, styleName: styleName, machineName: machineName, nameTidy: nameTidy,
+    readMachineScan: readMachineScan, scanLibrary: scanLibrary,
+    trainingDaysOfWeek: trainingDaysOfWeek, restDaysOfWeek: restDaysOfWeek, round: round, addToRunning: addToRunning, fitSession: fitSession, linesMinutes: linesMinutes,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Training;
   root.Training = Training;

@@ -159,6 +159,7 @@ test('retagBodyweight moves the number to the snapshot, only for that movement, 
 // ---- the session screen -------------------------------------------------------------------------
 
 const { app, mount, accountWith } = require('./helpers/app.js');
+const S = require('./helpers/session.js');
 const A = app();
 
 function chinSession(extra) {
@@ -176,11 +177,11 @@ test('ticking a bodyweight set writes your weight on the day onto it', () => {
   assert.ok(A.Training.byId(first) && A.Training.byId(first).equipment === 'bodyweight', first + ' should be a bodyweight movement');
   const ui = mount(A.SessionPlayer, { db, update(fn) { fn(db); }, showToast() {}, sessionId: session.id, blockId: block.id, onExit() {} });
   try {
-    ui.clickEl(ui.host.querySelector('button[aria-label="Mark set 1 done"]'));
+    assert.ok(/bodyweight/i.test(ui.text), 'the weight says it is yours: ' + ui.text.slice(0, 400));
+    S.log(ui, 8);
     const done = db.training.logs[0].sets.filter(s => s.exerciseId === first && s.done);
     assert.ok(done.length, 'a set was logged');
     assert.strictEqual(done[0].bwKg, 80);
-    assert.ok(/\+\s*kg/i.test(ui.text), 'the column says it is added weight: ' + ui.text.slice(0, 400));
   } finally { ui.unmount(); }
 });
 
@@ -193,9 +194,7 @@ test('a rep record on a bodyweight movement fires on a bare tick with nothing ad
   }];
   const ui = mount(A.SessionPlayer, { db, update(fn) { fn(db); }, showToast() {}, sessionId: session.id, blockId: block.id, onExit() {} });
   try {
-    const reps = ui.host.querySelector('input[inputmode="numeric"]');
-    ui.type(reps, 9);
-    ui.clickEl(ui.host.querySelector('button[aria-label="Mark set 1 done"]'));
-    assert.ok(ui.has('Most reps'), 'a rep record was announced: ' + ui.text.slice(0, 300));
+    S.log(ui, 9);
+    assert.ok(ui.has('New best'), 'a rep record was announced: ' + ui.text.slice(0, 300));
   } finally { ui.unmount(); }
 });

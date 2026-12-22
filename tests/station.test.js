@@ -5,6 +5,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { app, mount, accountWith } = require('./helpers/app.js');
+const S = require('./helpers/session.js');
 
 const A = app();
 const T = A.Training;
@@ -100,13 +101,13 @@ test('the first time a machine line comes up, the card asks which machine, and t
   const { block, db, session } = glutesToday(true);
   let ui = open(db, block, session);
   try {
-    ui.click('Hip Dominant Leg Press');
+    S.goLift(ui, 'Hip Dominant Leg Press');
     assert.ok(ui.has('Which machine here?'), ui.text.slice(0, 600));
     ui.click('Pick my machine');
     assert.ok(ui.has('The plan says') && ui.has('Hammer Strength leg press'), 'your saved machine for this job is offered first');
     ui.clickEl(ui.findEl('Hammer Strength leg press'));
-    assert.ok(ui.has('At Iron Works · Hammer Strength leg press'), 'named under his line: ' + ui.text.slice(0, 600));
-    assert.ok(!ui.has('Which machine here?') || ui.text.indexOf('Which machine here?') > ui.text.indexOf('Hammer Strength leg press'));
+    assert.ok(ui.has('On Hammer Strength leg press'), 'named under his line: ' + ui.text.slice(0, 600));
+    assert.ok(!ui.has('Which machine here?'), 'and not asked again');
   } finally { ui.unmount(); }
   assert.equal(db.training.gyms[0].lines['an4|Hip Dominant Leg Press'].use, HS.id);
   // Another session of the programme, another version even: it opens on the machine.
@@ -115,8 +116,8 @@ test('the first time a machine line comes up, the card asks which machine, and t
   const hip = T.weekSessions(quad, 1).find(s => s.exercises.some(e => e.sourceName === 'Hip Dominant Leg Press'));
   ui = open(db, quad, hip);
   try {
-    ui.click('Hip Dominant Leg Press');
-    assert.ok(ui.has('At Iron Works · Hammer Strength leg press'), ui.text.slice(0, 500));
+    S.goLift(ui, 'Hip Dominant Leg Press');
+    assert.ok(ui.has('On Hammer Strength leg press'), ui.text.slice(0, 500));
   } finally { ui.unmount(); }
 });
 
@@ -124,7 +125,7 @@ test('"no particular one" is remembered, and with no gym saved the answer makes 
   const { block, db, session } = glutesToday(false);
   const ui = open(db, block, session);
   try {
-    ui.click('Seated Leg Curl');
+    S.goLift(ui, 'Seated Leg Curl');
     ui.click('No particular one');
   } finally { ui.unmount(); }
   assert.equal(db.training.gyms.length, 1);
@@ -137,7 +138,7 @@ test('a new machine can be added from the sheet, with its maker one tap away', (
   const { block, db, session } = glutesToday(true);
   const ui = open(db, block, session);
   try {
-    ui.click('Seated Leg Curl');
+    S.goLift(ui, 'Seated Leg Curl');
     ui.click('Pick my machine');
     ui.click('New machine');
     assert.ok(ui.findEl('Life Fitness') && ui.findEl('Panatta'), 'the makers, as chips');
@@ -213,7 +214,8 @@ test('"no particular one" in a session picked up again is kept, and stops asking
   const line = session.exercises.find(e => e.sourceName === 'Standing Lateral Raise (Cable)');
   // A set already in, the way a session reopened after the app reloads finds it.
   db.training.logs.push({ id: 'l1', sessionId: session.id, blockId: block.id, dateISO: A.Store.todayISO(),
-    sets: [{ id: 's1', exerciseId: line.exerciseId, itemId: line.id, type: 'work', weightKg: 5, reps: 12, done: true }] });
+    sets: [{ id: 's1', exerciseId: line.exerciseId, itemId: line.id, type: 'work', weightKg: 5, reps: 12, done: true },
+      { id: 's2', exerciseId: line.exerciseId, itemId: line.id, setIndex: 1, type: 'work', weightKg: 0, reps: null, done: false }] });
   let ui = open(db, block, session);
   try {
     assert.ok(ui.has('Standing Lateral Raise (Cable)'), 'his name for the line, resumed: ' + ui.text.slice(0, 500));
