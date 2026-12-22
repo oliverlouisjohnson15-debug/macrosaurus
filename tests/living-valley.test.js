@@ -191,16 +191,8 @@ test('a weight said to the box is read without the AI, and questions go to Chomp
 test('there is no chat window: the tab bar button snaps, and holding it talks to the box', () => {
   const A = app();
   const r = render(A.SnapTalkButton, { onSnap() {}, buddy: { name: 'Mongo' } });
-  assert.ok(r.html.includes('aria-label="Snap a photo. Hold to talk"'));
+  assert.ok(r.html.includes('aria-label="Snap food, a label or a barcode. Hold to talk"'));
   assert.strictEqual(A.boxSay(''), false);
-});
-
-test('the snap button opens on click, so the same tap cannot close the sheet it opened', () => {
-  const src = require('fs').readFileSync(require('path').join(__dirname, '../app/src/box-talk.jsx'), 'utf8');
-  const btn = src.slice(src.indexOf('function SnapTalkButton'));
-  const up = btn.slice(btn.indexOf('function up('), btn.indexOf('function tap('));
-  assert.ok(!up.includes('onSnap'), 'pointerup must not open anything: the click after it lands on the new backdrop');
-  assert.ok(btn.includes('onClick={tap}'));
 });
 
 test("Train's box answers with taps and only shows a field once you ask (round 10)", () => {

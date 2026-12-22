@@ -16869,7 +16869,7 @@ function AiAllowance({ used, bonus, onUpgrade, onInvite }) {
 }
 function LogSheet({ db, update, meals, target, onAdd, onAddMeal, onAddItems, onClose, onSettle, isPremium, aiCalls }) {
   const hasDrinkRecents = (db.foods || []).some(f => f.is_alcohol);
-  const [mode, setModeRaw] = useState(target.scan ? 'scan' : target.describe ? 'describe' : target.alc ? 'drink' : 'food');
+  const [mode, setModeRaw] = useState(target.snap ? 'snap' : target.scan ? 'scan' : target.describe ? 'describe' : target.alc ? 'drink' : 'food');
   const [drinkTab, setDrinkTab] = useState(hasDrinkRecents ? 'recent' : 'manual');
   const [aiTab, setAiTab] = useState('describe');
   const [scanNow, setScanNow] = useState(target.scan ? 1 : 0);
@@ -16877,6 +16877,9 @@ function LogSheet({ db, update, meals, target, onAdd, onAddMeal, onAddItems, onC
   const setMode = (m) => { setModeRaw(m); setScanNow(m === 'scan' ? (n => n + 1) : 0); setLabelNow(m === 'label' ? (n => n + 1) : 0); };
   const [mealId, setMealId] = useState(target.mealId || suggestMealId(db, meals) || meals[0].id);
   const [added, setAdded] = useState([]);
+  // The hold-to-talk tip shows the first time the smart camera opens, and never again.
+  const [tip] = useState(() => !!target.snap && !!speechCtor() && !(db.profile && db.profile.holdTipSeen));
+  useEffect(() => { if (tip && update) update(d => { d.profile = Object.assign({}, d.profile, { holdTipSeen: true }); }); }, []);
   const day = dayContextFor(db, target.date);
   const meal = meals.find(m => m.id === mealId) || {};
   const planned = useMemo(() => entriesOn(db, target.date).filter(e => e.meal_id === mealId), [db.log_entries, target.date, mealId]);
@@ -16892,7 +16895,7 @@ function LogSheet({ db, update, meals, target, onAdd, onAddMeal, onAddItems, onC
   };
   const left = day ? { kcal: Math.round(day.target.kcal - day.rest.kcal), protein: Math.round(day.target.protein - day.rest.protein), carbs: Math.round(day.target.carbs - day.rest.carbs), fat: Math.round(day.target.fat - day.rest.fat), fiber: Math.round(day.target.fiber - day.rest.fiber) } : null;
   const addedTotal = added.reduce((t, x) => ({ kcal: t.kcal + (+x.macros.kcal || 0), protein: t.protein + (+x.macros.protein || 0), carbs: t.carbs + (+x.macros.carbs || 0), fat: t.fat + (+x.macros.fat || 0), fiber: t.fiber + (+x.macros.fiber || 0) }), { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 });
-  const aiNote = !isPremium && (mode === 'scan' || mode === 'label' || mode === 'describe') && (() => {
+  const aiNote = !isPremium && (mode === 'snap' || mode === 'scan' || mode === 'label' || mode === 'describe') && (() => {
     const n = Math.max(0, FREE_AI_MONTHLY - (aiCalls || 0));
     return <AiAllowance used={aiCalls} bonus={window.MBONUSAI || 0}
       onUpgrade={() => { try { window.MPAYWALL && window.MPAYWALL({ type: n > 0 ? 'ai' : 'free_limit' }); } catch (_) {} }}
@@ -16935,6 +16938,7 @@ function LogSheet({ db, update, meals, target, onAdd, onAddMeal, onAddItems, onC
           {aiTab === 'menu' && <MenuTab db={db} day={day} mealName={meal.name} planned={planned} onPick={i => onAdd(mealId, i)} onAddItems={(its, replaceIds) => onAddItems(mealId, its, replaceIds)} onScan={() => setAiTab('describe')} onSettle={onSettle} />}
         </>}
         {mode === 'label' && <PhotoTab db={db} autoLabel={labelNow} onExit={() => setMode('food')} onPick={i => onAdd(mealId, i)} onAddItems={its => onAddItems(mealId, its)} onAskAI={() => setMode('describe')} day={day} />}
+        {mode === 'snap' && <PhotoTab db={db} autoSnap onExit={onClose} onSearch={() => setMode('food')} aiLeft={isPremium ? null : Math.max(0, FREE_AI_MONTHLY - (aiCalls || 0)) + (window.MBONUSAI || 0)} tip={tip} onPick={i => onAdd(mealId, i)} onAddItems={its => onAddItems(mealId, its)} onAskAI={() => setMode('describe')} day={day} />}
         {mode === 'scan' && <PhotoTab db={db} autoScan={scanNow} onPick={i => onAdd(mealId, i)} onAddItems={its => onAddItems(mealId, its)} onAskAI={() => setMode('describe')} day={day} />}
         {mode === 'drink' && <>
           <div className="mb-3"><Seg value={drinkTab} onChange={setDrinkTab} options={[{ v: 'recent', l: 'Your drinks' }, { v: 'manual', l: 'New drink' }, { v: 'photo', l: 'Scan' }]} /></div>
@@ -17496,14 +17500,15 @@ function AiConfirm({ est, photos, onAdd, onAddItems, onCancel, onRefine, busy, r
 }
 // Text/voice logging: describe a meal or named order in words → Sonnet estimates the macros (with
 // UK chain anchoring, ideal for a "grande oat caramel macchiato") → the shared AiConfirm sheet.
-function DescribeTab({ db, onPick, onAddItems, onScan, onBack, initialFiles, day }) {
+function DescribeTab({ db, onPick, onAddItems, onScan, onBack, initialFiles, initialEst, initialErr, day }) {
   const [text, setText] = useState('');
   // initialFiles arrives from the share sheet (a photo shared into the app) and from the Scan tab's
   // "describe it instead" route, both of which used to land on a second, near-identical estimator.
   const [imgs, setImgs] = useState(() => (initialFiles || []).slice(0, 3).map(f => ({ id: Store.uid(), file: f, url: URL.createObjectURL(f) })));
   const MAX_PHOTOS = 3;
-  const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
-  const [result, setResult] = useState(null); const [ver, setVer] = useState(0);
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState(initialErr || '');
+  // initialEst: the smart camera has already had this photo read, so it opens on the answer.
+  const [result, setResult] = useState(initialEst || null); const [ver, setVer] = useState(0);
   // Survives the AiConfirm remount that every refine causes, so the logged event describes the whole
   // estimate rather than whatever is left after the last re-render.
   const [refineCount, setRefineCount] = useState(0); const [answered, setAnswered] = useState('');
@@ -18523,12 +18528,131 @@ function labelReadReliable(est) {
     return Math.abs(miss) / kc <= 0.20;
   });
 }
-function PhotoTab({ db, onPick, onAddItems, onAskAI, asAlcohol, autoScan, autoLabel, onExit, day }) {
-  const [busy, setBusy] = useState(''); const [err, setErr] = useState(''); const [parsed, setParsed] = useState(null); const [mode, setMode] = useState(autoScan ? 'scan' : autoLabel ? 'label' : null); const [notFound, setNotFound] = useState(false); const [rescan, setRescan] = useState(false);
+// What a label read becomes on the confirm screen. Shared by the label camera and the smart camera.
+function parsedFromLabel(est, srcNote) {
+  const sg = +est.serving_g || null;
+  const ps = est.per_serving || {}, p100 = est.per_100g || {};
+  const hasServing = (+ps.kcal || 0) > 0 || (+ps.carbs_g || 0) > 0 || (+ps.protein_g || 0) > 0 || (+ps.fat_g || 0) > 0;
+  const label = est.serving_label || (sg ? `1 serving (${sg} g)` : '1 serving');
+  // Macros were estimated if the AI says so, or a column has calories but every macro is still 0.
+  const estCol = (c) => (+c.kcal || 0) > 0 && !(+c.protein_g) && !(+c.carbs_g) && !(+c.fat_g);
+  const estimated = !!est.macros_estimated || (hasServing ? estCol(ps) : estCol(p100));
+  if (hasServing) {
+    // Per-serving column exists: log the whole serving/can by its own figures, no per-100 scaling.
+    return ({ source: 'label', branded: true, servingG: sg, servingLabel: label, estimated,
+      note: estimated ? ('Your label showed calories but not the macros, so I\'ve estimated protein, carbs and fat for one ' + label + '. Check them below and edit anything that\'s off.') : (srcNote + ' One ' + label + '. Change the amount below if you had more or less.'),
+      perServing: { kcal: Math.round(+ps.kcal || 0), protein: +ps.protein_g || 0, carbs: +ps.carbs_g || 0, fat: +ps.fat_g || 0, fiber: +ps.fiber_g || 0 },
+      fiberUnknown: ps.fiber_g == null,
+      initial: { name: est.name || 'Scanned food' } });
+  } else {
+    return ({ per100: true, source: 'label', branded: true, servingG: sg, servingLabel: est.serving_label || (sg ? `1 portion (${sg} g)` : null), estimated,
+      note: estimated ? ('Your label showed calories but not the macros, so I\'ve estimated protein, carbs and fat. Check them below and edit anything that\'s off.') : (srcNote + ' Pick the amount below.'),
+      fiberUnknown: p100.fiber_g == null,
+      initial: { name: est.name || 'Scanned food', kcal: Math.round(+p100.kcal || 0), protein: +p100.protein_g, carbs: +p100.carbs_g, fat: +p100.fat_g, fiber: +p100.fiber_g } });
+  }
+}
+// Did the smart camera's one call come back as a label rather than a meal?
+function isLabelRead(est) { return !!est && (est.kind === 'label' || (!Array.isArray(est.items) && !!(est.per_100g || est.per_serving))); }
+/* THE SMART CAMERA (design-plans/52), behind the middle button. One viewfinder for everything you can
+   point it at: a barcode reads itself and is free, and the shutter takes the picture for the AI, which
+   works out whether it is looking at food or a nutrition label. The barcode reader is loaded beside
+   the camera and never in front of it: if it cannot load, the shutter still works.
+   `aiLeft` is the free AI logs left, or null when there is no limit. */
+const SNAP_STEADY = 2; // the same code this many reads running, so a can in the background isn't "scanned"
+function snapAllowance(aiLeft) {
+  if (aiLeft == null) return null;
+  if (aiLeft <= 0) return 'No free AI logs left this month. Barcodes are still free.';
+  return 'A photo uses 1 of your ' + aiLeft + ' free AI ' + (aiLeft === 1 ? 'log' : 'logs') + '. Barcodes are free.';
+}
+function SmartCamera({ onBarcode, onPhoto, onSearch, onClose, aiLeft, tip }) {
+  useBackClose(onClose);
+  const videoRef = useRef(null);
+  const { err, ready, hasTorch, torch, toggleTorch } = useCaptureCamera(videoRef);
+  const [capturing, setCapturing] = useState(false);
+  const [blur, setBlur] = useState(null);
+  const busy = useRef(false); busy.current = capturing || !!blur;
+  const found = useRef(onBarcode); found.current = onBarcode;
+  useEffect(() => {
+    if (!ready) return;
+    let dead = false, timer = null, last = '', n = 0;
+    (async () => {
+      let det;
+      try { await ensureBarcodeDetector(); det = new window.BarcodeDetector({ formats: BARCODE_FORMATS }); } catch (_) { return; }
+      const tick = async () => {
+        if (dead) return;
+        const v = videoRef.current;
+        if (!busy.current && v && v.readyState >= 2 && v.videoWidth) {
+          try {
+            const codes = await det.detect(v);
+            if (dead) return;
+            const code = codes && codes.length ? codes[0].rawValue : '';
+            n = code && code === last ? n + 1 : code ? 1 : 0; last = code;
+            if (n >= SNAP_STEADY && !busy.current) { dead = true; found.current(code); return; }
+          } catch (_) { /* a frame it couldn't read: try the next */ }
+        }
+        timer = setTimeout(tick, 180);
+      };
+      tick();
+    })();
+    return () => { dead = true; clearTimeout(timer); };
+  }, [ready]);
+  const none = aiLeft != null && aiLeft <= 0;
+  const upsell = () => { try { window.MPAYWALL && window.MPAYWALL({ type: 'free_limit' }); } catch (_) {} };
+  function grab() {
+    const v = videoRef.current; if (!v || !v.videoWidth) return;
+    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    const sharp = frameSharpness(c);
+    c.toBlob(b => { if (!b) return; const file = new File([b], 'snap.jpg', { type: 'image/jpeg' }); if (sharp < BLUR_FLOOR) setBlur({ file }); else onPhoto(file); }, 'image/jpeg', 0.9);
+  }
+  const shoot = () => { if (none) { upsell(); return; } setCapturing(true); setTimeout(() => { setCapturing(false); grab(); }, 350); }; // let autofocus settle
+  const side = 'text-[#ffffff] text-[14px] flex flex-col items-center justify-center gap-1';
+  const sideStyle = { minHeight: 56, fontWeight: 600 };
+  return (
+    <div className="fixed inset-0 z-[70] bg-black flex flex-col" role="dialog" aria-modal="true" aria-label="Camera">
+      <div className="flex justify-between items-center gap-3 px-4 pb-3 text-[#ffffff]" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 0.75rem)' }}>
+        <div className="text-[16px]" style={{ fontWeight: 600 }}>Food, label or barcode</div>
+        <div className="flex items-center gap-2"><TorchButton hasTorch={hasTorch} torch={torch} toggleTorch={toggleTorch} /><button onClick={onClose} aria-label="Close camera" className="w-11 h-11 flex items-center justify-center" style={{ background: 'rgba(255,255,255,0.18)' }}><Icon.close width="16" /></button></div>
+      </div>
+      <div className="flex-1 min-h-0 relative flex items-center justify-center overflow-hidden">
+        <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
+        {err && <div className="absolute inset-x-8 text-center text-[#ffffff] text-[15px] leading-snug" role="alert">{err === 'blocked' ? 'Macrosaurus can\u2019t use the camera. Allow it in your browser settings, or upload a photo.' : 'There\u2019s no camera here. Upload a photo or search instead.'}</div>}
+        {blur && <BlurPrompt what="photo" onRetake={() => setBlur(null)} onUse={() => { const f = blur.file; setBlur(null); onPhoto(f); }} />}
+      </div>
+      <div className="px-4 pt-4 text-center" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 1rem)' }}>
+        <div className="text-[#ffffff] text-[14px] leading-snug" role="status">{capturing ? 'Hold still\u2026' : err ? '' : 'Barcodes scan on their own. Tap for food or a label.'}</div>
+        <div className="grid items-center my-4" style={{ gridTemplateColumns: '1fr 84px 1fr' }}>
+          {none ? <button onClick={upsell} className={side} style={sideStyle}><Icon.plus width="24" height="24" />Go unlimited</button>
+            : <label className={side + ' cursor-pointer'} style={sideStyle}><Icon.cam width="24" height="24" />Upload<input type="file" accept="image/*" className="sr-only" aria-label="Upload a photo" onChange={e => { const f = e.target.files && e.target.files[0]; if (f) onPhoto(f); }} /></label>}
+          <button onClick={shoot} disabled={!!err || !ready || capturing} aria-label={none ? 'Take photo. No free AI logs left' : 'Take photo'} className="w-16 h-16 justify-self-center bg-white active:scale-95 disabled:opacity-40" style={{ boxShadow: '0 0 0 4px rgba(255,255,255,0.35)', opacity: none ? 0.4 : undefined }} />
+          <button onClick={onSearch} className={side} style={sideStyle}><Icon.search width="24" height="24" />Search</button>
+        </div>
+        {snapAllowance(aiLeft) && <div className="text-[13px] leading-snug" style={{ color: 'rgba(255,255,255,0.75)' }}>{snapAllowance(aiLeft)}</div>}
+        {tip && <div className="text-[13px] leading-snug mt-1" style={{ color: '#F0B429' }}>Tip: hold the camera button to say what you ate.</div>}
+      </div>
+    </div>
+  );
+}
+function PhotoTab({ db, onPick, onAddItems, onAskAI, asAlcohol, autoScan, autoLabel, autoSnap, onExit, onSearch, aiLeft, tip, day }) {
+  const home = autoSnap ? 'snap' : null;      // where a cancelled read goes back to
+  const [meal, setMeal] = useState(null);     // the smart camera's meal: { files, est, err }
+  const [busy, setBusy] = useState(''); const [err, setErr] = useState(''); const [parsed, setParsed] = useState(null); const [mode, setMode] = useState(autoSnap ? 'snap' : autoScan ? 'scan' : autoLabel ? 'label' : null); const [notFound, setNotFound] = useState(false); const [rescan, setRescan] = useState(false);
   // The LogSheet barcode shortcut (and ?action=scan) jump straight into the live scanner.
   useEffect(() => { if (autoScan) { setNotFound(false); setMode('scan'); } }, [autoScan]);
   // The LogSheet "Scan label" chip jumps straight into the label camera.
   useEffect(() => { if (autoLabel) { setNotFound(false); setMode('label'); } }, [autoLabel]);
+  // One photo from the smart camera. Whatever goes wrong, the photo is kept and can be tried again.
+  async function onSnapPhoto(file) {
+    setMode(null); setErr(''); setNotFound(false); setBusy('Looking at your photo\u2026');
+    try {
+      const est = await claudeVision([file], 'Context: food or drink consumed in England. A photo is attached.' + personalFoodHint(db) + '\n\n' + SNAP_LABEL_RULE,
+        { model: AI_MODEL, maxTokens: 3000, maxImg: 1568, cacheText: AI_PROMPT });
+      if (isLabelRead(est)) setParsed(parsedFromLabel(est, 'Read straight from your nutrition label.'));
+      else if ((+est.kcal || 0) > 0) { setMeal({ files: [file], est }); setMode('meal'); }
+      else { setMeal({ files: [file], err: 'I couldn\u2019t see any food or a label in that. Say what it is, or take another.' }); setMode('meal'); }
+    } catch (e) { setMeal({ files: [file], err: aiErrorText(e, 'The estimate didn\u2019t come back. Try again.') }); setMode('meal'); }
+    setBusy('');
+  }
   async function onLabel(file) { if (!file) return; const wasRescan = rescan; setRescan(false); const srcNote = wasRescan ? 'Read from your nutrition label, replacing the database numbers.' : 'Read straight from your nutrition label.'; setBusy('Reading the label…'); setErr('');
     try {
       // Cost-smart OCR at high resolution: read with the cheap fast model first, and only escalate to
@@ -18537,26 +18661,7 @@ function PhotoTab({ db, onPick, onAddItems, onAskAI, asAlcohol, autoScan, autoLa
       const read = (model, mt) => claudeVision([file], '', { model, maxTokens: mt, maxImg: 1568, cacheText: LABEL_PROMPT });
       let est = await read(AI_MODEL_FAST, 1200);
       if (!labelReadReliable(est)) { setBusy('Double-checking the label…'); est = await read(AI_MODEL, 2000); }
-      const sg = +est.serving_g || null;
-      const ps = est.per_serving || {}, p100 = est.per_100g || {};
-      const hasServing = (+ps.kcal || 0) > 0 || (+ps.carbs_g || 0) > 0 || (+ps.protein_g || 0) > 0 || (+ps.fat_g || 0) > 0;
-      const label = est.serving_label || (sg ? `1 serving (${sg} g)` : '1 serving');
-      // Macros were estimated if the AI says so, or a column has calories but every macro is still 0.
-      const estCol = (c) => (+c.kcal || 0) > 0 && !(+c.protein_g) && !(+c.carbs_g) && !(+c.fat_g);
-      const estimated = !!est.macros_estimated || (hasServing ? estCol(ps) : estCol(p100));
-      if (hasServing) {
-        // Per-serving column exists: log the whole serving/can by its own figures, no per-100 scaling.
-        setParsed({ source: 'label', branded: true, servingG: sg, servingLabel: label, estimated,
-          note: estimated ? ('Your label showed calories but not the macros, so I\'ve estimated protein, carbs and fat for one ' + label + '. Check them below and edit anything that\'s off.') : (srcNote + ' One ' + label + '. Change the amount below if you had more or less.'),
-          perServing: { kcal: Math.round(+ps.kcal || 0), protein: +ps.protein_g || 0, carbs: +ps.carbs_g || 0, fat: +ps.fat_g || 0, fiber: +ps.fiber_g || 0 },
-          fiberUnknown: ps.fiber_g == null,
-          initial: { name: est.name || 'Scanned food' } });
-      } else {
-        setParsed({ per100: true, source: 'label', branded: true, servingG: sg, servingLabel: est.serving_label || (sg ? `1 portion (${sg} g)` : null), estimated,
-          note: estimated ? ('Your label showed calories but not the macros, so I\'ve estimated protein, carbs and fat. Check them below and edit anything that\'s off.') : (srcNote + ' Pick the amount below.'),
-          fiberUnknown: p100.fiber_g == null,
-          initial: { name: est.name || 'Scanned food', kcal: Math.round(+p100.kcal || 0), protein: +p100.protein_g, carbs: +p100.carbs_g, fat: +p100.fat_g, fiber: +p100.fiber_g } });
-      }
+      setParsed(parsedFromLabel(est, srcNote));
     } catch (e) { setErr(aiErrorText(e, 'Could not read that label. Try a sharper photo.')); } setBusy(''); }
   async function lookupBarcode(code) { setMode(null); setBusy('Looking up product…'); setErr(''); setNotFound(false);
     try {
@@ -18577,8 +18682,9 @@ function PhotoTab({ db, onPick, onAddItems, onAskAI, asAlcohol, autoScan, autoLa
     } catch (e) { setErr('Lookup failed. Please try again.'); }
     setBusy('');
   }
-  if (parsed) return <ConfirmFood {...parsed} asAlcohol={asAlcohol} onAdd={onPick} onCancel={() => { setParsed(null); setMode(null); }} onRescan={(parsed.source === 'off' || parsed.source === 'community') ? () => { setRescan(true); setParsed(null); setMode('label'); } : undefined} onAskAI={onAskAI} dayRest={day && day.rest} dayTarget={day && day.target} />;
-  if (mode === 'meal') return <DescribeTab db={db} onPick={onPick} onAddItems={onAddItems} onBack={() => setMode(null)} />;
+  if (parsed) return <ConfirmFood {...parsed} asAlcohol={asAlcohol} onAdd={onPick} onCancel={() => { setParsed(null); setMode(home); }} onRescan={(parsed.source === 'off' || parsed.source === 'community') ? () => { setRescan(true); setParsed(null); setMode('label'); } : undefined} onAskAI={onAskAI} dayRest={day && day.rest} dayTarget={day && day.target} />;
+  if (mode === 'meal') return <DescribeTab db={db} onPick={onPick} onAddItems={onAddItems} initialFiles={meal && meal.files} initialEst={meal && meal.est} initialErr={meal && meal.err} onBack={() => { setMeal(null); setMode(home); }} day={day} />;
+  if (mode === 'snap') return <SmartCamera onBarcode={lookupBarcode} onPhoto={onSnapPhoto} onSearch={onSearch} onClose={onExit} aiLeft={aiLeft} tip={tip} />;
   if (mode === 'scan') return <LiveScanner onFound={lookupBarcode} onClose={() => setMode(null)} />;
   if (mode === 'label') return <LabelScanner onCapture={f => { setMode(null); onLabel(f); }} onClose={() => (autoLabel && onExit) ? onExit() : setMode(null)} />;
   if (busy) return <DinoLoader label={busy} />;
@@ -18588,7 +18694,7 @@ function PhotoTab({ db, onPick, onAddItems, onAskAI, asAlcohol, autoScan, autoLa
       <div className="text-[12px] mb-2.5" style={{ color: 'var(--text)' }}>That barcode isn't recognised. Scan the nutrition label instead and it will read the numbers for you.</div>
       <div className="flex gap-2">
         <Btn kind="accent" className="flex-1" onClick={() => { setNotFound(false); setMode('label'); }}>Scan the label</Btn>
-        <Btn kind="ghost" onClick={() => { setNotFound(false); setMode('scan'); }}>Try again</Btn>
+        <Btn kind="ghost" onClick={() => { setNotFound(false); setMode(home || 'scan'); }}>Try again</Btn>
       </div>
     </div>}
     <button onClick={() => { setNotFound(false); setMode('scan'); }} className="w-full flex items-center gap-3 p-4 text-left active:scale-[.99] transition" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}>
@@ -22575,7 +22681,7 @@ function BottomNav({ view, setView, onAdd, onSnap, buddy }) {
     <nav className="lg:hidden fixed bottom-0 inset-x-0 max-w-md mx-auto grid items-stretch z-40" aria-label="Tabs"
       style={{ gridTemplateColumns: '1fr 1fr 84px 1fr 1fr', height: 'calc(64px + env(safe-area-inset-bottom))', paddingBottom: 'env(safe-area-inset-bottom)', background: 'var(--header)', boxShadow: '0 -2px 0 0 var(--border)' }}>
       {BOTTOM_NAV.slice(0, 2).map(([k, l, Ic]) => <NavBtn key={k} k={k} l={l} Ic={Ic} view={view} setView={setView} />)}
-      {/* The gold button (design 48, R6Talk): tap to snap what you're eating, hold to talk to the box. */}
+      {/* The gold button (design 48, R6Talk): tap for the smart camera, hold to talk to the box. */}
       <SnapTalkButton onSnap={onSnap || onAdd} buddy={buddy} onNoBox={() => setView('dashboard')} />
       {BOTTOM_NAV.slice(2).map(([k, l, Ic]) => <NavBtn key={k} k={k} l={l} Ic={Ic} view={view} setView={setView} />)}
     </nav>
@@ -25595,7 +25701,7 @@ function App() {
       {/* Hidden while a workout is being logged: the session player is a focused mode, so the tab
           bar and the centre Add button get out of the way of the one control that matters there. */}
       {!focusMode && <BottomNav view={view} setView={setView} buddy={db.buddy} onAdd={() => setAdding({ date: Store.todayISO(), mealId: meals[0].id })}
-        onSnap={() => setAdding({ date: Store.todayISO(), mealId: suggestMealId(db, meals) || meals[0].id, scan: true })} />}
+        onSnap={() => setAdding({ date: Store.todayISO(), mealId: suggestMealId(db, meals) || meals[0].id, snap: true })} />}
       {adding && <LogSheet db={db} update={update} meals={mealsForDay(db, adding.date)} target={adding} onAdd={(mealId, item) => addEntry(adding.date, mealId, item)} onAddMeal={(mealId, items) => addMeal(adding.date, mealId, items)} onAddItems={(mealId, items, replaceIds) => addEstimateItems(adding.date, mealId, items, replaceIds)} onClose={() => setAdding(null)} onSettle={(id) => openSettle(id, true)} isPremium={isPremium} aiCalls={aiCalls} />}
       {settleEntry && <PhotoUpdateSheet db={db} entry={settleEntry} autoCam={settle.cam} onClose={() => setSettle(null)}
         onSave={(item) => { setSettle(null); savePhotoUpdateWithUndo(update, showToast, settleEntry, item); }} />}

@@ -299,12 +299,12 @@ function BoxTalk({ db, placeholder, date, idle }) {
   return (<>{t.active ? t.view : idle}{t.input}</>);
 }
 
-/* HOLD TO TALK (R6Talk). The gold button in the tab bar: a tap snaps a photo of what you are eating;
-   holding it listens, shows the words as they come, and on letting go hands them to the box on
-   screen. Slide off the button to cancel. */
+/* HOLD TO TALK (R6Talk). The gold button in the tab bar: a tap opens the smart camera; holding it
+   listens, shows the words as they come, and on letting go hands them to the box on screen. Letting go
+   having said nothing opens the camera too, so a slow press is never a dead one. Slide off to cancel. */
 function SnapTalkButton({ onSnap, onNoBox, buddy }) {
   const [hold, setHold] = useState(null);   // { words, cancel }
-  const timer = useRef(null); const rec = useRef(null); const held = useRef(false); const heldEnd = useRef(0); const words = useRef('');
+  const timer = useRef(null); const rec = useRef(null); const held = useRef(false); const heldEnd = useRef(0); const late = useRef(null); const off = useRef(false); const words = useRef('');
   const stop = (send) => {
     clearTimeout(timer.current);
     try { rec.current && rec.current.stop(); } catch (_) {}
@@ -312,8 +312,11 @@ function SnapTalkButton({ onSnap, onNoBox, buddy }) {
     if (held.current && send && t.trim()) { if (!boxSay(t) && onNoBox) onNoBox(); }
     setHold(null);
   };
-  function down() {
-    held.current = false;
+  useEffect(() => () => { clearTimeout(timer.current); clearTimeout(late.current); }, []);
+  function down(e) {
+    held.current = false; off.current = false; clearTimeout(late.current);
+    // Captured, so letting go anywhere on the screen still ends the hold.
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {}
     const SR = speechCtor(); if (!SR) return;
     timer.current = setTimeout(() => {
       held.current = true;
@@ -321,26 +324,37 @@ function SnapTalkButton({ onSnap, onNoBox, buddy }) {
       rec.current = r; r.lang = 'en-GB'; r.interimResults = true; r.continuous = true;
       r.onresult = (e) => { let s = ''; for (let i = 0; i < e.results.length; i++) s += e.results[i][0].transcript; words.current = s; setHold(h => h ? Object.assign({}, h, { words: s }) : h); };
       r.onerror = () => setHold(h => h ? Object.assign({}, h, { err: true }) : h);
-      setHold({ words: '', cancel: false });
+      setHold({ words: '', cancel: off.current });
       try { r.start(); } catch (_) { setHold(null); }
     }, 350);
   }
   function up() {
-    if (held.current) heldEnd.current = Date.now();
-    stop(!(hold && hold.cancel));
+    const quiet = held.current && !off.current && !words.current.trim();
+    if (held.current && !quiet) heldEnd.current = Date.now();
+    stop(!off.current);
+    // A long press may or may not be followed by a click, so wait for one before opening without it.
+    if (quiet) late.current = setTimeout(onSnap, 350);
+  }
+  // A captured pointer never "leaves", so sliding off is read from where the finger is.
+  function move(e) {
+    const r = e.currentTarget.getBoundingClientRect();
+    const out = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    if (out === off.current) return;
+    off.current = out;
+    setHold(h => h && Object.assign({}, h, { cancel: out }));
   }
   // Snap on click, never on pointerup: on a touch screen the click comes after pointerup and lands on
   // whatever is there by then, so a sheet opened on pointerup was shut by its own backdrop.
-  function tap() {
+  function tap(e) {
+    clearTimeout(late.current);
+    if (e.detail && off.current) return; // slid off before letting go
     if (Date.now() - heldEnd.current < 500) return; // the click that ends a hold
     onSnap();
   }
   return (<>
-    <button aria-label="Snap a photo. Hold to talk" className="ms-fab justify-self-center self-start flex items-center justify-center" style={{ marginTop: -14, touchAction: 'none' }}
+    <button aria-label="Snap food, a label or a barcode. Hold to talk" className="ms-fab justify-self-center self-start flex items-center justify-center" style={{ marginTop: -14, touchAction: 'none' }}
       onPointerDown={down} onPointerUp={up} onPointerCancel={() => stop(false)}
-      onPointerLeave={() => { if (hold) setHold(h => h && Object.assign({}, h, { cancel: true })); }}
-      onPointerEnter={() => { if (hold) setHold(h => h && Object.assign({}, h, { cancel: false })); }}
-      onClick={tap}
+      onPointerMove={move} onClick={tap}
       onContextMenu={(e) => e.preventDefault()}>
       <Icon.cam width="24" height="24" />
     </button>
