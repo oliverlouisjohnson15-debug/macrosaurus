@@ -14256,7 +14256,7 @@ function TodayHud({ et, tot, onDetails, onWhy, closed, onReopen }) {
 /* 44-tab-roots: each macro is its own button that opens that macro in place, under the columns -
    eaten of target, where most of it came from, and one way to log - so the commonest question ("why
    am I low on protein?") needs no sheet. */
-function MacroColumns({ et, tot, entries, onLog, strip }) {
+function MacroColumns({ et, tot, entries, onLog, onBalance, strip }) {
   const [sel, setSel] = useState(null);
   const MAC = [['Protein', tot.protein, et.eff.protein_g, PRO, 'pro', 'protein'], ['Carbs', tot.carbs, et.eff.carbs_g, CARB, 'carb', 'carbs'], ['Fat', tot.fat, et.eff.fat_g, FAT, 'fat', 'fat'], ['Fibre', tot.fiber, E.fiberTarget(et.eff.kcal).min, 'var(--fib)', 'fib', 'fiber']];
   const cur = MAC.find(m => m[4] === sel);
@@ -14288,9 +14288,33 @@ function MacroColumns({ et, tot, entries, onLog, strip }) {
           <span className="text-[13px]" style={{ color: 'var(--muted)', fontWeight: 600 }}>of {Math.round(cur[2])} g {cur[0].toLowerCase()}{cur[4] === 'fib' ? ', a floor to reach, not a limit' : ''}</span>
         </div>
         <div className="text-[13px] mt-1 leading-snug" style={{ color: 'var(--text)' }}>{top ? 'Most from ' + top.name + ', ' + Math.round(top.g) + ' g.' : 'Nothing logged with ' + cur[0].toLowerCase() + ' yet today.'}</div>
-        {onLog && <button type="button" onClick={onLog} className="hit text-[13px] mt-0.5" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Log food</button>}
+        <div className="flex gap-5">
+          {onLog && <button type="button" onClick={onLog} className="hit text-[13px] mt-0.5" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Log food</button>}
+          {onBalance && (cur[4] === 'carb' || cur[4] === 'fat') && <button type="button" onClick={onBalance} className="hit text-[13px] mt-0.5" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Swap carbs and fat</button>}
+        </div>
       </div></div>}
   </div>);
+}
+/* Swap a day's calories between carbs and fat; protein and the calorie total stay put. One control,
+   used by Today's detail sheet and by the balance sheet that Today's strip and the Food log open. */
+function BalanceSlider({ override, setShift, remCarbs, remFat, word = 'left' }) {
+  return (
+    <div className="py-3">
+      <div className="flex justify-between text-[11px] mb-1" style={{ color: 'var(--muted)' }}><span>More carbs</span><span>More fat</span></div>
+      <input type="range" min="-400" max="400" step="10" value={override.shiftKcal} onChange={e => setShift(+e.target.value)} className="w-full accent-[#4A9EEB]" aria-label="Shift the day's calories between carbs and fat" />
+      <div className="flex justify-between items-center mt-3">
+        <div className="leading-tight"><div className="text-[16px] font-bold tnum" style={{ color: CARB_T }}>{remCarbs}g</div><div className="pf text-[11px] uppercase" style={{ color: 'var(--muted)' }}>carbs {word}</div></div>
+        {override.shiftKcal ? <TextBtn onClick={() => setShift(0)}>Reset</TextBtn> : <span className="pf text-[11px] uppercase" style={{ color: 'var(--muted)' }}>Balanced</span>}
+        <div className="text-right leading-tight"><div className="text-[16px] font-bold tnum" style={{ color: FAT_T }}>{remFat}g</div><div className="pf text-[11px] uppercase" style={{ color: 'var(--muted)' }}>fat {word}</div></div>
+      </div>
+    </div>
+  );
+}
+function BalanceSheet({ dayLabel, onClose, ...rest }) {
+  return (<Sheet title="Swap carbs and fat" onClose={onClose}>
+    <div className="text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{dayLabel} only. Calories and protein stay the same.</div>
+    <BalanceSlider {...rest} />
+  </Sheet>);
 }
 /* Everything the plan card used to carry under the macros, in one sheet (Today's "Details ›"). */
 function TodayDetailSheet({ db, et, tot, mode, isPremium, override, setShift, remCarbs, remFat, onCarry, onClose }) {
@@ -14309,15 +14333,7 @@ function TodayDetailSheet({ db, et, tot, mode, isPremium, override, setShift, re
         {drinks.length > 0 && <div className="text-[12px] leading-snug" style={{ color: 'var(--muted)' }}>Includes {dk} kcal of drinks, split across carbs and fat.</div>}
       </div>
       <Section title="Balance carbs & fat" className="!mb-0">
-        <div className="py-3">
-          <div className="flex justify-between text-[11px] mb-1" style={{ color: 'var(--muted)' }}><span>More carbs</span><span>More fat</span></div>
-          <input type="range" min="-400" max="400" step="10" value={override.shiftKcal} onChange={e => setShift(+e.target.value)} className="w-full accent-[#4A9EEB]" aria-label="Shift today's leftover calories between carbs and fat" />
-          <div className="flex justify-between items-center mt-3">
-            <div className="leading-tight"><div className="text-[16px] font-bold tnum" style={{ color: CARB_T }}>{remCarbs}g</div><div className="pf text-[11px] uppercase" style={{ color: 'var(--muted)' }}>carbs left</div></div>
-            {override.shiftKcal ? <TextBtn onClick={() => setShift(0)}>Reset</TextBtn> : <span className="pf text-[11px] uppercase" style={{ color: 'var(--muted)' }}>Balanced</span>}
-            <div className="text-right leading-tight"><div className="text-[16px] font-bold tnum" style={{ color: FAT_T }}>{remFat}g</div><div className="pf text-[11px] uppercase" style={{ color: 'var(--muted)' }}>fat left</div></div>
-          </div>
-        </div>
+        <BalanceSlider override={override} setShift={setShift} remCarbs={remCarbs} remFat={remFat} />
       </Section>
       {(et.cyc !== 0 || et.carry !== 0) && <Row title="Where today's target comes from" sub={'Base ' + et.base.kcal + ' kcal, adjusted to ' + et.eff.kcal} onClick={onCarry} />}
     </Sheet>
@@ -14917,6 +14933,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
   const [showCarry, setShowCarry] = useState(false);
   const [readyOpen, setReadyOpen] = useState(false); // the buddy's full morning-read sheet, opened from the habitat
   const [recapOpen, setRecapOpen] = useState(false); // the buddy's weekly-recap sheet, opened from the habitat
+  const [balanceOpen, setBalanceOpen] = useState(false); // Swap carbs and fat, from the macro strip
   const [detailOpen, setDetailOpen] = useState(false); // Today's numbers: fibre, balance (35-reset)
   const [recoveryOpen, setRecoveryOpen] = useState(false); // the Recovery row's sheet
   const today = Store.todayISO();
@@ -15377,7 +15394,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
               away={false} dueCheckin={due && !msgChecksIn}
               hud={<TodayHud et={et} tot={tot} onDetails={() => setDetailOpen(true)} onWhy={() => setShowCarry(true)}
                 closed={dayClosed(db, today)} onReopen={() => { update(d => { d.day_closed = Object.assign({}, d.day_closed || {}, { [today]: false }); }); showToast && showToast('Today is open again. It counts once it is over.'); }} />}
-              strip={<MacroColumns strip et={et} tot={tot} entries={entriesOn(db, Store.todayISO())} onLog={() => onQuickAdd(false)} />}
+              strip={<MacroColumns strip et={et} tot={tot} entries={entriesOn(db, Store.todayISO())} onLog={() => onQuickAdd(false)} onBalance={() => setBalanceOpen(true)} />}
               onTalk={onTalk} onSnap={() => onQuickAdd({ scan: true })} />
             {/* ONE THING ASKING. The first of these that applies is the only one drawn, as a row. The
                 quieter ones wait while the buddy is already asking something of its own. */}
@@ -15423,6 +15440,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
         const order = todayOrder.filter(k => k !== 'plan');
         return order.map(k => BLOCKS[k] ? <div key={k} data-block={k}>{BLOCKS[k]}</div> : null);
       })()}
+      {balanceOpen && <BalanceSheet dayLabel="Today" override={override} setShift={setShift} remCarbs={remCarbs} remFat={remFat} onClose={() => setBalanceOpen(false)} />}
       {detailOpen && <TodayDetailSheet db={db} et={et} tot={tot} mode={mode} isPremium={isPremium} override={override} setShift={setShift} remCarbs={remCarbs} remFat={remFat}
         onCarry={() => { setDetailOpen(false); setShowCarry(true); }} onClose={() => setDetailOpen(false)} />}
       {recoveryOpen && <Sheet title="Recovery" onClose={() => setRecoveryOpen(false)} wide><StepsSleepCard db={db} update={update} onOpenPlay={onOpenPlay} onCheckIn={onCheckIn} /></Sheet>}
@@ -15604,6 +15622,7 @@ function FoodLog({ db, update, openLog, showToast, onSwitch, onTalk }) {
   const day = entriesOn(db, date); const et = weekForecastTargets(db, [date])[date]; const tot = sumMacros(day);
   const override = (db.day_overrides || {})[date] || { shiftKcal: 0 };
   const setShift = (v) => update(d => { d.day_overrides = Object.assign({}, d.day_overrides || {}, { [date]: { shiftKcal: v } }); });
+  const [balanceOpen, setBalanceOpen] = useState(false);
   const remCarbs = et ? Math.max(0, Math.round(et.eff.carbs_g - tot.carbs)) : 0;
   const remFat = et ? Math.max(0, Math.round(et.eff.fat_g - tot.fat)) : 0;
   const toast = (m, a, fn) => showToast && showToast(m, a, fn);
@@ -15998,6 +16017,9 @@ function FoodLog({ db, update, openLog, showToast, onSwitch, onTalk }) {
               </div>;
             })}
           </div>
+          <button type="button" onClick={() => setBalanceOpen(true)} className="hit text-[13px]" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Swap carbs and fat{override.shiftKcal ? ' · ' + Math.abs(override.shiftKcal) + ' kcal to ' + (override.shiftKcal > 0 ? 'fat' : 'carbs') : ''}</button>
+          {balanceOpen && <BalanceSheet dayLabel={date === today ? 'Today' : new Date(date + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
+            word={word} override={override} setShift={setShift} remCarbs={remCarbs} remFat={remFat} onClose={() => setBalanceOpen(false)} />}
         </div>;
       })()}
 
