@@ -841,6 +841,9 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
   const [changing, setChanging] = useState(false);
   const [moving, setMoving] = useState(false);
   const [allWeeks, setAllWeeks] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);     // the whole block as a map, instead of one week by name
+  const [weekAt, setWeekAt] = useState(null);        // the week the list is showing, when it isn't this one
+  const [listLifts, setListLifts] = useState(false); // every lift of the session in the card, by name
   const plans = useMemo(() => (block && prog ? Array.from({ length: block.weeks || 1 }, (_, i) => weekPlan(block, i + 1, t.logs)) : []), [block, t.logs, today]);
   const rows = plans.reduce((a, w) => a.concat(w), []);
   const hero = (pick && rows.filter(x => x.session.id === pick)[0]) || next || null;
@@ -879,14 +882,14 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
     const cols = logCols(hero.log, before);
     return ids.filter(k => by[k].some(s => s.done || !s.optional)).map((k, i) => {
       const ex = by[k][0].exerciseId, did = by[k].filter(s => s.done);
-      return { key: k, name: (Training.byId(ex, t.custom) || {}).name || ex, sets: cols[i] || [],
+      return { key: k, name: (Training.byId(ex, t.custom) || {}).name || ex, word: liftWord(ex, t.custom), sets: cols[i] || [],
         detail: did.length ? setsSummary(did, kg => machineStr(kg, Training.loadSpecFor(ex, { gym: homeGym, custom: t.custom, prefs: t.prefs }), units)) : 'Not done' };
     });
   })() : items.map((it, i) => {
     const last = (() => { const h = Training.exerciseHistory(t.logs, it.exerciseId); return h.length ? h[h.length - 1] : null; })();
     const spec = Training.loadSpecFor(it.exerciseId, { gym: homeGym, custom: t.custom, prefs: t.prefs });
     const mate = it.supersetGroup && items[i + 1] && items[i + 1].supersetGroup === it.supersetGroup;
-    return { key: it.id || i, name: nameLine(it), join: !!mate, joined: !!it.supersetGroup,
+    return { key: it.id || i, name: nameLine(it), word: liftWord(it.exerciseId, t.custom), join: !!mate, joined: !!it.supersetGroup,
       sets: Array.from({ length: it.target.sets || 1 }, () => 'todo').concat(Array.from({ length: +it.target.setsOptional || 0 }, () => 'opt')),
       detail: Training.setsLabel(it.target) + ' × ' + Training.repLabel(it.target).replace('-', '–') + (last && +last.topWeight > 0 ? ' · ' + machineStr(last.topWeight, spec, units) : '') };
   });
@@ -897,7 +900,8 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
   const heroLate = !!(hero && !hero.log && heroWeek === prog.week && hero.session.dayOfWeek < todayDow);
   const heroDay = !hero ? '' : heroWeek === prog.week && hero.session.dayOfWeek === todayDow ? 'Today'
     : (WEEKDAYS_FULL[hero.session.dayOfWeek] || 'No day set') + (heroWeek !== prog.week ? ', week ' + heroWeek : '');
-  const open = (x) => { setPick(x.session.id); setLiftAt(0); try { window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' }); } catch (_) {} };
+  const listWeek = !block || !prog ? 1 : Math.min(plans.length || 1, Math.max(1, weekAt || (hero ? heroWeek : prog.week)));
+  const open = (x) => { setWeekAt(null); setPick(x.session.id); setLiftAt(0); try { window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' }); } catch (_) {} };
 
   // The programme's own gap, offered once: what nothing in the week trains directly.
   const addKey = block && !blockDone && block.sourceRef && block.sourceRef.kind === 'programme' && !block.sourceRef.additions ? block.sourceRef.name : null;
@@ -961,7 +965,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
           <Card hero className="mb-6">
             <div className="p-3.5">
               <div className="text-[13px]" style={{ color: 'var(--muted)' }}>
-                {heroLive ? <b style={{ color: 'var(--link)', fontWeight: 600 }}>In progress</b> : heroDone ? 'Done ' + relativeDay(hero.log.dateISO, today).toLowerCase() : isNext ? <><b style={{ color: 'var(--link)', fontWeight: 600 }}>Next</b> · {heroLate ? 'was ' : ''}{heroDay}</> : heroDay}
+                {heroLive ? <b style={{ color: 'var(--link)', fontWeight: 600 }}>In progress</b> : heroDone ? 'Done ' + relativeDay(hero.log.dateISO, today).toLowerCase() : isNext ? <><b style={{ color: 'var(--link)', fontWeight: 600 }}>Up next</b> · {heroLate ? 'planned for ' : ''}{heroDay}</> : heroDay}
               </div>
               <div className="flex items-baseline justify-between gap-3">
                 <button onClick={() => onOpen(hero.session, block)} className="text-left text-[26px] min-w-0" style={{ fontWeight: 700, lineHeight: 1.2, letterSpacing: '-0.01em', minHeight: 44 }} aria-label={'Open ' + short(hero.session)}>{short(hero.session)}</button>
@@ -971,14 +975,20 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
               </div>
               {heroCols.length > 0 && <>
                 <div className="mt-2"><SetStack area={Math.min(80, Math.max(2, ...heroCols.map(c => c.sets.length)) * 18)} cols={heroCols.map((c, i) => Object.assign({}, c, { on: i === at }))} onPick={setLiftAt} tone={heroDone ? null : 'today'} /></div>
-                <div className="flex items-baseline justify-between gap-3 mt-3" style={{ minHeight: 21 }} aria-live="polite">
-                  <span className="text-[15px] truncate" style={{ fontWeight: 600 }}>{heroCols[at].name}</span>
+                {!listLifts && <div className="flex items-baseline justify-between gap-3 mt-3" style={{ minHeight: 21 }} aria-live="polite">
+                  <span className="text-[15px] truncate" style={{ fontWeight: 600 }}>{at + 1}. {heroCols[at].name}</span>
                   <span className={'text-[13px] tnum ' + (heroCols[at].detail.length > 26 ? 'text-right' : 'whitespace-nowrap')} style={{ color: 'var(--muted)' }}>{heroCols[at].detail}</span>
-                </div>
+                </div>}
+                {listLifts && <ol className="mt-2">{heroCols.map((c, i) => (
+                  <li key={c.key || i} className="flex items-baseline justify-between gap-3 py-1.5" style={{ borderTop: i ? '1px solid var(--hairline)' : 'none' }}>
+                    <span className="text-[15px] min-w-0" style={{ fontWeight: 600 }}>{i + 1}. {c.name}</span>
+                    <span className="text-[13px] tnum text-right" style={{ color: 'var(--muted)', maxWidth: '50%' }}>{c.detail}</span>
+                  </li>))}</ol>}
+                {heroCols.length > 1 && <button type="button" className="tl-link" style={{ paddingLeft: 0 }} aria-expanded={listLifts} onClick={() => setListLifts(!listLifts)}>{listLifts ? 'Hide the list' : 'See all ' + heroCols.length + ' lifts'}</button>}
               </>}
               {coachInCard && isNext && <div className="ms-coach-in"><CoachNote db={db} text={coach.text} items={coach.items} /></div>}
               {heroDone && <p className="text-[13px] mt-2" style={{ color: heroUps ? 'var(--good-ink)' : 'var(--muted)' }}>{heroUps ? heroUps + (heroUps === 1 ? ' lift' : ' lifts') + ' beat the time before' : 'Level with the time before'}</p>}
-              <div className="flex gap-2.5 mt-3">
+              <div className="flex gap-2.5 mt-1">
                 {heroDone ? (
                   <Btn kind="ghost" className="flex-1" style={{ minHeight: 52 }} onClick={() => go('player', { logId: hero.log.id, sessionId: hero.session.id, blockId: block.id, from: 'home' })}>See or fix every set</Btn>
                 ) : (
@@ -1005,9 +1015,34 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
             this week holds and what went up are one picture instead of a meter, a strip and a count. */}
         <section className="mb-5" aria-label={'Week ' + prog.week + ' of ' + block.weeks}>
           <div className="flex items-baseline justify-between gap-3 mb-1.5">
-            <h2 className="text-[15px]" style={{ fontWeight: 700 }}>Week {prog.week} of {block.weeks}</h2>
-            <span className="text-[13px]" style={{ color: 'var(--muted)' }}>{thisWeek.length - thisWeek.filter(x => x.log && !x.live).length ? (n => n + (n === 1 ? ' session' : ' sessions') + ' left this week')(thisWeek.length - thisWeek.filter(x => x.log && !x.live).length) : 'This week is done'}</span>
+            <h2 className="text-[17px]" style={{ fontWeight: 700 }}>{mapOpen ? 'All ' + block.weeks + ' weeks' : listWeek === prog.week ? 'This week' : listWeek === prog.week + 1 ? 'Next week' : 'Week ' + listWeek}</h2>
+            <span className="text-[13px]" style={{ color: 'var(--muted)' }}>{listWeek !== prog.week && !mapOpen ? plans[listWeek - 1].length + ' sessions' : thisWeek.length - thisWeek.filter(x => x.log && !x.live).length ? (thisWeek.length - thisWeek.filter(x => x.log && !x.live).length) + ' of ' + thisWeek.length + ' sessions left' : 'This week is done'}</span>
           </div>
+          {!mapOpen && (<>
+            {plans[listWeek - 1].filter(x => x.session.dayOfWeek != null).map(x => {
+              const s = x.session, on = !!(hero && s.id === hero.session.id), nxt = !!(next && s.id === next.session.id);
+              const cols = x.log ? logCols(x.log, before) : planCols(Training.sessionItems(s), nxt ? 'next' : 'todo');
+              const day = listWeek === prog.week && s.dayOfWeek === todayDow ? 'Today' : WEEKDAYS_FULL[s.dayOfWeek];
+              const state = x.live ? 'In progress' : x.log ? 'Done' : nxt ? 'Up next' : '';
+              const n = cols.reduce((a, c) => a + c.length, 0), did = cols.reduce((a, c) => a + c.filter(v => v === 'done' || v === 'up').length, 0);
+              return (
+                <button key={s.id} type="button" className="tl-sess" aria-pressed={on} onClick={() => open(x)}
+                  aria-label={short(s) + ', ' + WEEKDAYS_FULL[s.dayOfWeek] + (listWeek !== prog.week ? ', week ' + listWeek : '') + (state ? ', ' + state.toLowerCase() : '')}>
+                  <SessionGlyph cols={cols} w={48} />
+                  <span className="min-w-0 flex-1"><span className="block text-[16px] truncate" style={{ fontWeight: 600 }}>{short(s)}</span>
+                    <span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{day} · {x.log && did < n ? did + ' of ' + n : n} sets</span></span>
+                  {state && <span className="text-[13px] shrink-0" style={{ fontWeight: 600, color: x.log && !x.live ? 'var(--good-ink)' : 'var(--link)' }}>{state}</span>}
+                  <Icon.chevron width="16" style={{ color: 'var(--muted)', flexShrink: 0 }} />
+                </button>
+              );
+            })}
+            <div className="tl-weeks">
+              <button type="button" disabled={listWeek <= 1} onClick={() => setWeekAt(listWeek - 1)} aria-label="The week before"><Icon.chevron width="16" style={{ transform: 'scaleX(-1)' }} />Week {Math.max(1, listWeek - 1)}</button>
+              <span aria-live="polite">Week {listWeek} of {block.weeks}</span>
+              <button type="button" disabled={listWeek >= block.weeks} onClick={() => setWeekAt(listWeek + 1)} aria-label="The week after">Week {Math.min(block.weeks, listWeek + 1)}<Icon.chevron width="16" /></button>
+            </div>
+          </>)}
+          {mapOpen && (<>
           <div className="tl-map text-[12px] text-center" style={{ color: 'var(--muted)' }} aria-hidden="true">
             <span />{WEEK_LETTERS.map((l, i) => <span key={i} style={i === todayDow ? { color: 'var(--text)', fontWeight: 700 } : null}>{l}</span>)}
           </div>
@@ -1036,12 +1071,15 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
             </div>
           ))}
           {zone.ghostNode}
-          <div className="flex flex-wrap items-center gap-x-4 text-[12px] mt-1.5" style={{ color: 'var(--muted)', paddingLeft: 22 }}>
+          <p className="text-[13px] mt-1.5" style={{ color: 'var(--muted)' }}>Tap a day to see it. Hold and drag to move it.</p>
+          </>)}
+          {(mapOpen || plans[listWeek - 1].some(x => x.log)) && <div className="flex flex-wrap items-center gap-x-4 text-[12px] mt-1.5" style={{ color: 'var(--muted)' }}>
             {[['--set-done', 'Set done'], ['--set-up', 'Beat last time'], ['--set-todo', 'To come']].map(([c, l]) => (
               <span key={l} className="flex items-center gap-1.5"><i aria-hidden="true" style={{ width: 9, height: 9, background: 'var(' + c + ')' }} />{l}</span>
             ))}
-            {total > 4 && <button type="button" className="tl-link ml-auto" style={{ padding: 0, fontSize: 13 }} onClick={() => setAllWeeks(!allWeeks)}>{allWeeks ? 'Fewer weeks' : 'All ' + total + ' weeks'}</button>}
-          </div>
+             {mapOpen && total > 4 && <button type="button" className="tl-link ml-auto" style={{ padding: 0, fontSize: 13 }} onClick={() => setAllWeeks(!allWeeks)}>{allWeeks ? 'Fewer weeks' : 'All ' + total + ' weeks'}</button>}
+          </div>}
+          <button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => { setMapOpen(!mapOpen); setWeekAt(null); }}>{mapOpen ? 'See one week at a time' : 'See all ' + total + ' weeks'}</button>
           {lost.map(x => (
             <button key={x.session.id} type="button" className="tl-opt" onClick={() => open(x)}><span className="text-[15px]" style={{ fontWeight: 600 }}>{short(x.session)}</span><span className="text-[13px]" style={{ color: 'var(--muted)' }}> · no day set</span></button>
           ))}
@@ -1105,7 +1143,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
       {/* The three ways off this page. Everything about the running programme (its days, kit, coverage,
           saved ones, settings) is behind Programmes, which is where somebody looks for it. */}
       <nav className="tl-ways" aria-label="More in Train">
-        <button type="button" onClick={() => go('progress')}>Lifts</button>
+        <button type="button" onClick={() => go('progress')}>History</button>
         {block && !blockDone ? <button type="button" onClick={() => go('programmes', { from: 'home' })}>Programmes</button> : <button type="button" onClick={() => go('block')}>My training</button>}
         {onFreeform && <button type="button" onClick={onFreeform}>Empty session</button>}
       </nav>

@@ -1176,7 +1176,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   const cols = items.map((it, i) => {
     const rows = it.sets.map((s, si) => ({ s, si })).filter(x => (x.s.type || 'work') !== 'warmup');
     const mateAfter = !!it.superset && !!items[i + 1] && items[i + 1].superset === it.superset;
-    return { key: it._k, name: titleOf(it), sets: rows.map(x => setState(x.s)), on: i === focus,
+    return { key: it._k, name: titleOf(it), word: liftWord(it.exerciseId, t.custom), sets: rows.map(x => setState(x.s)), on: i === focus,
       now: i === focus && si0 >= 0 ? rows.findIndex(x => x.si === si0) : -1, join: mateAfter, joined: !!it.superset };
   });
 
@@ -1187,7 +1187,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   const barLine = row0 && t.prefs.plateCalc !== false && exNow && Training.usesBar(exNow) && kgNow > 0 && specNowOf.unit !== 'pin' ? plateBarLine(kgNow, units) : null;
   const firstSentence = (s) => { const c = String(s || '').split(/(?<=[.!?])\s/)[0]; return c.length > 110 ? c.slice(0, 107).replace(/\s+\S*$/, '') + '…' : c; };
   const freshLift = !!row0 && !work0.some(s => s.done);
-  const effort = leave0 == null ? null : leave0 > 0 ? 'leave ' + leave0 : 'all out';
+  const effort = leave0 == null ? null : leave0 > 0 ? 'leave ' + leave0 + ' in the tank' : 'to failure';
 
   /* THE STRIP. One thing at a time, most urgent first, so there is never a column of notices to read
      past: the rest you are in, a question about today, a question about this lift, what to know before
@@ -1294,7 +1294,6 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       head = sel0 && row0.done ? 'Put the weight right, then tap the reps.' : partner ? 'Paired with ' + titleOf(partner) + '.' : 'Ready when you are.';
     }
     if (barLine) rows.push(barLine.charAt(0).toUpperCase() + barLine.slice(1));
-    if (last0 && rows.length < 2) rows.push('Last time ' + say(lastKg, it0.exerciseId) + ' × ' + last0.reps);
     if (!head && !rows.length) head = 'Pick a weight you know you can do.';
     return (
       <div className="flex items-center gap-3">
@@ -1313,17 +1312,20 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     : needsWeight ? 'Set the weight first'
     : loggedRow && loggedRow.done && rest ? (loggedRow.pr ? 'New best · ' : 'Logged ') + num(loggedRow.weightKg, logged.exerciseId) + ' × ' + loggedRow.reps
     : 'Tap the reps you got';
+  // What the colours on the pad mean, said where they are.
+  const padHint = needsWeight ? null : sel0 && row0 && row0.done ? 'Gold is what you logged' : gold ? (kgNow > (lastKg || 0) + 0.01 && lastKg > 0 ? 'Gold is as good as last time' : 'Gold matches last time') : 'Outlined is what the plan asks';
   const gone = it0 && items[focus];
 
   return (
     <div className="tl fade-in">
       <div className="tl-head">
-        <button type="button" onClick={onExit} aria-label={past ? 'Back. Changes are saved' : 'Back to Train. The session keeps running'}><Icon.arrow_left width="24" /></button>
+        <button type="button" onClick={onExit} aria-label={past ? 'Back. Changes are saved' : 'Back to Train. The session keeps running'}><Icon.arrow_left width="24" /><span>Train</span></button>
         <button type="button" onClick={() => setListOpen(true)} disabled={!items.length} aria-label={'Every lift in this session. ' + doneSets + ' of ' + totalSets + ' sets done'}
           className="flex-1 min-w-0 text-[13px]" style={{ color: 'var(--muted)' }}>
-          <span className="truncate">{past ? 'Editing ' + relativeDay(dateISO, today).toLowerCase() : name} · <span className="tnum">{doneSets} of {totalSets}</span> sets</span>
+          <span className="block truncate text-[15px]" style={{ color: 'var(--text)', fontWeight: 600, lineHeight: '18px' }}>{past ? 'Editing ' + relativeDay(dateISO, today).toLowerCase() : name}</span>
+          <span className="block tnum" style={{ lineHeight: '16px' }}>{doneSets} of {totalSets} sets done</span>
         </button>
-        <button type="button" onClick={() => setMenuOpen(it0 ? focus : 'session')} aria-label="Options for this lift and the session"><Icon.more width="24" /></button>
+        <button type="button" onClick={() => setMenuOpen(it0 ? focus : 'session')} aria-label="Options for this lift and the session"><span>Options</span></button>
       </div>
 
       {items.length === 0 && (
@@ -1340,16 +1342,17 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
         <>
           <SetStack cols={cols} onPick={goTo} area={room} />
           <div style={{ marginTop: 'var(--tl-gap)' }}>
+            <div className="tl-where"><span>Lift {focus + 1} of {items.length}</span><button type="button" className="hit" onClick={() => setListOpen(true)}>See all lifts</button></div>
             <h1 className="tl-name">{titleOf(it0)}</h1>
             {askKit ? <div className="tl-aim">Pick your kit first</div> : (
               <button type="button" className="tl-aim hit" disabled={!tgt0} onClick={() => openTarget(focus)}
                 aria-label={'Change sets and reps, now ' + work0.length + ' sets of ' + (tgt0 ? Training.repLabel(tgt0).replace('-', ' to ') : '') + ' reps'}>
                 {liftDone && !row0 ? (work0.length > 1 ? 'All ' + work0.length + ' sets' : 'One set') + ' logged'
                   : typeName && typeName.v !== 'work' ? <><b>{typeName.full}</b>{row0.targetReps && row0.type === 'warmup' ? ' · ' + row0.targetReps + ' reps' : ''}</>
-                  : <>{row0 && row0.optional ? 'Optional set ' + nth : 'Set ' + nth + ' of ' + work0.length} · {tgt0 ? Training.repLabel(tgt0).replace('-', '–') : lo + '–' + hi} reps{exNow && exNow.unilateral ? ' each side' : ''}{effort && <> · <b>{effort}</b></>}</>}
+                  : <>{row0 && row0.optional ? 'Optional set ' + nth : 'Set ' + nth + ' of ' + work0.length} · aim for {tgt0 ? Training.repLabel(tgt0).replace('-', '–') : lo + '–' + hi} reps{exNow && exNow.unilateral ? ' each side' : ''}{effort && <>, <b>{effort}</b></>}</>}
               </button>
             )}
-            {under && <div className="text-[13px]" style={{ color: 'var(--muted)' }}>{under}</div>}
+            {under && <div className="tl-under text-[13px]" style={{ color: 'var(--muted)' }}>{under}</div>}
           </div>
 
           {!askKit && (
@@ -1358,7 +1361,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
                 const st = setState(s), wn = it0.sets.slice(0, si + 1).filter(x => (x.type || 'work') !== 'warmup').length;
                 const warm = s.type === 'warmup';
                 const lt = s.lastTime && +s.lastTime.reps > 0 ? s.lastTime : null;
-                const top = s.done ? (s.pr ? 'New best' : warm ? 'Warm-up' : 'Set ' + wn) : warm ? 'Warm-up' : s.optional ? 'Optional' : lt ? 'Last time' : 'Set ' + wn;
+                const top = s.done ? (s.pr ? 'New best' : warm ? 'Warm-up' : 'Set ' + wn) : warm ? 'Warm-up' : s.optional ? 'Optional' : 'Set ' + wn;
                 const val = s.done ? num(s.weightKg, it0.exerciseId) + ' × ' + (s.reps == null ? '–' : s.reps)
                   : warm ? num(s.weightKg, it0.exerciseId) + ' × ' + (s.targetReps || '') : lt ? num(lt.weightKg, it0.exerciseId) + ' × ' + lt.reps : tgt0 ? Training.repLabel(tgt0).replace('-', '–') : '–';
                 return (
@@ -1366,7 +1369,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
                     onClick={() => { setShift(0); setSel(si === si0 && sel0 ? null : { k: it0._k, si }); }}
                     aria-label={'Set ' + (si + 1) + (s.done ? ', ' + val + '. Change it' : lt ? ', last time ' + val : '')}>
                     <small>{top}</small>
-                    <span style={s.done ? { color: st === 'up' ? 'var(--good-ink)' : 'var(--text)', fontWeight: 700 } : null}>{val}</span>
+                    <span style={s.done ? { color: st === 'up' ? 'var(--good-ink)' : 'var(--text)', fontWeight: 700 } : lt && !warm ? { fontSize: 13 } : null}>{!s.done && lt && !warm ? 'last ' : ''}{val}</span>
                   </button>
                 );
               })}
@@ -1403,12 +1406,23 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
           )}
           {strip && <div className="tl-strip" style={rest ? { background: 'var(--sunk)' } : null}>{strip}</div>}
 
+          {/* The way through the session, by name. Both sides stay put, so it is learned once. */}
+          {(row0 || askKit) && items.length > 1 && (
+            <nav className="tl-nav" aria-label="Lifts either side of this one">
+              <button type="button" disabled={focus === 0} onClick={() => goTo(focus - 1)} aria-label={focus > 0 ? 'Previous lift: ' + titleOf(items[focus - 1]) : 'This is the first lift'}><Icon.chevron width="16" style={{ transform: 'scaleX(-1)' }} /><span>Previous</span></button>
+              {items[focus + 1] ? (
+                <button type="button" className="next" onClick={() => goTo(focus + 1)} aria-label={'Next lift: ' + titleOf(items[focus + 1])}>
+                  <span className="min-w-0"><small>Next lift</small><span className="block truncate">{titleOf(items[focus + 1])}</span></span><Icon.chevron width="16" /></button>
+              ) : <span className="next last">This is the last lift</span>}
+            </nav>
+          )}
+
           {!askKit && (
             <div className="tl-foot">
               {row0 ? (
                 <>
                   <div className="tl-padhead">
-                    <span className="text-[15px] truncate" style={{ fontWeight: 700, color: loggedRow && loggedRow.pr && rest && !sel0 ? 'var(--good-ink)' : undefined }} aria-live="polite">{padTitle}</span>
+                    <span className="text-[15px] truncate" style={{ fontWeight: 700, color: loggedRow && loggedRow.pr && rest && !sel0 ? 'var(--good-ink)' : undefined }} aria-live="polite">{padTitle}{padHint && <small>{padHint}</small>}</span>
                     <div className="flex items-center shrink-0">
                       {needsWeight ? <button type="button" className="tl-link" style={{ paddingRight: 0 }} onClick={() => setNoWeight(m => Object.assign({}, m, { [it0._k]: true }))}>No weight used</button> : (
                         <>
@@ -1416,8 +1430,8 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
                           {sel0 && !row0.done && <button type="button" className="tl-link" onClick={() => setSel(null)}>Cancel</button>}
                           {!sel0 && row0.optional && nextIi >= 0 && <button type="button" className="tl-link" onClick={() => goTo(nextIi)}>Skip it</button>}
                           {undo && !sel0 && !row0.optional && <button type="button" className="tl-link" onClick={undoLog} aria-label="Undo the last set">Undo</button>}
-                          <button type="button" className="tl-link quiet" disabled={from <= 1} style={from <= 1 ? { opacity: 0.4 } : null} onClick={() => setShift(s => s - Math.min(jump, from - 1))} aria-label="Fewer: show lower reps">Fewer</button>
-                          <button type="button" className="tl-link quiet" style={{ paddingRight: 0 }} onClick={() => setShift(s => s + jump)} aria-label="More: show higher reps">More</button>
+                          <button type="button" className="tl-link quiet" disabled={from <= 1} style={from <= 1 ? { opacity: 0.4 } : null} onClick={() => setShift(s => s - Math.min(jump, from - 1))} aria-label="Fewer: show lower reps">{from > 2 ? '1–' + (from - 1) : '1'}</button>
+                          <button type="button" className="tl-link quiet" style={{ paddingRight: 0 }} onClick={() => setShift(s => s + jump)} aria-label="More: show higher reps">{from + 10}+</button>
                         </>
                       )}
                     </div>
@@ -1445,7 +1459,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
         <Sheet title={name} onClose={() => setListOpen(false)}>
           <OptionRows onClose={() => setListOpen(false)} rows={items.map((it, i) => {
             const w = it.sets.filter(isWorkRow), d = w.filter(s => s.done);
-            return { label: titleOf(it), on: i === focus, onClick: () => goTo(i),
+            return { label: (i + 1) + '. ' + titleOf(it), on: i === focus, mark: i === focus ? 'You are here' : w.length && d.length === w.length ? 'Done' : d.length ? 'Started' : null, onClick: () => goTo(i),
               sub: d.length ? (d.length < w.length ? d.length + ' of ' + w.length + ' sets · ' : '') + setsSummary(d, kg => wStr(kg, it.exerciseId))
                 : Training.setsLabel({ sets: w.length, setsOptional: it.sets.filter(x => x.optional && !x.done).length }) + ' × ' + (it.target ? Training.repLabel(it.target).replace('-', '–') : '–') + (it.superset ? ' · paired' : '') };
           }).concat({ label: 'Add a lift', sub: 'Something that is not in the plan', onClick: () => setPicking(true) })} />

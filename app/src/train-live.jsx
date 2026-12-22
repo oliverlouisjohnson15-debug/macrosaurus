@@ -20,11 +20,22 @@ function setState(s) {
 }
 const SET_FILL = { done: 'var(--set-done)', up: 'var(--set-up)', todo: 'transparent', opt: 'transparent', now: 'var(--card)' };
 
+// One word for what a lift trains, short enough to stand under its column.
+const MUSCLE_WORD = { ch: 'Chest', fd: 'Delts', sd: 'Delts', rd: 'Delts', lt: 'Lats', ub: 'Back', lb: 'Back', bi: 'Biceps', tr: 'Triceps',
+  fa: 'Grip', ab: 'Abs', ob: 'Abs', qu: 'Quads', ha: 'Hams', gl: 'Glutes', ad: 'Thighs', ca: 'Calves' };
+function liftWord(exId, custom) {
+  const ex = Training.byId(exId, custom);
+  return (ex && MUSCLE_WORD[(ex.primary || [])[0]]) || '';
+}
+
 /* One column per lift. `cols` is [{ key, name, sets: [state], on, now, join }]: `now` is the set you
    are about to do, `join` draws the bar under two paired lifts through to its partner. The height is
    fixed, so a lift with six sets gets thinner blocks rather than a taller session. */
 function SetStack({ cols, onPick, tone, block, area, still }) {
   const room = area || 80;
+  // A column says what it trains where a word fits, and its place in the session where one doesn't.
+  const wide = ((typeof window !== 'undefined' && window.innerWidth) || 390) - 40 >= cols.length * 43;
+  const words = wide && cols.every(c => c.word);
   return (
     <div className="tl-stack" role={onPick ? 'group' : undefined} aria-label={onPick ? 'Lifts in this session' : undefined} style={{ '--tl-area': room + 'px' }}>
       {cols.map((c, i) => {
@@ -40,6 +51,7 @@ function SetStack({ cols, onPick, tone, block, area, still }) {
                 borderColor: now ? 'var(--text)' : solid ? fill : tone === 'today' ? 'var(--text)' : 'var(--set-line)',
                 borderStyle: st === 'opt' && !now ? 'dashed' : 'solid' }} />;
             })}
+            {!still && <small style={c.on ? { color: 'var(--text)', fontWeight: 700 } : null}>{words ? c.word : i + 1}</small>}
             {!still && <b className={c.join ? 'join' : ''} style={{ background: c.on ? 'var(--text)' : c.join || c.joined ? 'var(--set-line)' : 'transparent' }} />}
           </>
         );
@@ -136,10 +148,12 @@ function WeightDial({ value, step, last, unit, prefix, floor, onSet, onEditing }
     if (at < (floor == null ? 0 : floor)) continue;
     const isLast = last != null && Math.abs(at - last) < st / 100;
     const big = Math.round(at / st) % 4 === 0;
-    const near = last != null && Math.abs(at - last) < st * 3.5;
-    ticks.push({ i, at, isLast, big, label: isLast ? 'last' : big && !near ? show(at) : '' });
+    const near = last != null && Math.abs(at - last) < st * 4.5;
+    ticks.push({ i, at, isLast, big, label: isLast ? 'last ' + show(at) : big && !near ? show(at) : '' });
   }
   const shown = text != null ? text : show(v);
+  const gap = last == null ? null : Math.round((v - last) * 100) / 100;
+  const versus = gap == null ? 'Weight for this set' : gap === 0 ? 'Same weight as last time' : show(gap) + (unit && unit !== 'bodyweight' ? ' ' + unit : '') + (gap > 0 ? ' more' : ' less') + ' than last time';
   return (
     <div className="tl-weight">
       <div className="tl-weightrow">
@@ -154,6 +168,7 @@ function WeightDial({ value, step, last, unit, prefix, floor, onSet, onEditing }
         </label>
         <button type="button" className="tl-step" onClick={() => onSet(tidy(value + st))} aria-label={'Weight up ' + show(st) + (unit ? ' ' + unit : '')}><svg width="24" height="24" viewBox="0 0 24 24" shapeRendering="crispEdges" aria-hidden="true"><path d="M4 10h16v4h-16zM10 4h4v16h-4z" fill="currentColor" /></svg></button>
       </div>
+      <div className="tl-versus" style={gap > 0 ? { color: 'var(--good-ink)' } : null}>{versus}</div>
       <div className="tl-ruler" aria-hidden="true"
         onPointerDown={e => { from.current = { x: e.clientX, v: value }; try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {} }}
         onPointerMove={move} onPointerUp={end} onPointerCancel={() => { from.current = null; setDrag(null); }}>
@@ -221,7 +236,7 @@ function OptionRows({ rows, onClose }) {
         <button key={i} type="button" disabled={o.disabled} aria-pressed={o.on == null ? undefined : o.on}
           onClick={() => { if (!o.keepOpen) onClose(); if (o.onClick) o.onClick(); }}
           className="tl-opt" style={o.danger ? { color: 'var(--danger-ink)' } : null}>
-          <span className="block text-[16px]" style={{ fontWeight: 600 }}>{o.label}</span>
+          <span className="flex items-baseline justify-between gap-3 text-[16px]" style={{ fontWeight: 600 }}><span className="min-w-0">{o.label}</span>{o.mark && <span className="text-[13px] shrink-0" style={{ color: o.on ? 'var(--link)' : o.mark === 'Done' ? 'var(--good-ink)' : 'var(--muted)' }}>{o.mark}</span>}</span>
           {o.sub && <span className="block text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{o.sub}</span>}
         </button>
       ))}
