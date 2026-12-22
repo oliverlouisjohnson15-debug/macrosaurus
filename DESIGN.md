@@ -245,11 +245,15 @@ Unlogged days are gaps, never zeros. (4) Tap, drag or arrow keys read a point in
 button with its value in its name. (5) Only a personal best is gold. Pixel figures stay ungrouped
 (their comma reads as a point) and units are Plex.
 
-**9. Train.** Added 2026-12-22 with design-plans/50. (1) A session is always drawn as its sets: one
-column a lift, one block a set (`SetStack`, or `SessionGlyph` small). Never a second picture of the same
-thing. (2) `--set-done` is done, `--set-up` is better than last time, `--set-todo` is to come; nothing is
-red. (3) A live session is one screen with no scrolling, down to 320 by 560. The reps pad is at the bottom,
-its gold key is what you did last time, and tapping it logs the set. (4) The strip says one thing at a
-time, most urgent first. A new message earns a place in that order, not a second box. (5) A machine's
-name is maker, then lift ("Prime leg curl"), from `Training.styleName`. AI picks from our list and
-never writes a name.
+**9. Train.** Rewritten 2026-12-22 with design-plans/51: the logbook. (1) A session is a page of a lifter's
+book: a margin line, last time in pencil, today in ink, one line a set. The Train page, the finish page and
+last week are the same page (`LogRow`). Never a second picture of the same thing. (2) The line is the input.
+Weight and reps are changed on it, and the one gold button says exactly what it will write ("Write in 22.5 × 9").
+(3) Ink is done, green is better than last time, pencil is the past; nothing is red. More weight for fewer
+reps than the range asks is not better. (4) The dinosaur walks your rest to the flag. It never lifts, and it
+says one thing at a time. (5) Every lift is a numbered tab: go ahead, come back, nothing is lost. (6) A weight
+is whatever the machine shows, to two decimals; never round it to 2.5, and prefer one used on it before.
+(7) A lift has one question on it at most, in the page, asked once. (8) Correct by tapping what is written, and
+Undo, never a confirm. (9) A live session keeps its button and its rest clock in view down to 320 by 560.
+(10) A machine's name is maker, then lift ("Prime leg curl"), from `Training.styleName`. AI picks from our
+list and never writes a name.

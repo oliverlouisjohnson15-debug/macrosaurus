@@ -45,7 +45,7 @@ test('at the gym: the card\'s sets and reps open the sheet; Today only leaves th
   try {
     // Hammer curl is third on Pull; open it, then its prescription.
     S.goLift(ui, S.lifts(ui).map(b => S.aria(b).split(',')[0]).find(n => /hammer curl/i.test(n)));
-    ui.clickEl(ui.host.querySelector('[aria-label^="Change sets and reps"]'));
+    S.menuMore(ui).click('Sets and reps');
     assert.ok(ui.findEl('Rest of programme'), 'the sheet asks how far: ' + ui.text.slice(-400));
     ui.clickEl(ui.findEl('10–15'));
     assert.equal(hammer(b, 2).repLow, 8, 'today only: next week is untouched');
@@ -56,7 +56,7 @@ test('at the gym: Rest of programme carries the new range into every week still 
   const { ui, b } = pullDay();
   try {
     S.goLift(ui, S.lifts(ui).map(b => S.aria(b).split(',')[0]).find(n => /hammer curl/i.test(n)));
-    ui.clickEl(ui.host.querySelector('[aria-label^="Change sets and reps"]'));
+    S.menuMore(ui).click('Sets and reps');
     ui.clickEl(ui.findEl('Rest of programme'));
     assert.ok(ui.has('from this week on'));
     ui.clickEl(ui.findEl('12–20'));

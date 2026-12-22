@@ -101,6 +101,7 @@ test('tapping a movement in the picture makes it the one you are on', () => {
     // What was open is still in the session, waiting.
     assert.ok(S.lifts(ui).some(b => S.aria(b).indexOf(nameOf(items[0])) === 0));
     S.log(ui, 8); S.log(ui, 8);
+    if (ui.has('Any more reps in you?')) S.press(ui, 'Skip');
     assert.notEqual(S.liftName(ui), nameOf(items[3]), 'and once it is done you are taken to one with work left');
   } finally { ui.unmount(); }
 });
@@ -172,11 +173,12 @@ test('opening a movement further down keeps the session in programme order aroun
   try {
     S.goLift(ui, nameOf(items[2]));
     assert.deepEqual(S.lifts(ui).map(b => S.aria(b).split(',')[0]), items.map(nameOf), 'drawn in programme order');
-    assert.equal(S.lifts(ui).findIndex(b => b.getAttribute('aria-pressed') === 'true'), 2, 'with the open one marked');
+    assert.equal(S.lifts(ui).findIndex(b => b.getAttribute('aria-selected') === 'true'), 2, 'with the open one marked');
     // Finish everything after it: the two stepped past are what it brings you back to.
-    for (let i = 0; i < 40 && S.pad(ui).length; i++) {
+    for (let i = 0; i < 60; i++) {
       if (S.liftName(ui) === nameOf(items[0])) break;
-      S.log(ui, S.pad(ui)[3].textContent);
+      if (ui.has('Any more reps in you?')) { S.press(ui, 'Skip'); continue; }
+      S.log(ui, 8);
     }
     assert.equal(S.liftName(ui), nameOf(items[0]), 'back to the first one you skipped');
   } finally { ui.unmount(); }

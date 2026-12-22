@@ -10,6 +10,7 @@
     "app/src/box-talk.jsx",
     "app/src/train-core.jsx",
     "app/src/train-live.jsx",
+    "app/src/train-log.jsx",
     "app/src/train-names.jsx",
     "app/src/train-tab.jsx",
     "app/src/train-session.jsx",

@@ -52,14 +52,15 @@ function upperDay(prefs) {
 test('the optional set is shown, and a movement is finished without it', () => {
   const { ui } = upperDay();
   try {
-    S.press(ui, 'Every lift in this session');
+    S.all(ui);
     assert.ok(ui.has('2-3 ×') || ui.has('2–3 ×'), 'a 2-3 line reads as one in the list: ' + ui.text.slice(-700));
-    ui.click('Overhead Machine Triceps Extension');
-    if (ui.has('No particular one')) ui.click('No particular one');
+    S.press(ui, 'Close');
+    S.goLift(ui, 'Overhead Machine Triceps Extension');
+    if (S.btns(ui).some(b => S.aria(b) === 'No particular one')) S.press(ui, 'No particular one');
     assert.ok(S.slots(ui).some(b => /Optional/.test(b.textContent)), 'the optional set says what it is');
-    assert.ok(ui.has('Set 1 of 2'), 'and is not counted as one of the sets to do');
+    assert.ok(S.lifts(ui).some(b => S.aria(b).indexOf('Overhead Machine Triceps') === 0 && /0 of 2 sets/.test(S.aria(b))), 'and is not counted as one of the sets to do');
     S.log(ui, 10); S.log(ui, 10);
-    assert.ok(ui.has('Optional set 3') && ui.has('One more is optional'), 'offered once the two are in: ' + ui.text.slice(0, 400));
+    assert.ok(/Optional/.test(S.says(ui) + S.slots(ui)[2].textContent) && ui.has('Skip it'), 'offered once the two are in: ' + ui.text.slice(0, 400));
     assert.ok(S.lifts(ui).some(b => /2 of 2 sets done/.test(S.aria(b))), 'and the movement already counts as done');
     ui.click('Skip it');
     assert.ok(!/overhead machine triceps/i.test(S.liftName(ui)), 'one tap moves on without it');

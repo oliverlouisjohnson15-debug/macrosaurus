@@ -64,7 +64,7 @@ function TrainTab({ db, update, showToast, isPremium, onUpgrade, onFocusMode, on
   // Starting a session is the single most common action, so it is one call from anywhere. If more
   // than one gym is saved we ask which one first, because that is the whole point of saving two.
   function startSession(session, blk, opts) {
-    const extra = opts && opts.short ? { short: true } : null;
+    const extra = opts && opts.short ? { short: true } : opts && opts.lift ? { lift: opts.lift } : null;
     const gyms = gymsOf(db);
     if (gyms.length > 1) {
       setPendingStart(Object.assign({ sessionId: session ? session.id : null, blockId: blk ? blk.id : null }, extra));
@@ -140,7 +140,7 @@ function TrainTab({ db, update, showToast, isPremium, onUpgrade, onFocusMode, on
 
   if (screen.name === 'player') {
     return page(<SessionPlayer db={db} update={update} showToast={showToast} onFocusMode={onFocusMode}
-      sessionId={screen.sessionId} blockId={screen.blockId} freeform={screen.freeform} openLogId={screen.logId} short={screen.short}
+      sessionId={screen.sessionId} blockId={screen.blockId} freeform={screen.freeform} openLogId={screen.logId} short={screen.short} lift={screen.lift}
       gym={currentGym(db)}
       onExit={() => stepOut(screen.from || 'home')}
       onFinish={() => closeSession(screen.from || 'home')} />, true);
@@ -831,16 +831,17 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
         if (!line) return null;
         return { text: line, items: stallItems };
   })();
-  const coachInCard = !!(coach && block && !blockDone && next);
 
   /* ---- THE SESSION IN FRONT OF YOU ----
      The next one, unless you have tapped another on the map. Any session of the block can stand here,
      so reading ahead, looking back and doing Thursday's on Tuesday are all the same tap. */
   const [pick, setPick] = useState(null);          // session id tapped on the map
-  const [liftAt, setLiftAt] = useState(0);          // which lift's line is showing under the picture
   const [changing, setChanging] = useState(false);
   const [moving, setMoving] = useState(false);
   const [allWeeks, setAllWeeks] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);     // the whole block as a map, instead of one week by name
+  const [weekAt, setWeekAt] = useState(null);        // the week the list is showing, when it isn't this one
+  const [plan, setPlan] = useState(false);           // the programme behind this week: its weeks, days and history
   const plans = useMemo(() => (block && prog ? Array.from({ length: block.weeks || 1 }, (_, i) => weekPlan(block, i + 1, t.logs)) : []), [block, t.logs, today]);
   const rows = plans.reduce((a, w) => a.concat(w), []);
   const hero = (pick && rows.filter(x => x.session.id === pick)[0]) || next || null;
@@ -876,28 +877,30 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
     // A log keeps lifts by line, so each column can say what it is and what was done on it.
     const ids = [], by = {};
     (hero.log.sets || []).forEach(s => { if ((s.type || 'work') === 'warmup') return; const k = s.itemId || s.exerciseId; if (!by[k]) { by[k] = []; ids.push(k); } by[k].push(s); });
-    const cols = logCols(hero.log, before);
-    return ids.filter(k => by[k].some(s => s.done || !s.optional)).map((k, i) => {
-      const ex = by[k][0].exerciseId, did = by[k].filter(s => s.done);
-      return { key: k, name: (Training.byId(ex, t.custom) || {}).name || ex, sets: cols[i] || [],
-        detail: did.length ? setsSummary(did, kg => machineStr(kg, Training.loadSpecFor(ex, { gym: homeGym, custom: t.custom, prefs: t.prefs }), units)) : 'Not done' };
+    return ids.filter(k => by[k].some(s => s.done || !s.optional)).map((k) => {
+      const ex = by[k][0].exerciseId, work = by[k].filter(s => !s.type || s.type === 'work'), did = work.filter(s => s.done);
+      const spec = Training.loadSpecFor(ex, { gym: homeGym, custom: t.custom, prefs: t.prefs }), was = before(ex, hero.log);
+      const top = did.length ? +did[0].weightKg || 0 : 0;
+      const lo = +((by[k][0].target || {}).repLow) || 0;
+      return { key: k, name: (Training.byId(ex, t.custom) || {}).name || ex, of: by[k].filter(s => !s.optional).length, did: by[k].filter(s => s.done).length,
+        plan: !did.length ? 'Not done' : top > 0 || isBodyweightLift(ex, t.custom) ? lbLoad(top, ex, spec, units, t.custom) + ' ×' : '',
+        reps: did.map((s, i) => ({ n: s.reps, kg: +s.weightKg > 0 ? String(Training.toMachine(s.weightKg, spec)) : 'BW', up: setState(Object.assign({}, s, { lastTime: s.lastTime || was[i] || was[was.length - 1] || null }), lo) === 'up' })) };
     });
   })() : items.map((it, i) => {
-    const last = (() => { const h = Training.exerciseHistory(t.logs, it.exerciseId); return h.length ? h[h.length - 1] : null; })();
     const spec = Training.loadSpecFor(it.exerciseId, { gym: homeGym, custom: t.custom, prefs: t.prefs });
-    const mate = it.supersetGroup && items[i + 1] && items[i + 1].supersetGroup === it.supersetGroup;
-    return { key: it.id || i, name: nameLine(it), join: !!mate, joined: !!it.supersetGroup,
-      sets: Array.from({ length: it.target.sets || 1 }, () => 'todo').concat(Array.from({ length: +it.target.setsOptional || 0 }, () => 'opt')),
-      detail: Training.setsLabel(it.target) + ' × ' + Training.repLabel(it.target).replace('-', '–') + (last && +last.topWeight > 0 ? ' · ' + machineStr(last.topWeight, spec, units) : '') };
+    // The weight the session will open on, worked out the way it works it out, so the two never differ.
+    const first = Training.prefillSets(it, t.logs, t.custom, { style: block.style, spec: spec }).sets[0] || {};
+    const kg = +first.weightKg || (first.lastTime ? +first.lastTime.weightKg || 0 : 0), known = !!first.lastTime;
+    return { key: it.id || i, name: nameLine(it), of: +it.target.sets || 1, did: 0, known: known,
+      plan: Training.setsLabel(it.target) + ' × ' + (known && (kg > 0 || isBodyweightLift(it.exerciseId, t.custom)) ? lbLoad(kg, it.exerciseId, spec, units, t.custom) : Training.repLabel(it.target).replace('-', '–')) };
   });
-  const at = Math.min(liftAt, Math.max(0, heroCols.length - 1));
-  const heroSets = heroCols.reduce((a, c) => a + c.sets.filter(s => s !== 'opt').length, 0);
-  const heroDid = heroCols.reduce((a, c) => a + c.sets.filter(s => s === 'done' || s === 'up').length, 0);
-  const heroUps = heroCols.filter(c => c.sets.indexOf('up') >= 0).length;
+  const heroSets = heroCols.reduce((a, c) => a + c.of, 0), heroDid = heroCols.reduce((a, c) => a + c.did, 0);
+  const heroUps = heroCols.reduce((a, c) => a + (c.reps || []).filter(x => x.up).length, 0);
   const heroLate = !!(hero && !hero.log && heroWeek === prog.week && hero.session.dayOfWeek < todayDow);
   const heroDay = !hero ? '' : heroWeek === prog.week && hero.session.dayOfWeek === todayDow ? 'Today'
     : (WEEKDAYS_FULL[hero.session.dayOfWeek] || 'No day set') + (heroWeek !== prog.week ? ', week ' + heroWeek : '');
-  const open = (x) => { setPick(x.session.id); setLiftAt(0); try { window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' }); } catch (_) {} };
+  const listWeek = !block || !prog ? 1 : Math.min(plans.length || 1, Math.max(1, weekAt || (hero ? heroWeek : prog.week)));
+  const open = (x) => { setWeekAt(null); setPick(x.session.id); setPlan(false); try { window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' }); } catch (_) {} };
 
   // The programme's own gap, offered once: what nothing in the week trains directly.
   const addKey = block && !blockDone && block.sourceRef && block.sourceRef.kind === 'programme' && !block.sourceRef.additions ? block.sourceRef.name : null;
@@ -916,6 +919,35 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
     }));
   }
 
+  /* ---- WHAT YOUR DINOSAUR SAYS ----
+     One thing at a time, the most useful first, with at most two answers under it. Everything else
+     it could say is behind Change or Programme, so the page never stacks up notes. */
+  const nameOf = (id) => (Training.byId(id, t.custom) || {}).name || id;
+  const seeded = () => trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { sawGymSeed: true }); });
+  const tabsWeek = !block || !prog ? 1 : hero ? heroWeek : prog.week;
+  const tabRows = (plans[tabsWeek - 1] || []);
+  const leftNow = thisWeek.filter(x => !x.log || x.live).length;
+  // The same session a week earlier and a week later: flipping the book back.
+  const sameIn = (w) => hero ? (plans[w - 1] || []).filter(x => x.session.name === hero.session.name || (hero.session.dayId && x.session.dayId === hero.session.dayId))[0] || null : null;
+  const older = hero && !heroLive ? sameIn(heroWeek - 1) : null;
+  const olderDone = older && older.log ? older : null;
+  const voice = !block || blockDone ? null : !hero ? { text: 'Week ' + prog.week + ' done. That is all ' + thisWeek.length + ' sessions.' }
+    : heroLive ? { text: heroDid + ' of ' + heroSets + ' sets in. Carry on.' }
+    : heroDone ? { text: heroUps ? lbMany(heroUps, 'set') + ' beat the time before.' : 'Done, and in the book.' }
+    : hero.session.merged ? { text: hero.session.name + ' merged for this week. Next week is back to normal.', items: [{ key: 'split', label: 'Split back', onClick: () => { setPick(null); splitMerge(hero.session); } }] }
+    : !isNext ? { text: (heroDay === 'Today' ? 'Today' : heroDay) + '. You can do it early.' }
+    : seeds.length ? { text: 'You keep swapping ' + nameOf(seeds[0].from) + ' for ' + nameOf(seeds[0].to) + (seeds.length > 1 ? ' (and ' + (seeds.length - 1) + ' more like it)' : '') + '. Remember ' + (seeds.length > 1 ? 'those' : 'that') + ' for ' + homeGym.name + '?',
+        items: [{ key: 'yes', label: 'Yes, remember', onClick: () => {
+          seeds.forEach(p => rememberAtGym(update, homeGym.id, p.from, p.to)); seeded();
+          showToast && showToast('Remembered at ' + homeGym.name + '. Change it any time in Training settings.');
+        } }, { key: 'no', label: 'Not now', onClick: seeded }] }
+    : coach ? { text: coach.text, items: coach.items }
+    : overbooked && mergeTop ? { text: 'Short on days? Merge ' + mergeTop.name + ' into one session' + (mergeTop.plan.ref ? ' the size of your ' + mergeTop.plan.ref.name + ' day' : '') + '.', items: [{ key: 'show', label: 'Show me', onClick: () => setMergeOpen({ ids: mergeTop.ids }) }] }
+    : gap ? { text: gap.short, items: [{ key: 'add', label: 'Add both', onClick: addGap }, { key: 'no', label: 'Not now', onClick: () => trainUpdate(update, gapAnswered) }] }
+    : isDeload ? { text: 'Deload week. Lighter on purpose.' }
+    : isIntro ? { text: 'Intro week. It should feel easy.' }
+    : { text: items.length && heroCols.some(c => c.known) ? 'Beat last time by one rep.' : 'New page. Find your weights.' };
+
   // Four weeks at a time, with the one you are in second, so a long block still fits a phone.
   const total = plans.length;
   const from = total <= 4 || allWeeks ? 1 : Math.max(1, Math.min(prog.week - 1, total - 3));
@@ -923,91 +955,51 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
   const lost = thisWeek.filter(x => !(x.session.dayOfWeek >= 0 && x.session.dayOfWeek <= 6));
   const buddyCalled = ((db.buddy || {}).hatched === false ? null : (db.buddy || {}).name) || 'Chompers';
 
-  return (
+  // Any note that asks something: its answers, straight under the words.
+  const answers = voice && voice.items && voice.items.length > 0 && (
+    <div className="lb-answers">{voice.items.map((x, i) => <button key={x.key} type="button" className="tl-link" style={i ? { color: 'var(--muted)' } : null} onClick={x.onClick}>{x.label}</button>)}</div>
+  );
+  const running = block && !blockDone;
+
+  /* ---- PROGRAMME ---- everything about the plan that is not this session: its weeks, moving days,
+     what has been merged, and the ways off to history and the other programmes. */
+  const programme = running && plan && (
     <div className="fade-in">
-      {/* The block's NAME, as the page bar's context. The tab bar already says this is Train. */}
-      <PageBar context={block && !blockDone ? block.name : 'Your training'} />
-      {seeds.length > 0 && (() => {
-        const nm = (id) => (Training.byId(id, t.custom) || {}).name || id;
-        const first = seeds[0];
-        const dismiss = () => trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { sawGymSeed: true }); });
-        return (
-          <div className="mb-5"><CoachNote db={db}
-            text={'You keep swapping ' + nm(first.from) + ' for ' + nm(first.to) + (seeds.length > 1 ? ' (and ' + (seeds.length - 1) + ' more like it)' : '') + '. Remember ' + (seeds.length > 1 ? 'those' : 'that') + ' for ' + homeGym.name + '?'}
-            items={[{ key: 'yes', label: 'Yes, remember', onClick: () => {
-              seeds.forEach(p => rememberAtGym(update, homeGym.id, p.from, p.to));
-              dismiss();
-              showToast && showToast('Remembered at ' + homeGym.name + '. Change it any time in Training settings.');
-            } }, { key: 'no', label: 'Not now', onClick: dismiss }]} /></div>
-        );
-      })()}
-      {coach && !coachInCard && <div className="mb-5"><CoachNote db={db} text={coach.text} items={coach.items} /></div>}
-
-      {/* A session left open that the card below cannot show: one outside the plan. */}
-      {resume && (
-        <button onClick={() => go('player', { sessionId: openRec.sessionId, blockId: openRec.blockId, logId: openRec.logId, freeform: openRec.freeform })}
-          className="w-full text-left px-3 mb-5 flex items-center justify-between gap-3" style={{ background: 'var(--sunk)', minHeight: 60 }}>
-          <span className="min-w-0">
-            <span className="block text-[15px] truncate" style={{ fontWeight: 600 }}>{resume.name} is still open</span>
-            <span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{resume.ticked} set{resume.ticked === 1 ? '' : 's'} in, all saved</span>
-          </span>
-          <span className="shrink-0 text-[15px]" style={{ color: 'var(--link)', fontWeight: 600 }}>Carry on</span>
-        </button>
-      )}
-
-      {block && !blockDone && (<>
-        {/* ---- the session, drawn as its sets ---- */}
-        {hero ? (
-          <Card hero className="mb-6">
-            <div className="p-3.5">
-              <div className="text-[13px]" style={{ color: 'var(--muted)' }}>
-                {heroLive ? <b style={{ color: 'var(--link)', fontWeight: 600 }}>In progress</b> : heroDone ? 'Done ' + relativeDay(hero.log.dateISO, today).toLowerCase() : isNext ? <><b style={{ color: 'var(--link)', fontWeight: 600 }}>Next</b> · {heroLate ? 'was ' : ''}{heroDay}</> : heroDay}
-              </div>
-              <div className="flex items-baseline justify-between gap-3">
-                <button onClick={() => onOpen(hero.session, block)} className="text-left text-[26px] min-w-0" style={{ fontWeight: 700, lineHeight: 1.2, letterSpacing: '-0.01em', minHeight: 44 }} aria-label={'Open ' + short(hero.session)}>{short(hero.session)}</button>
-                <span className="text-[13px] whitespace-nowrap" style={{ color: 'var(--muted)' }}>
-                  {heroLive || heroDone ? heroDid + ' of ' + heroSets + ' sets' : heroSets + ' sets, about ' + sessionMins(hero.session.exercises, t.prefs.restSec) + ' min'}
-                </span>
-              </div>
-              {heroCols.length > 0 && <>
-                <div className="mt-2"><SetStack area={Math.min(80, Math.max(2, ...heroCols.map(c => c.sets.length)) * 18)} cols={heroCols.map((c, i) => Object.assign({}, c, { on: i === at }))} onPick={setLiftAt} tone={heroDone ? null : 'today'} /></div>
-                <div className="flex items-baseline justify-between gap-3 mt-3" style={{ minHeight: 21 }} aria-live="polite">
-                  <span className="text-[15px] truncate" style={{ fontWeight: 600 }}>{heroCols[at].name}</span>
-                  <span className={'text-[13px] tnum ' + (heroCols[at].detail.length > 26 ? 'text-right' : 'whitespace-nowrap')} style={{ color: 'var(--muted)' }}>{heroCols[at].detail}</span>
-                </div>
-              </>}
-              {coachInCard && isNext && <div className="ms-coach-in"><CoachNote db={db} text={coach.text} items={coach.items} /></div>}
-              {heroDone && <p className="text-[13px] mt-2" style={{ color: heroUps ? 'var(--good-ink)' : 'var(--muted)' }}>{heroUps ? heroUps + (heroUps === 1 ? ' lift' : ' lifts') + ' beat the time before' : 'Level with the time before'}</p>}
-              <div className="flex gap-2.5 mt-3">
-                {heroDone ? (
-                  <Btn kind="ghost" className="flex-1" style={{ minHeight: 52 }} onClick={() => go('player', { logId: hero.log.id, sessionId: hero.session.id, blockId: block.id, from: 'home' })}>See or fix every set</Btn>
-                ) : (
-                  <Btn className="flex-1 min-w-0" style={{ minHeight: 52 }} onClick={() => (onResume ? onResume(hero.session, block) : onOpen(hero.session, block))}>
-                    <span className="truncate">{heroLive ? 'Carry on with ' : 'Start '}{short(hero.session)}</span>
-                  </Btn>
-                )}
-                {isNext || (!heroDone && !next) ? !heroLive && <button type="button" onClick={() => setChanging(true)} className="tl-link" style={{ minHeight: 52 }}>Change</button>
-                  : <button type="button" onClick={() => { setPick(null); setLiftAt(0); }} className="tl-link" style={{ minHeight: 52 }}>{next ? 'Back to next' : 'Close'}</button>}
-              </div>
-              {!isNext && !heroDone && !heroLive && <button type="button" onClick={() => setChanging(true)} className="tl-link" style={{ paddingLeft: 0, marginBottom: -8 }}>Change this session</button>}
-            </div>
-          </Card>
-        ) : (
-          <Card hero className="mb-6"><div className="p-4 flex items-center gap-3">
-            <span className="shrink-0" style={{ lineHeight: 0 }}><BuddyAvatar buddy={db.buddy || {}} px={2} /></span>
-            <div><div className="text-[20px]" style={{ fontWeight: 700 }}>Week {prog.week} done</div>
-              <p className="text-[15px]" style={{ color: 'var(--muted)' }}>That is the whole week. Tap any day below to look at it.</p></div>
-          </div></Card>
-        )}
-
+      <button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => { setPlan(false); setMapOpen(false); setWeekAt(null); }}>Back to this week</button>
+      <h1 className="text-[25px] mb-4" style={{ fontWeight: 700, lineHeight: '30px' }}>{block.name}</h1>
         {/* ---- the block, as every session in it ----
             One row a week, one cell a day, each cell the session itself. How far through you are, what
             this week holds and what went up are one picture instead of a meter, a strip and a count. */}
         <section className="mb-5" aria-label={'Week ' + prog.week + ' of ' + block.weeks}>
           <div className="flex items-baseline justify-between gap-3 mb-1.5">
-            <h2 className="text-[15px]" style={{ fontWeight: 700 }}>Week {prog.week} of {block.weeks}</h2>
-            <span className="text-[13px]" style={{ color: 'var(--muted)' }}>{thisWeek.length - thisWeek.filter(x => x.log && !x.live).length ? (n => n + (n === 1 ? ' session' : ' sessions') + ' left this week')(thisWeek.length - thisWeek.filter(x => x.log && !x.live).length) : 'This week is done'}</span>
+            <h2 className="text-[17px]" style={{ fontWeight: 700 }}>{mapOpen ? 'All ' + block.weeks + ' weeks' : listWeek === prog.week ? 'This week' : listWeek === prog.week + 1 ? 'Next week' : 'Week ' + listWeek}</h2>
+            <span className="text-[13px]" style={{ color: 'var(--muted)' }}>{listWeek !== prog.week && !mapOpen ? plans[listWeek - 1].length + ' sessions' : thisWeek.length - thisWeek.filter(x => x.log && !x.live).length ? leftNow + ' of ' + thisWeek.length + ' sessions left' : 'This week is done'}</span>
           </div>
+          {!mapOpen && (<>
+            {plans[listWeek - 1].filter(x => x.session.dayOfWeek != null).map(x => {
+              const s = x.session, on = !!(hero && s.id === hero.session.id), nxt = !!(next && s.id === next.session.id);
+              const cols = x.log ? logCols(x.log, before) : planCols(Training.sessionItems(s), nxt ? 'next' : 'todo');
+              const day = listWeek === prog.week && s.dayOfWeek === todayDow ? 'Today' : WEEKDAYS_FULL[s.dayOfWeek];
+              const state = x.live ? 'In progress' : x.log ? 'Done' : nxt ? 'Up next' : '';
+              const n = cols.reduce((a, c) => a + c.length, 0), did = cols.reduce((a, c) => a + c.filter(v => v === 'done' || v === 'up').length, 0);
+              return (
+                <button key={s.id} type="button" className="tl-sess" aria-pressed={on} onClick={() => open(x)}
+                  aria-label={short(s) + ', ' + WEEKDAYS_FULL[s.dayOfWeek] + (listWeek !== prog.week ? ', week ' + listWeek : '') + (state ? ', ' + state.toLowerCase() : '')}>
+                  <SessionGlyph cols={cols} w={48} />
+                  <span className="min-w-0 flex-1"><span className="block text-[16px] truncate" style={{ fontWeight: 600 }}>{short(s)}</span>
+                    <span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{day} · {x.log && did < n ? did + ' of ' + n : n} sets</span></span>
+                  {state && <span className="text-[13px] shrink-0" style={{ fontWeight: 600, color: x.log && !x.live ? 'var(--good-ink)' : 'var(--link)' }}>{state}</span>}
+                  <Icon.chevron width="16" style={{ color: 'var(--muted)', flexShrink: 0 }} />
+                </button>
+              );
+            })}
+            <div className="tl-weeks">
+              {listWeek > 1 ? <button type="button" onClick={() => setWeekAt(listWeek - 1)} aria-label="The week before"><Icon.chevron width="16" style={{ transform: 'scaleX(-1)' }} />Week {listWeek - 1}</button> : <span />}
+              <span aria-live="polite">Week {listWeek} of {block.weeks}</span>
+              {listWeek < block.weeks ? <button type="button" onClick={() => setWeekAt(listWeek + 1)} aria-label="The week after">Week {listWeek + 1}<Icon.chevron width="16" /></button> : <span />}
+            </div>
+          </>)}
+          {mapOpen && (<>
           <div className="tl-map text-[12px] text-center" style={{ color: 'var(--muted)' }} aria-hidden="true">
             <span />{WEEK_LETTERS.map((l, i) => <span key={i} style={i === todayDow ? { color: 'var(--text)', fontWeight: 700 } : null}>{l}</span>)}
           </div>
@@ -1036,36 +1028,93 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
             </div>
           ))}
           {zone.ghostNode}
-          <div className="flex flex-wrap items-center gap-x-4 text-[12px] mt-1.5" style={{ color: 'var(--muted)', paddingLeft: 22 }}>
+          <p className="text-[13px] mt-1.5" style={{ color: 'var(--muted)' }}>Tap a day to see it. Hold and drag to move it.</p>
+          </>)}
+          {(mapOpen || plans[listWeek - 1].some(x => x.log)) && <div className="flex flex-wrap items-center gap-x-4 text-[12px] mt-1.5" style={{ color: 'var(--muted)' }}>
             {[['--set-done', 'Set done'], ['--set-up', 'Beat last time'], ['--set-todo', 'To come']].map(([c, l]) => (
               <span key={l} className="flex items-center gap-1.5"><i aria-hidden="true" style={{ width: 9, height: 9, background: 'var(' + c + ')' }} />{l}</span>
             ))}
-            {total > 4 && <button type="button" className="tl-link ml-auto" style={{ padding: 0, fontSize: 13 }} onClick={() => setAllWeeks(!allWeeks)}>{allWeeks ? 'Fewer weeks' : 'All ' + total + ' weeks'}</button>}
-          </div>
+             {mapOpen && total > 4 && <button type="button" className="tl-link ml-auto" style={{ padding: 0, fontSize: 13 }} onClick={() => setAllWeeks(!allWeeks)}>{allWeeks ? 'Fewer weeks' : 'All ' + total + ' weeks'}</button>}
+          </div>}
+          <button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => { setMapOpen(!mapOpen); setWeekAt(null); }}>{mapOpen ? 'See one week at a time' : 'See all ' + total + ' weeks'}</button>
           {lost.map(x => (
             <button key={x.session.id} type="button" className="tl-opt" onClick={() => open(x)}><span className="text-[15px]" style={{ fontWeight: 600 }}>{short(x.session)}</span><span className="text-[13px]" style={{ color: 'var(--muted)' }}> · no day set</span></button>
           ))}
         </section>
 
-        {/* What is unusual about this week, and what the week cannot fit: one line each, no boxes. */}
-        {(isDeload || isIntro) && <p className="text-[13px] mb-4" style={{ color: 'var(--text2)' }}>{isDeload ? <><b>Deload week.</b> Lighter on purpose, so the next weeks start on a fresh body.</> : <><b>Intro week.</b> It is meant to feel easy. Everything stops a rep or two further from failure than it will from next week.</>}</p>}
-        {overbooked && mergeTop && (
-          <div className="mb-4"><CoachNote db={db} text={'Short on days? Merge ' + mergeTop.name + ' into one session' + (mergeTop.plan.ref ? ' the size of your ' + mergeTop.plan.ref.name + ' day' : '') + '.'}
-            items={[{ key: 'show', label: 'Show me', onClick: () => setMergeOpen({ ids: mergeTop.ids }) }]} /></div>
-        )}
         {thisWeek.filter(x => x.session.merged).map(({ session, log }) => (
           <div key={session.id} className="flex items-center justify-between gap-3 text-[13px] mb-3" style={{ color: 'var(--muted)' }}>
             <span className="min-w-0">{session.name} merged for this week. Next week is back to normal.</span>
             {!log && <button onClick={() => splitMerge(session)} className="tl-link" style={{ fontSize: 13 }}>Split back</button>}
           </div>
         ))}
-        {gap && !coach && !overbooked && (
-          <div className="mb-4"><CoachNote db={db} text={gap.short} items={[
-            { key: 'add', label: 'Add both', onClick: addGap },
-            { key: 'no', label: 'Not now', onClick: () => trainUpdate(update, gapAnswered) },
-          ]} /></div>
-        )}
-      </>)}
+      <button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => go('schedule', { blockId: block.id })}>Change training days</button>
+      <nav className="tl-ways" aria-label="More in Train">
+        <button type="button" onClick={() => go('progress')}>History</button>
+        {block && !blockDone ? <button type="button" onClick={() => go('programmes', { from: 'home' })}>Programmes</button> : <button type="button" onClick={() => go('block')}>My training</button>}
+        {onFreeform && <button type="button" onClick={onFreeform}>Empty session</button>}
+      </nav>
+      {onTalk && typeof TabBox === 'function' && (
+        <button type="button" className="tl-link w-full" onClick={() => { setAskOpen(true); setTimeout(() => { const el = document.querySelector('.ms-asksheet .ms-boxtype'); el && el.focus(); }, 60); }}>Ask {buddyCalled} about your training</button>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="fade-in">
+      {/* The block's NAME, as the page bar's context. The tab bar already says this is Train. */}
+      <PageBar context={running ? block.name : 'Your training'} />
+      {/* A session left open that the card below cannot show: one outside the plan. */}
+      {resume && (
+        <button onClick={() => go('player', { sessionId: openRec.sessionId, blockId: openRec.blockId, logId: openRec.logId, freeform: openRec.freeform })}
+          className="w-full text-left px-3 mb-5 flex items-center justify-between gap-3" style={{ background: 'var(--sunk)', minHeight: 60 }}>
+          <span className="min-w-0">
+            <span className="block text-[15px] truncate" style={{ fontWeight: 600 }}>{resume.name} is still open</span>
+            <span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{resume.ticked} set{resume.ticked === 1 ? '' : 's'} in, all saved</span>
+          </span>
+          <span className="shrink-0 text-[15px]" style={{ color: 'var(--link)', fontWeight: 600 }}>Carry on</span>
+        </button>
+      )}
+
+      {programme || (running && (
+        /* ---- THIS WEEK, AS A PAGE OF THE BOOK ---- your dinosaur, the week's sessions, the lifts in the
+           one you are on, and one gold button. */
+        <div className="lb lb-home">
+          <LogStage buddy={db.buddy} kind="home" says={voice.text} />
+          {answers}
+          <div className="lb-days" role="tablist" ref={el => { const b = el && el.querySelector('.on'); if (b && b.offsetLeft + b.offsetWidth > el.clientWidth + el.scrollLeft) el.scrollLeft = b.offsetLeft - 16; }} aria-label={'Week ' + tabsWeek}>
+            {tabRows.map(x => {
+              const on = !!(hero && x.session.id === hero.session.id), nxt = !!(next && x.session.id === next.session.id);
+              return <button key={x.session.id} type="button" role="tab" aria-selected={on} className={(on ? 'on' : '') + (x.log && !x.live ? ' full' : '')} onClick={() => open(x)}
+                aria-label={short(x.session) + ', ' + (WEEKDAYS_FULL[x.session.dayOfWeek] || 'no day set') + (tabsWeek !== prog.week ? ', week ' + tabsWeek : '') + (x.live ? ', in progress' : x.log ? ', done' : nxt ? ', up next' : '')}>{short(x.session)}</button>;
+            })}
+          </div>
+          <div className="lb-when">
+            <span className="min-w-0">
+              <b className="block truncate">{!hero ? 'All done' : heroLive ? 'In progress' : heroDone ? relativeDay(hero.log.dateISO, today) : heroLate ? 'Was ' + WEEKDAYS_FULL[hero.session.dayOfWeek] : heroWeek === prog.week && hero.session.dayOfWeek === todayDow ? 'Today' : WEEKDAYS_FULL[hero.session.dayOfWeek] || 'No day set'}</b>
+              <span className="block">{!hero ? '' : heroLive || (heroDone && heroDid < heroSets) ? heroDid + ' of ' + heroSets + ' sets. ' : heroDone ? lbMany(heroDid, 'set') + '. ' : lbMany(heroSets, 'set') + ', about ' + sessionMins(hero.session.exercises, t.prefs.restSec) + ' min. '}<span className="whitespace-nowrap">Week {tabsWeek} of {block.weeks}</span></span>
+            </span>
+            <button type="button" className="tl-link" style={{ paddingRight: 0 }} onClick={() => setPlan(true)} aria-label="Programme. Every week, your days and your history">Programme</button>
+          </div>
+          <div className="lb-page">
+            {heroCols.map((c, i) => <LogRow key={c.key} no={i + 1} full={!!hero.log && c.of > 0 && c.did >= c.of} name={c.name} plan={c.plan} reps={c.reps}
+              label={c.name + ', ' + (c.reps && c.reps.length ? c.plan + ' ' + c.reps.map(x => x.n).join(', ') : c.plan)}
+              onClick={() => heroDone ? go('player', { logId: hero.log.id, sessionId: hero.session.id, blockId: block.id, from: 'home', lift: c.key }) : (onResume ? onResume(hero.session, block, { lift: c.key }) : onOpen(hero.session, block))} />)}
+          </div>
+          <div className="lb-acts" style={{ padding: '0 16px' }}>
+            {olderDone ? <button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => open(olderDone)}>{heroWeek === prog.week ? 'Last week' : 'The week before'}</button> : <span />}
+            {hero && !isNext && next ? <button type="button" className="tl-link" onClick={() => setPick(null)}>Back to next</button> : null}
+            {hero && !heroDone && !heroLive && <button type="button" className="tl-link" onClick={() => onResume ? onResume(hero.session, block, { short: true }) : onOpen(hero.session, block)}>Short on time?</button>}
+            {hero && !heroDone && <button type="button" className="tl-link" onClick={() => setChanging(true)}>Change</button>}
+          </div>
+          <div className="lb-homefoot">
+            {!hero ? <Btn kind="ghost" className="w-full" style={{ minHeight: 56 }} onClick={() => setPlan(true)}>See the programme</Btn>
+              : heroDone ? <Btn kind="ghost" className="w-full" style={{ minHeight: 56 }} onClick={() => go('player', { logId: hero.log.id, sessionId: hero.session.id, blockId: block.id, from: 'home' })}>Open this page</Btn>
+              : <Btn className="lb-go w-full" style={{ minHeight: 64, fontSize: 20 }} onClick={() => (onResume ? onResume(hero.session, block) : onOpen(hero.session, block))}><span className="truncate">{heroLive ? 'Carry on with ' : 'Start '}{short(hero.session)}</span></Btn>}
+          </div>
+        </div>
+      ))}
+      {!running && coach && <div className="mb-5"><CoachNote db={db} text={coach.text} items={coach.items} /></div>}
 
       {block && blockDone && (
         <Card hero className="mb-6"><div className="p-4">
@@ -1102,16 +1151,17 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
         </>
       )}
 
-      {/* The three ways off this page. Everything about the running programme (its days, kit, coverage,
-          saved ones, settings) is behind Programmes, which is where somebody looks for it. */}
+      {/* The ways off, when there is no programme to stand behind. */}
+      {!running && <>
       <nav className="tl-ways" aria-label="More in Train">
-        <button type="button" onClick={() => go('progress')}>Lifts</button>
+        <button type="button" onClick={() => go('progress')}>History</button>
         {block && !blockDone ? <button type="button" onClick={() => go('programmes', { from: 'home' })}>Programmes</button> : <button type="button" onClick={() => go('block')}>My training</button>}
         {onFreeform && <button type="button" onClick={onFreeform}>Empty session</button>}
       </nav>
       {onTalk && typeof TabBox === 'function' && (
         <button type="button" className="tl-link w-full" onClick={() => { setAskOpen(true); setTimeout(() => { const el = document.querySelector('.ms-asksheet .ms-boxtype'); el && el.focus(); }, 60); }}>Ask {buddyCalled} about your training</button>
       )}
+      </>}
 
       {askOpen && <Sheet title="Ask about your training" onClose={() => setAskOpen(false)}>
         <div className="ms-asksheet"><TabBox db={db} text="A swap, a sore knee, what to lift next. Ask me anything about your training." mode="ask"

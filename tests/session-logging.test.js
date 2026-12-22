@@ -23,11 +23,12 @@ test('vsLastTime: same weight compares reps, heavier says by how much, lighter u
   assert.equal(A.vsLastTime({ done: false, weightKg: 45, reps: 9, lastTime: { weightKg: 45, reps: 6 } }, kg), null);
 });
 
-test('soFarLine sums the movement up once sets are in', () => {
-  const set = (w, r, lw, lr) => ({ done: true, weightKg: w, reps: r, lastTime: { weightKg: lw, reps: lr } });
-  assert.equal(A.soFarLine([set(45, 9, 45, 6), set(45, 8, 45, 7)], kg).text, 'Both sets so far ahead of last time.');
-  assert.equal(A.soFarLine([set(45, 9, 45, 6), set(45, 5, 45, 7)], kg).text, '1 of 2 sets so far ahead of last time.');
-  assert.equal(A.soFarLine([{ done: false }], kg), null);
+test('a set beats last time only when it is a better set, and that is what the finish page counts', () => {
+  const st = (w, r, lw, lr, lo) => A.setState({ done: true, weightKg: w, reps: r, lastTime: { weightKg: lw, reps: lr } }, lo);
+  assert.equal(st(45, 9, 45, 6, 6), 'up');
+  assert.equal(st(45, 5, 45, 7, 6), 'done');
+  assert.equal(st(50, 4, 45, 6, 6), 'done', 'heavier, but short of the range, is not a beat');
+  assert.equal(A.setState({ done: false }, 6), 'todo');
 });
 
 // Week 2's first session has a both-to-failure isolation line, which is where back-off sets live.
@@ -47,21 +48,25 @@ test('each set says what it did last time, and nothing says it twice', () => {
   const ctx = withHistory();
   const ui = mount(A.SessionPlayer, props(ctx));
   try {
-    assert.deepEqual(S.slots(ui).map(b => b.textContent), ['Last time40 × 7', 'Last time34 × 7']);
+    S.ready(ui);
+    assert.deepEqual(S.slots(ui).map(b => b.textContent), ['140 × 740×7', '234 × 7']);
     assert.ok(!ui.has('Last time:'), 'no separate summary line');
   } finally { ui.unmount(); }
 });
 
-test('the steppers nudge the set you are on, and the reps you beat are gold', () => {
+test('the steppers nudge the set you are on, and the reps wait on what it did last time', () => {
   const ctx = withHistory();
   const ui = mount(A.SessionPlayer, props(ctx));
   try {
-    const gold = () => S.pad(ui).filter(b => /gold/.test(b.className)).map(b => b.textContent);
-    assert.deepEqual(gold(), ['7'], 'same weight, so match or beat last time');
-    const before = +S.weight(ui).value;
-    S.press(ui, 'Weight up');
-    assert.ok(+S.weight(ui).value > before, before + ' -> ' + S.weight(ui).value);
-    assert.ok(+gold()[0] < 7, 'heavier asks for fewer: ' + gold());
+    S.ready(ui);
+    assert.equal(S.reps(ui), 7, 'same weight, so last time\'s reps are on the line');
+    assert.match(S.says(ui), /7 last time\. Get 8/, 'and one more is what to go for');
+    S.press(ui, 'One rep more');
+    assert.equal(S.reps(ui), 8);
+    const before = +S.weight(ui);
+    S.openWeight(ui); S.press(ui, 'Up to '); S.press(ui, 'Close');
+    assert.ok(+S.weight(ui) > before, before + ' -> ' + S.weight(ui));
+    assert.ok(S.reps(ui) < 8, 'heavier asks for fewer: ' + S.reps(ui));
   } finally { ui.unmount(); }
 });
 
@@ -75,8 +80,8 @@ test('a back-off set follows the top-set weight you actually lifted', () => {
     S.goLift(ui, T.byId(id).name);
     S.setWeight(ui, 50); S.log(ui, 8);
     const spec = T.loadSpecFor(id, {});
-    assert.equal(+S.weight(ui).value, T.toMachine(T.backOffLoad(50, T.byId(id), spec), spec));
-    assert.ok(/back-off/i.test(ui.text) && ui.has('15% under your top set'), 'and says what it is under: ' + ui.text.slice(0, 500));
+    assert.equal(+S.weight(ui), T.toMachine(T.backOffLoad(50, T.byId(id), spec), spec));
+    assert.ok(/15% under your top set/.test(ui.text), 'and says what it is under: ' + ui.text.slice(0, 500));
   } finally { ui.unmount(); }
 });
 
@@ -85,7 +90,8 @@ test('a fixed rep target reads "10 reps", not "10–10 reps"', () => {
   ctx.session.exercises.forEach(x => { if (x.target) { x.target.repLow = 10; x.target.repHigh = 10; } });
   const ui = mount(A.SessionPlayer, props(ctx));
   try {
-    assert.ok(!ui.has('10–10'), 'no doubled range');
-    assert.ok(/Set 1 of \d · 10 reps/.test(ui.text));
+    S.ready(ui);
+    assert.ok(!ui.has('10 to 10'), 'no doubled range');
+    assert.ok(/Aim for 10 reps/.test(ui.text));
   } finally { ui.unmount(); }
 });

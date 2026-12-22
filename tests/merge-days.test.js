@@ -260,6 +260,7 @@ test('a merged session says it is a one-off, and can be split back', () => {
   A.Training.mergeSessions(block, [w1[2].id, w1[3].id], {});
   const { db, ui } = trainHome(block);
   try {
+    ui.click('Push + Pull');
     assert.ok(ui.has('Push + Pull merged for this week. Next week is back to normal.'), ui.text.slice(0, 600));
     ui.click('Split back');
     assert.equal(A.Training.weekSessions(db.training.blocks[0], 1).length, 5);

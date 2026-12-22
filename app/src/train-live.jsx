@@ -12,47 +12,14 @@
  * these draw it. Same scope as everything else (see app/src/manifest.json).
  * ------------------------------------------------------------------------------------- */
 
-// The state of one set, as the picture draws it.
-function setState(s) {
+/* The state of one set, as the picture draws it. `lo` is the bottom of the range it was asked for: more
+   weight for fewer reps than the plan wants is not a better set, so it is never drawn as one, and the
+   page cannot say "short, so go lighter" beside a green arrow. */
+function setState(s, lo) {
   if (!s.done) return s.optional ? 'opt' : 'todo';
   const c = vsLastTime(s, String);
+  if (lo > 0 && s.lastTime && (+s.weightKg || 0) > (+s.lastTime.weightKg || 0) + 0.01 && (+s.reps || 0) < lo) return 'done';
   return (s.pr && s.lastTime) || (c && c.tone === 'ahead') ? 'up' : 'done';
-}
-const SET_FILL = { done: 'var(--set-done)', up: 'var(--set-up)', todo: 'transparent', opt: 'transparent', now: 'var(--card)' };
-
-/* One column per lift. `cols` is [{ key, name, sets: [state], on, now, join }]: `now` is the set you
-   are about to do, `join` draws the bar under two paired lifts through to its partner. The height is
-   fixed, so a lift with six sets gets thinner blocks rather than a taller session. */
-function SetStack({ cols, onPick, tone, block, area, still }) {
-  const room = area || 80;
-  return (
-    <div className="tl-stack" role={onPick ? 'group' : undefined} aria-label={onPick ? 'Lifts in this session' : undefined} style={{ '--tl-area': room + 'px' }}>
-      {cols.map((c, i) => {
-        const n = Math.max(1, c.sets.length);
-        const h = Math.min(block || 15, Math.floor((room - 3 * (n - 1)) / n));
-        const body = (
-          <>
-            {c.sets.map((st, k) => ({ st, k })).reverse().map(({ st, k }) => {
-              const now = c.now === k;
-              const fill = now && (st === 'todo' || st === 'opt') ? SET_FILL.now : SET_FILL[st];
-              const solid = st === 'done' || st === 'up';
-              return <i key={k} data-set={st} style={{ height: h, background: fill,
-                borderColor: now ? 'var(--text)' : solid ? fill : tone === 'today' ? 'var(--text)' : 'var(--set-line)',
-                borderStyle: st === 'opt' && !now ? 'dashed' : 'solid' }} />;
-            })}
-            {!still && <b className={c.join ? 'join' : ''} style={{ background: c.on ? 'var(--text)' : c.join || c.joined ? 'var(--set-line)' : 'transparent' }} />}
-          </>
-        );
-        if (!onPick) return <span key={c.key || i} className="tl-col">{body}</span>;
-        const did = c.sets.filter(s => s === 'done' || s === 'up').length;
-        const of = c.sets.filter(s => s !== 'opt').length;
-        return (
-          <button key={c.key || i} type="button" className="tl-col" aria-pressed={!!c.on} onClick={() => onPick(i)}
-            aria-label={c.name + ', ' + (did ? did + ' of ' + Math.max(of, did) + ' sets done' : of + (of === 1 ? ' set' : ' sets')) + (c.join || c.joined ? ', paired' : '')}>{body}</button>
-        );
-      })}
-    </div>
-  );
 }
 
 /* The same picture at 40 by 25, for a day on the block map or in a programme's week. `cols` is a list
@@ -100,119 +67,6 @@ function logCols(log, before, items) {
   }).filter(c => c.length);
 }
 
-/* ---- the weight ---------------------------------------------------------------------------------
-   One number you can read from the bench, three ways to change it: a step each side, a ruler to drag,
-   and the number itself to type. Everything here is in the MACHINE's own units (a pound stack, a pin,
-   plates on one side); the player converts. The drag is held locally and handed over when you let go,
-   so sliding through ten weights writes one. */
-function WeightDial({ value, step, last, unit, prefix, floor, onSet, onEditing }) {
-  const [drag, setDrag] = useState(null);      // the value under the finger
-  const [text, setText] = useState(null);      // the number being typed
-  const from = useRef(null);
-  const v = drag != null ? drag : value;
-  const st = step > 0 ? step : 1;
-  const tidy = (x) => Math.round(Math.max(floor == null ? 0 : floor, x) * 100) / 100;
-  const show = (x) => String(Math.round(Math.abs(x) * 100) / 100);
-  const PX = 14;
-  const move = (e) => {
-    if (!from.current) return;
-    from.current.now = tidy(from.current.v - Math.round((e.clientX - from.current.x) / PX) * st);
-    setDrag(from.current.now);
-  };
-  const end = () => {
-    const f = from.current; from.current = null; setDrag(null);
-    if (f && f.now != null && f.now !== f.v) onSet(f.now);
-  };
-  const commit = () => {
-    const raw = String(text == null ? '' : text).replace(',', '.').trim();
-    setText(null); onEditing && onEditing(false);
-    if (raw === '' || !isFinite(+raw)) return;
-    const n = tidy((prefix === '−' ? -1 : 1) * +raw);
-    if (n !== value) onSet(n);
-  };
-  const ticks = [];
-  for (let i = -14; i <= 14; i++) {
-    const at = Math.round((v + i * st) * 100) / 100;
-    if (at < (floor == null ? 0 : floor)) continue;
-    const isLast = last != null && Math.abs(at - last) < st / 100;
-    const big = Math.round(at / st) % 4 === 0;
-    const near = last != null && Math.abs(at - last) < st * 3.5;
-    ticks.push({ i, at, isLast, big, label: isLast ? 'last' : big && !near ? show(at) : '' });
-  }
-  const shown = text != null ? text : show(v);
-  return (
-    <div className="tl-weight">
-      <div className="tl-weightrow">
-        <button type="button" className="tl-step" onClick={() => onSet(tidy(value - st))} disabled={value <= (floor == null ? 0 : floor)} aria-label={'Weight down ' + show(st) + (unit ? ' ' + unit : '')}><svg width="24" height="24" viewBox="0 0 24 24" shapeRendering="crispEdges" aria-hidden="true"><path d="M4 10h16v4h-16z" fill="currentColor" /></svg></button>
-        <label className="tl-kg">
-          {prefix && <span className="tl-pre">{prefix}</span>}
-          <input type="text" inputMode="decimal" enterKeyHint="done" aria-label={'Weight' + (unit ? ' in ' + unit : '')} className="num"
-            style={{ width: 'calc(' + Math.max(1, shown.replace('.', '').length) + ' * var(--tl-digit)' + (shown.indexOf('.') >= 0 ? ' + var(--tl-dot)' : '') + ')' }}
-            value={shown} onFocus={e => { setText(show(value)); onEditing && onEditing(true); const el = e.target; setTimeout(() => { try { el.select(); } catch (_) {} }, 0); }}
-            onChange={e => setText(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
-          <span className="tl-unit">{unit}</span>
-        </label>
-        <button type="button" className="tl-step" onClick={() => onSet(tidy(value + st))} aria-label={'Weight up ' + show(st) + (unit ? ' ' + unit : '')}><svg width="24" height="24" viewBox="0 0 24 24" shapeRendering="crispEdges" aria-hidden="true"><path d="M4 10h16v4h-16zM10 4h4v16h-4z" fill="currentColor" /></svg></button>
-      </div>
-      <div className="tl-ruler" aria-hidden="true"
-        onPointerDown={e => { from.current = { x: e.clientX, v: value }; try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {} }}
-        onPointerMove={move} onPointerUp={end} onPointerCancel={() => { from.current = null; setDrag(null); }}>
-        {ticks.map(t => (
-          <span key={t.i} className="tl-tick" style={{ left: 'calc(50% + ' + (t.i * PX - 1) + 'px)', height: t.isLast || t.big ? 16 : 9, background: t.isLast ? 'var(--text)' : 'var(--set-line)' }}>
-            {t.label && <em style={t.isLast ? { fontWeight: 700, color: 'var(--text)' } : null}>{t.label}</em>}
-          </span>
-        ))}
-        <i />
-      </div>
-    </div>
-  );
-}
-
-/* ---- the reps -----------------------------------------------------------------------------------
-   Ten keys. Tapping the number you got IS logging the set. The ones the plan asks for are solid, and
-   the gold one is what you did last time: the number to match or beat. */
-function padWindow(lo, hi, last) {
-  let from = lo === hi ? lo - 5 : lo - 3;
-  from = Math.max(from, hi - 9);
-  if (last > 0) { if (last < from) from = last; if (last > from + 9) from = last - 9; }
-  return Math.max(1, from);
-}
-// Which key is gold. Same reps at the same weight; one fewer once the weight has gone up, and never
-// under the bottom of the range unless you were already under it.
-function padGold(lo, last, kg) {
-  const reps = +(last && last.reps) || 0, was = +(last && last.weightKg) || 0;
-  if (!(reps > 0)) return null;
-  if (!(kg > was + 0.01) || !(was > 0)) return reps;
-  // Heavier than last time: what last time's set says you can do with this, and never under the plan.
-  const est = Math.floor(30 * (was * (1 + reps / 30) / kg - 1) + 0.5);
-  return Math.max(1, Math.min(reps - 1, Math.max(reps >= lo ? lo : 1, est)));
-}
-function RepPad({ lo, hi, from, gold, onLog, disabled, what }) {
-  return (
-    <div className={'tl-pad' + (disabled ? ' off' : '')} role="group" aria-label="Reps you got">
-      {Array.from({ length: 10 }, (_, i) => {
-        const n = from + i, isGold = n === gold && !disabled, inside = n >= lo && n <= hi;
-        return (
-          <button key={n} type="button" disabled={disabled} onClick={() => onLog(n)}
-            className={'num' + (isGold ? ' ms-a gold' : inside ? ' in' : '')}
-            aria-label={'Log ' + n + (n === 1 ? ' rep' : ' reps') + (what ? ' at ' + what : '') + (isGold ? ', about what you did last time' : '')}>{n}</button>
-        );
-      })}
-    </div>
-  );
-}
-
-// Reps left in the tank on the set just logged. Asked only where the plan leaves some, never required.
-function LeftScale({ value, onPick }) {
-  return (
-    <div className="tl-left" role="group" aria-label="Reps you had left">
-      {[0, 1, 2, 3, 4].map(r => (
-        <button key={r} type="button" aria-pressed={value === r} aria-label={(r === 4 ? '4 or more' : r) + ' left'} onClick={() => onPick(r)} className={value === r ? 'on' : ''}>{r === 4 ? '4+' : r}</button>
-      ))}
-    </div>
-  );
-}
-
 // A plain list of rows in a Sheet: what to do, and one line on what it costs or means.
 function OptionRows({ rows, onClose }) {
   return (
@@ -221,7 +75,7 @@ function OptionRows({ rows, onClose }) {
         <button key={i} type="button" disabled={o.disabled} aria-pressed={o.on == null ? undefined : o.on}
           onClick={() => { if (!o.keepOpen) onClose(); if (o.onClick) o.onClick(); }}
           className="tl-opt" style={o.danger ? { color: 'var(--danger-ink)' } : null}>
-          <span className="block text-[16px]" style={{ fontWeight: 600 }}>{o.label}</span>
+          <span className="flex items-baseline justify-between gap-3 text-[16px]" style={{ fontWeight: 600 }}><span className="min-w-0">{o.label}</span>{o.mark && <span className="text-[13px] shrink-0" style={{ color: o.on ? 'var(--link)' : o.mark === 'Done' ? 'var(--good-ink)' : 'var(--muted)' }}>{o.mark}</span>}</span>
           {o.sub && <span className="block text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{o.sub}</span>}
         </button>
       ))}

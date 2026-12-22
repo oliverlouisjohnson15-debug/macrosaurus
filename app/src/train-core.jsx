@@ -108,11 +108,6 @@ function fmtTonnage(kg, units) {
   const n = +kg || 0;
   return n >= 1000 ? (Math.round(n / 100) / 10) + 't' : Math.round(toDisplayWeight(n, units)) + unitLabel(units);
 }
-function monthShort(iso) {
-  const d = new Date(String(iso || '') + 'T00:00:00Z');
-  if (isNaN(d.getTime())) return '';
-  return MONTHS[d.getUTCMonth()];
-}
 
 function weekRangeLabel(startISO, week) {
   if (!startISO) return 'not scheduled yet';

@@ -248,11 +248,11 @@ const runner = (spy) => {
   };
 };
 
-checkInside('the session menu', runner, S.menu);
+checkInside('the session menu', runner, S.about);
 checkInside('the movement\'s own settings', runner, S.menuMore);
-checkInside('the list of lifts', runner, (ui) => S.press(ui, 'Every lift in this session'));
-checkInside('the machine units sheet', runner, (ui) => { S.menuMore(ui); ui.click('Machine units'); }, ['kg']);
-checkInside('the machine setup sheet', runner, (ui) => { S.menuMore(ui); ui.click('Machine setup'); });
+checkInside('the list of lifts', runner, S.all);
+checkInside('the weight sheet', runner, S.openWeight, ['kg', '2.5']);
+checkInside('the ways round a lift you cannot do', runner, (ui) => { S.log(ui, 8); S.cant(ui); });
 checkInside('the gym editor', (spy) => {
   const d = db();
   d.training.gyms[1].machines = { machine_fly: { use: 'cu_x' } };

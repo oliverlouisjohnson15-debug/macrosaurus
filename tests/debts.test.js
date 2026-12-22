@@ -53,7 +53,7 @@ test('the session gives every set it creates an id, and leaves a resumed old set
   }];
   const ui = mount(A.SessionPlayer, { db, update(fn) { fn(db); }, showToast() {}, sessionId: session.id, blockId: block.id, onExit() {} });
   try {
-    ui.click('Add a set');
+    ui.click('Do one more set');
     const sets = db.training.logs[0].sets.filter(s => s.itemId === first.id);
     assert.ok(sets.length >= 2);
     assert.ok(!sets[0].id, 'the set that was already logged stays as it was');
