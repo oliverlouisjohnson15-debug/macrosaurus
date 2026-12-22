@@ -2098,7 +2098,7 @@
     if (!compound) {
       if (opts.count === 0) return [];
       if (w < 15) return [];
-      return [{ pct: 0.5, weightKg: roundToIncrement(w * 0.5, ex), reps: 10 }];
+      return [{ pct: 0.5, weightKg: roundToIncrement(w * 0.5, ex, opts.spec), reps: 10 }];
     }
     if (w <= barKg * 1.2) return [{ pct: 1, weightKg: barKg || round(w, 1), reps: 10 }];
     // Heavier lifts earn more rungs. A 60kg working set does not need four build-up sets, and
@@ -2116,15 +2116,16 @@
       ramp = ramp.slice(ramp.length - want);
     }
     return ramp.map(function (r) {
-      return { pct: r[0], weightKg: roundToIncrement(Math.max(barKg, w * r[0]), ex), reps: r[1] };
+      return { pct: r[0], weightKg: roundToIncrement(Math.max(barKg, w * r[0]), ex, opts.spec), reps: r[1] };
     }).filter(function (s, i, arr) {
       // Drop a rung that lands on the same weight as the one before it, which happens on light lifts.
       return i === 0 || s.weightKg > arr[i - 1].weightKg;
     });
   }
-  function roundToIncrement(kg, ex) {
-    var inc = (ex && ex.equipment === 'dumbbell') ? 2 : 2.5;
-    return Math.max(inc, Math.round((+kg || 0) / inc) * inc);
+  // To a weight this machine really has: its own step once somebody has said what that is.
+  function roundToIncrement(kg, ex, spec) {
+    var inc = loadUnit(ex, spec);
+    return round(Math.max(inc, Math.round((+kg || 0) / inc) * inc), 4);
   }
 
   // ---- progression ---------------------------------------------------------------------------
@@ -2218,9 +2219,57 @@
   // weights, a pin number is stored as the number, and plates on a side are stored as the total.
   function toMachine(weightKg, spec) {
     var w = +weightKg || 0;
-    if (!spec || spec.unit === 'pin') return round(w, 1);
+    if (!spec || spec.unit === 'pin') return round(w, 2);
     var v = spec.unit === 'lb' ? w * LB : w;
-    return round(spec.perSide ? v / 2 : v, 1);
+    if (spec.perSide) v = v / 2;
+    // Two decimals, because 11.25 is a real weight: at one decimal it read 11.3 and was saved as 11.3.
+    // Pounds are kept in kilograms, so 90 lb comes back as 89.99: a hair off a quarter is the quarter.
+    var q = Math.round(v * 4) / 4;
+    return spec.unit === 'lb' ? (Math.abs(q - v) < 0.03 ? q : round(v, 1)) : round(v, 2);
+  }
+  /* ---- the next weight up, and when to take it ---------------------------------------------------
+     Weights do not always go up in 2.5s. The next one is a notch of THIS machine, or a nearer weight
+     already used on it, so a stack that reads 7, 12, 17 is climbed the way it is built. */
+  function nextWeight(weightKg, dir, ex, spec, used) {
+    var w = +weightKg || 0, inc = loadUnit(ex, spec, w);
+    var to = dir > 0 ? w + inc : w - inc;
+    (used || []).forEach(function (u) {
+      u = +u || 0;
+      if (dir > 0 ? (u > w + 0.02 && u < to) : (u < w - 0.02 && u > to)) to = u;
+    });
+    to = round(to, 4);
+    return dir < 0 && w > 0 && to <= 0 ? w : to;
+  }
+  /* Reps to reach at this weight before the next one is worth taking: enough that the bottom of the
+     range is there on it (Epley). A small notch asks for the top of the range; a big one asks for
+     more reps first, and never for more than eight over. A pin number is not a weight, so there it is
+     the top of the range and no arithmetic. */
+  function repsNeeded(weightKg, nextKg, target, spec) {
+    var lo = +(target && target.repLow) || 8, hi = +(target && target.repHigh) || 12, w = +weightKg || 0;
+    if (!(w > 0) || !(nextKg > w) || (spec && spec.unit === 'pin')) return hi;
+    return Math.max(hi, Math.min(hi + 8, Math.ceil(30 * (nextKg * (1 + lo / 30) / w - 1) - 0.01)));
+  }
+  // What the weight sheet promises, by the rule progressExercise keeps: { kg, reps }.
+  function goUpAt(weightKg, target, ex, opts) {
+    opts = opts || {};
+    var win = progressionWindow(target), spec = opts.spec, fail = styleOf(opts.style).toFailure;
+    var kg = round((+weightKg || 0) + loadStep(ex, weightKg, fail ? 'minmax' : undefined, spec), 4);
+    return { kg: kg, reps: fail ? win.high : spec && spec.explicit ? repsNeeded(weightKg, kg, target, spec) : +(target && target.repHigh) || 12, all: !fail };
+  }
+  /* The next set of the same lift, from the one just done. Only when it fell outside the range:
+     under it, the weight that puts you back in the middle; well over it, one notch up. */
+  function nextSetWeight(weightKg, reps, target, ex, spec, used) {
+    var lo = +(target && target.repLow) || 8, hi = +(target && target.repHigh) || 12, w = +weightKg || 0, r = +reps || 0;
+    var pin = !!(spec && spec.unit === 'pin'), one = w * (1 + r / 30);
+    var at = function (kg) { return (one / kg - 1) * 30; };
+    if (!(w > 0) || !(r > 0)) return { kg: w, why: null };
+    if (r < lo) {
+      var v = nextWeight(w, -1, ex, spec, used), d;
+      while (!pin && at(v) < (lo + hi) / 2 - 1 && (d = nextWeight(v, -1, ex, spec, used)) < v) v = d;
+      return v < w && (pin || at(v) <= hi + 1) ? { kg: v, why: 'down' } : { kg: w, why: 'short' };
+    }
+    var up = nextWeight(w, 1, ex, spec, used);
+    return r > hi && (pin || at(up) >= lo + 1) ? { kg: up, why: 'up' } : { kg: w, why: null };
   }
   function fromMachine(value, spec) {
     var v = +value || 0;
@@ -2553,9 +2602,14 @@
     var avgRir = atTop.reduce(function (a, s) { return a + (s.rir == null ? t.rir : +s.rir); }, 0) / atTop.length;
     next.weightKg = topWeight;
 
-    // Every working set cleared the top of the range: add load and drop back to the bottom.
+    // Every working set cleared the top of the range: add load and drop back to the bottom. Where the
+    // machine's own jump is known and it is a big one, the first set has to earn it (goUpAt).
+    var up = goUpAt(topWeight, t, ex, opts);
+    if (minReps >= t.repHigh && (+atTop[0].reps || 0) < up.reps) {
+      return Object.assign(next, { action: 'reps', reason: 'The next weight up is a big jump. Get ' + up.reps + ' on your first set here and it is yours.' });
+    }
     if (minReps >= t.repHigh) {
-      next.weightKg = round(topWeight + loadStep(ex, topWeight, undefined, opts.spec), 4);
+      next.weightKg = up.kg;
       return Object.assign(next, { action: 'load', reason: 'You cleared ' + t.repHigh + ' on every set last time, so go heavier and aim for ' + t.repLow + ' at ' + t.rir + ' left in the tank.' });
     }
     // Comfortably inside the range: chase reps before weight.
@@ -8835,6 +8889,7 @@
     looksLikeBodyweight: looksLikeBodyweight, retagBodyweight: retagBodyweight, effectiveLoad: effectiveLoad, setIndex: setIndex, strengthOf: strengthOf, foldSessionSets: foldSessionSets, progressionWindow: progressionWindow,
     splitBrand: splitBrand, findDuplicate: findDuplicate, inferPattern: inferPattern, mergeExercise: mergeExercise, atGym: atGym, applyGym: applyGym, suggestGymMachines: suggestGymMachines,
     loadSpecFor: loadSpecFor, specLabel: specLabel, toMachine: toMachine, fromMachine: fromMachine,
+    nextWeight: nextWeight, repsNeeded: repsNeeded, goUpAt: goUpAt, nextSetWeight: nextSetWeight,
     guessLoadUnit: guessLoadUnit, relabelLoads: relabelLoads, loadUnit: loadUnit, loadStep: loadStep, backOffLoad: backOffLoad,
     blockTweak: blockTweak, setDaysPerWeek: setDaysPerWeek, TWEAK_MAX_OPS: TWEAK_MAX_OPS,
     packBlock: packBlock, unpackBlock: unpackBlock, packBlocks: packBlocks, unpackBlocks: unpackBlocks,
