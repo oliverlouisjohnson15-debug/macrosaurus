@@ -17103,7 +17103,7 @@ function FoodTile({ name, isAlcohol, size = 28 }) {
 function _macNums(v) { return Q.macNums(v); }
 function _macScale(m, f) { return Q.macScale(m, f); }
 function _macRound(m) { return Q.macRound(m); }
-function ConfirmFood({ note, per100, source, initial, servingG, servingLabel, branded, perServing, estimated, fiberUnknown, onAdd, onAddMore, onCancel, onRescan, onAskAI, saved, barcode, badgeLabel, asAlcohol, dayRest, dayTarget }) {
+function ConfirmFood({ note, per100, source, initial, servingG, servingLabel, branded, perServing, estimated, fiberUnknown, onAdd, onAddMore, onCancel, onRescan, onAskAI, saved, barcode, badgeLabel, asAlcohol, dayRest, dayTarget, keepBarcode }) {
   useBackClose(onCancel);
   const topRef = useScrolledToTop();
   const basisIsServing = !!perServing;
@@ -17241,7 +17241,7 @@ function ConfirmFood({ note, per100, source, initial, servingG, servingLabel, br
     {/* The commit sits ABOVE "Not the right food?". Below it, the gold button was under the fold behind
         a card offering the AI, on the very screen whose job is to say yes to this food. */}
     {(() => {
-      const payload = { name: v.name || 'Food', source, qtyLabel, macros: final, unit, amount: a, unitNoun: unit === 'g' ? 'g' : servNoun, edited: editedNums || saved, baseMacros: { protein: m.protein, carbs: m.carbs, fat: m.fat, fiber: m.fiber, kcal: m.kcal }, baseKind: per100 ? 'per100' : 'serving', savedServingG: sg, savedServingLabel: servingLabel || '', barcode: barcode || null, is_alcohol: !!asAlcohol, nq: E.edStamp(final.kcal, unit === 'g' ? a : (sg > 0 ? a * sg : 0)), fiberUnknown: needsFibre && !estActive, fiberEst: estActive };
+      const payload = { name: v.name || 'Food', source, qtyLabel, macros: final, unit, amount: a, unitNoun: unit === 'g' ? 'g' : servNoun, edited: editedNums || saved, baseMacros: { protein: m.protein, carbs: m.carbs, fat: m.fat, fiber: m.fiber, kcal: m.kcal }, baseKind: per100 ? 'per100' : 'serving', savedServingG: sg, savedServingLabel: servingLabel || '', barcode: barcode || null, keepBarcode: !!keepBarcode && !editedNums, is_alcohol: !!asAlcohol, nq: E.edStamp(final.kcal, unit === 'g' ? a : (sg > 0 ? a * sg : 0)), fiberUnknown: needsFibre && !estActive, fiberEst: estActive };
       return <>
         <Btn kind={kcalHigh ? 'ghost' : 'accent'} className="w-full mt-3" disabled={a <= 0} style={{ opacity: a <= 0 ? 0.5 : 1 }} onClick={() => onAdd(payload)}>{(kcalHigh || dodgy) ? ('Log ' + final.kcal + ' kcal anyway') : ('Add ' + final.kcal + ' kcal')}</Btn>
         {onAddMore && <Btn kind="ghost" className="w-full mt-2" disabled={a <= 0} style={{ opacity: a <= 0 ? 0.5 : 1 }} onClick={() => onAddMore(payload)}>Add and log another</Btn>}
@@ -18331,9 +18331,18 @@ const BLUR_FLOOR = 3.2; // below this a frame reads as soft (conservative, to av
 // The rear camera behind every camera screen (camera.jsx). Asks for continuous
 // autofocus so macro shots of labels actually focus, and surfaces a torch toggle where the device
 // supports it (the fix for poor lighting). Returns state + a torch toggle; the component owns capture.
+/* Twice what the lens shows now, when it can go that far. Phones number zoom differently, so it is measured
+   from where the lens is rather than assumed to start at 1. */
+function zoomRange(caps, now) {
+  const z = caps && caps.zoom; if (!z || !(z.max > 0)) return null;
+  const from = (now && +now.zoom) || Math.max(+z.min || 1, 1);
+  return from * 2 <= z.max ? { from, to: from * 2 } : null;
+}
 function useCaptureCamera(videoRef) {
   const [err, setErr] = useState(''); const [ready, setReady] = useState(false);
   const [hasTorch, setHasTorch] = useState(false); const [torch, setTorch] = useState(false);
+  const [zooms, setZooms] = useState(null); const [zoomed, setZoomed] = useState(false);   // { from, to } where the lens allows 2x
+  const focus = useRef(false);
   const trackRef = useRef(null);
   useEffect(() => {
     let stream, stopped = false;
@@ -18346,15 +18355,22 @@ function useCaptureCamera(videoRef) {
         try {
           const caps = (track && track.getCapabilities) ? track.getCapabilities() : {};
           if (caps.torch) setHasTorch(true);
-          if (Array.isArray(caps.focusMode) && caps.focusMode.indexOf('continuous') >= 0) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+          setZooms(zoomRange(caps, track.getSettings ? track.getSettings() : {}));
+          focus.current = Array.isArray(caps.focusMode) && caps.focusMode.indexOf('continuous') >= 0;
+          if (focus.current) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
         } catch (_) { /* constraints unsupported - the default focus still works */ }
         videoRef.current.srcObject = stream; await videoRef.current.play(); setReady(true);
       } catch (e) { setErr('blocked'); }
     })();
     return () => { stopped = true; if (stream) stream.getTracks().forEach(t => t.stop()); };
   }, []);
-  const toggleTorch = async () => { const t = trackRef.current; if (!t) return; const on = !torch; try { await t.applyConstraints({ advanced: [{ torch: on }] }); setTorch(on); } catch (_) {} };
-  return { err, ready, hasTorch, torch, toggleTorch };
+  // Constraints replace each other, so the light, the zoom and the focus are always sent together.
+  const apply = async (light, zoom) => {
+    const t = trackRef.current; if (!t) return;
+    const c = {}; if (focus.current) c.focusMode = 'continuous'; if (hasTorch) c.torch = light; if (zooms) c.zoom = zoom ? zooms.to : zooms.from;
+    try { await t.applyConstraints({ advanced: [c] }); setTorch(light); setZoomed(zoom); } catch (_) {}
+  };
+  return { err, ready, hasTorch, torch, toggleTorch: () => apply(!torch, zoomed), canZoom: !!zooms, zoomed, toggleZoom: () => apply(torch, !zoomed) };
 }
 // Is a label OCR result reliable enough to trust the cheap fast model, or should we escalate to the
 // strong model? We escalate when the AI estimated a macro, when numbers are missing, or when the
@@ -18400,24 +18416,30 @@ function parsedFromLabel(est, srcNote) {
 }
 // Did the smart camera's one call come back as a label rather than a meal?
 function isLabelRead(est) { return !!est && (est.kind === 'label' || (!Array.isArray(est.items) && !!(est.per_100g || est.per_serving))); }
+/* How long a barcode lookup may take before the camera says so and offers another way. */
+const LOOKUP_MS = 8000;
+function within(p, ms) {
+  let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error('timeout')), ms); })]).finally(() => clearTimeout(t));
+}
 function PhotoTab({ db, onPick, onAddItems, onAskAI, asAlcohol, autoScan, autoLabel, autoSnap, onExit, onSearch, tip, day }) {
   const run = useRef(0);                      // the read in hand; cancelling moves it on, so a late answer is dropped
   const home = autoSnap ? 'snap' : null;      // where a cancelled read goes back to
   const [meal, setMeal] = useState(null);     // the smart camera's meal: { files, est, err }
-  const [busy, setBusy] = useState(''); const [err, setErr] = useState(''); const [parsed, setParsed] = useState(null); const [mode, setMode] = useState(autoSnap ? 'snap' : autoScan ? 'scan' : autoLabel ? 'label' : null); const [notFound, setNotFound] = useState(false); const [rescan, setRescan] = useState(false);
+  const [busy, setBusy] = useState(''); const [err, setErr] = useState(''); const [parsed, setParsed] = useState(null); const [mode, setMode] = useState(autoSnap ? 'snap' : autoScan ? 'scan' : autoLabel ? 'label' : null); const [lost, setLost] = useState(null);   // a barcode with no answer: { code, why: 'unknown' | 'failed' | 'label' }
+  const [rescan, setRescan] = useState(false);
   // The LogSheet barcode shortcut (and ?action=scan) jump straight into the live scanner.
-  useEffect(() => { if (autoScan) { setNotFound(false); setMode('scan'); } }, [autoScan]);
+  useEffect(() => { if (autoScan) { setLost(null); setMode('scan'); } }, [autoScan]);
   // The LogSheet "Scan label" chip jumps straight into the label camera.
-  useEffect(() => { if (autoLabel) { setNotFound(false); setMode('label'); } }, [autoLabel]);
+  useEffect(() => { if (autoLabel) { setLost(null); setMode('label'); } }, [autoLabel]);
   // One photo from the smart camera. Whatever goes wrong, the photo is kept and can be tried again.
   async function onSnapPhoto(file) {
     const id = ++run.current;
-    setErr(''); setNotFound(false); setBusy('Let me have a look\u2026');
+    setErr(''); setBusy('Let me have a look\u2026');
     try {
       const est = await claudeVision([file], 'Context: food or drink consumed in England. A photo is attached.' + personalFoodHint(db) + '\n\n' + SNAP_LABEL_RULE,
         { model: AI_MODEL, maxTokens: 3000, maxImg: 1568, cacheText: AI_PROMPT });
       if (id !== run.current) return;
-      if (isLabelRead(est)) setParsed(parsedFromLabel(est, 'Read straight from your nutrition label.'));
+      if (isLabelRead(est)) setParsed(labelParsed(est, 'Read straight from your nutrition label.'));
       else if ((+est.kcal || 0) > 0) { setMeal({ files: [file], est }); setMode('meal'); }
       else { setMeal({ files: [file], err: 'I couldn\u2019t see any food or a label in that. Say what it is, or take another.' }); setMode('meal'); }
     } catch (e) { if (id !== run.current) return; setMeal({ files: [file], err: aiErrorText(e, 'The estimate didn\u2019t come back. Try again.') }); setMode('meal'); }
@@ -18433,46 +18455,64 @@ function PhotoTab({ db, onPick, onAddItems, onAskAI, asAlcohol, autoScan, autoLa
       if (id !== run.current) return;
       if (!labelReadReliable(est)) { setBusy('Double-checking the label…'); est = await read(AI_MODEL, 2000); }
       if (id !== run.current) return;
-      setParsed(parsedFromLabel(est, srcNote));
+      setParsed(labelParsed(est, srcNote));
     } catch (e) { if (id !== run.current) return; setErr(aiErrorText(e, 'Could not read that label. Try a sharper photo.')); } setMode(null); setBusy(''); }
-  async function lookupBarcode(code) { const id = ++run.current; setBusy('Got the barcode! Looking it up\u2026'); setErr(''); setNotFound(false);
+  // A barcode, soonest answer first: figures you saved for this exact product need no signal at all. Then
+  // the community's agreed figures and the database, asked together, with a limit on the wait.
+  async function lookupBarcode(code) {
+    const id = ++run.current; setErr(''); setLost(null);
+    const mine = savedByBarcode(db, code);
+    const useSaved = (sc) => { setParsed(Object.assign(parsedFromSaved(sc, 'Using the values you saved for this product.'), { barcode: code, keepBarcode: !!sc.label_kept })); setBusy(''); };
+    if (mine) { useSaved(mine); return; }
+    setBusy('Got the barcode! Looking it up\u2026');
+    const community = (async () => { try { const r = supa && await within(supa.rpc('get_community_food', { p_barcode: code }), LOOKUP_MS / 2); return (r && r.data && r.data[0]) || null; } catch (_) { return null; } })();
+    let product = null, failed = false;
     try {
-      const j = await (await fetch('https://world.openfoodfacts.org/api/v2/product/' + code + '.json')).json();
-      if (id !== run.current) return;
-      const pname = j.product ? (j.product.product_name || 'Product') : '';
-      // Smart foods: if you've corrected this exact product before (by barcode, or by name), start from
-      // your saved figures instead of the database's.
-      const sc = savedByBarcode(db, code) || (pname && savedCorrection(db, pname));
-      if (sc) { setParsed(Object.assign(parsedFromSaved(sc, 'Using the values you saved for this product.'), { barcode: code })); setBusy(''); return; }
-      // Community consensus: if two or more people have scanned and corrected this exact barcode, trust
-      // their agreed figures over the database (and even when the database has no record of it).
-      if (supa) {
-        try { const r = await supa.rpc('get_community_food', { p_barcode: code }); if (id !== run.current) return; const row = r && r.data && r.data[0]; if (row && row.votes >= 2) { setParsed(parsedFromCommunity(row, code)); setBusy(''); return; } } catch (e) {}
-      }
-      if (!j.product) { setNotFound(true); setMode(null); setBusy(''); return; }
-      const n = j.product.nutriments || {};
-      setParsed({ per100: true, source: 'off', branded: true, barcode: code, note: 'From the Open Food Facts database. Check it looks right before logging.', servingG: +j.product.serving_quantity || null, servingLabel: j.product.serving_size || null, fiberUnknown: n.fiber_100g == null, initial: { name: pname, kcal: Math.round(n['energy-kcal_100g'] || 0), protein: n.proteins_100g, carbs: n.carbohydrates_100g, fat: n.fat_100g, fiber: n.fiber_100g } });
-    } catch (e) { if (id !== run.current) return; setErr('Lookup failed. Please try again.'); }
-    setMode(null); setBusy('');
+      product = await within((async () => {
+        const res = await fetch('https://world.openfoodfacts.org/api/v2/product/' + code + '.json');
+        if (!res.ok && res.status !== 404) throw new Error('lookup ' + res.status);   // 404 is an answer: not listed
+        return (await res.json()).product || null;
+      })(), LOOKUP_MS);
+    } catch (_) { failed = true; }
+    if (id !== run.current) return;
+    // Smart foods: a product you corrected before by name starts from your figures too.
+    const named = product && product.product_name && savedCorrection(db, product.product_name);
+    if (named) { useSaved(named); return; }
+    // Community consensus: if two or more people have scanned and corrected this exact barcode, trust
+    // their agreed figures over the database (and even when the database has no record of it).
+    const row = await community;
+    if (id !== run.current) return;
+    if (row && row.votes >= 2) { setParsed(parsedFromCommunity(row, code)); setBusy(''); return; }
+    setBusy('');
+    if (failed) { setLost({ code, why: 'failed' }); return; }
+    // Not listed: the camera stays open and asks for the label. The plain scanner can't take a photo, so
+    // it hands over to the label camera, unless there are no photos left to spend.
+    if (!product) { setLost({ code, why: 'unknown' }); if (mode === 'scan' && aiLeftNow() !== 0) setMode('label'); return; }
+    const n = product.nutriments || {};
+    setParsed({ per100: true, source: 'off', branded: true, barcode: code, note: 'From the Open Food Facts database. Check it looks right before logging.', servingG: +product.serving_quantity || null, servingLabel: product.serving_size || null, fiberUnknown: n.fiber_100g == null, initial: { name: product.product_name || 'Product', kcal: Math.round(n['energy-kcal_100g'] || 0), protein: n.proteins_100g, carbs: n.carbohydrates_100g, fat: n.fat_100g, fiber: n.fiber_100g } });
+    setMode(null);
   }
+  // A label read for a barcode nobody knew is kept under that barcode, so the next scan just works.
+  const labelParsed = (est, note) => { const p = parsedFromLabel(est, note); if (lost && !p.estimated) { p.barcode = lost.code; p.keepBarcode = true; } setLost(null); return p; };
+  const toLabel = () => { if (mode === 'scan') setMode('label'); setLost(l => l && Object.assign({}, l, { why: 'label' })); };
+  const noPhotos = lost && aiLeftNow() === 0;
+  const lostNote = !lost || lost.why === 'failed' ? '' : lost.why === 'label' ? 'Show me the label.'
+    : noPhotos ? 'I don\u2019t know this one. Try searching for it.' : 'I don\u2019t know this one. Show me the label.';
+  const lostAsk = lost && lost.why === 'failed' ? { line: 'I can\u2019t get through. The signal may be weak.',
+    other: !noPhotos ? { label: 'Scan the label', onClick: toLabel } : onSearch ? { label: 'Search', onClick: onSearch } : null,
+    main: { label: 'Try again', onClick: () => lookupBarcode(lost.code) } } : null;
+  const lostProps = { note: lostNote, ask: lostAsk, ignore: lost ? lost.code : '' };
   const cancelRead = () => { run.current++; setBusy(''); };
   useEffect(() => () => { run.current++; }, []);
-  if (parsed) return <ConfirmFood {...parsed} asAlcohol={asAlcohol} onAdd={onPick} onCancel={() => { setParsed(null); setMode(home); }} onRescan={(parsed.source === 'off' || parsed.source === 'community') ? () => { setRescan(true); setParsed(null); setMode('label'); } : undefined} onAskAI={onAskAI} dayRest={day && day.rest} dayTarget={day && day.target} />;
+  if (parsed) return <ConfirmFood {...parsed} asAlcohol={asAlcohol} onAdd={onPick} onCancel={() => { setParsed(null); setMode(home); }} onRescan={(parsed.source === 'off' || parsed.source === 'community') ? () => { setRescan(true); setLost(null); setParsed(null); setMode('label'); } : undefined} onAskAI={onAskAI} dayRest={day && day.rest} dayTarget={day && day.target} />;
   if (mode === 'meal') return <DescribeTab db={db} onPick={onPick} onAddItems={onAddItems} initialFiles={meal && meal.files} initialEst={meal && meal.est} initialErr={meal && meal.err} onBack={() => { setMeal(null); setMode(home); }} day={day} />;
-  if (mode === 'snap') return <SmartCamera buddy={db.buddy} onBarcode={lookupBarcode} onPhoto={onSnapPhoto} onSearch={onSearch} onClose={onExit} tip={tip} reading={busy} onCancelRead={cancelRead} />;
-  if (mode === 'scan') return <LiveScanner buddy={db.buddy} onFound={lookupBarcode} onLabel={() => setMode('label')} onSearch={onSearch} onClose={() => setMode(null)} reading={busy} onCancelRead={cancelRead} />;
-  if (mode === 'label') return <LabelScanner buddy={db.buddy} onCapture={onLabel} reading={busy} onCancelRead={cancelRead} onClose={() => (autoLabel && onExit) ? onExit() : setMode(home)} />;
+  if (mode === 'snap') return <SmartCamera buddy={db.buddy} onBarcode={lookupBarcode} onPhoto={onSnapPhoto} onSearch={onSearch} onClose={onExit} tip={tip} {...lostProps} reading={busy} onCancelRead={cancelRead} />;
+  if (mode === 'scan') return <LiveScanner buddy={db.buddy} onFound={lookupBarcode} onLabel={toLabel} onSearch={onSearch} {...lostProps} onClose={() => { setLost(null); setMode(null); }} reading={busy} onCancelRead={cancelRead} />;
+  if (mode === 'label') return <LabelScanner buddy={db.buddy} onCapture={onLabel} note={lostNote} onSearch={lost ? onSearch : undefined} reading={busy} onCancelRead={cancelRead} onClose={() => lost && !autoLabel ? (setLost(null), setMode(home)) : (autoLabel && onExit) ? onExit() : setMode(home)} />;
   if (busy) return <DinoLoader label={busy} />;
   return (<div>
     <div className="text-[12px] text-[var(--muted)] mb-4">The quickest, most accurate way to log packaged food. No barcode, or not found? Scan the label instead.</div>
-    {notFound && <div className="pixel-box p-3.5 mb-3 fade-in" style={{ background: 'var(--surface3)', borderColor: 'var(--fat)' }}>
-      <div className="text-[12px] mb-2.5" style={{ color: 'var(--text)' }}>That barcode isn't recognised. Scan the nutrition label instead and it will read the numbers for you.</div>
-      <div className="flex gap-2">
-        <Btn kind="accent" className="flex-1" onClick={() => { setNotFound(false); setMode('label'); }}>Scan the label</Btn>
-        <Btn kind="ghost" onClick={() => { setNotFound(false); setMode(home || 'scan'); }}>Try again</Btn>
-      </div>
-    </div>}
-    <button onClick={() => { setNotFound(false); setMode('scan'); }} className="w-full flex items-center gap-3 p-4 text-left active:scale-[.99] transition" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}>
+    <button onClick={() => { setLost(null); setMode('scan'); }} className="w-full flex items-center gap-3 p-4 text-left active:scale-[.99] transition" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}>
       <div className="w-11 h-11 flex items-center justify-center shrink-0" style={{ background: 'rgba(0,0,0,0.12)' }}><Icon.barcode width="24" height="24" /></div>
       <div className="min-w-0"><div className="text-sm font-bold">Scan a barcode</div><div className="text-[11px]" style={{ opacity: 0.85 }}>The quickest, most accurate way to log packaged food.</div></div>
     </button>
@@ -25183,19 +25223,21 @@ function App() {
       if (item.fiberEst) food.fiber_est = true; else if (!fibPending && item.fiberUnknown !== undefined) delete food.fiber_est;
       // Smart foods: if the user corrected the numbers, remember the per-unit values so the next scan or
       // database pick of this food starts from THEIR figures. Barcode kept as the strongest match key.
-      if (food && item.edited && item.baseMacros) {
+      if (food && (item.edited || (item.keepBarcode && item.barcode)) && item.baseMacros) {
         food.corrected = true;
         food.saved_base = item.baseMacros;
         food.saved_kind = item.baseKind || 'per100';
         food.saved_serving_g = +item.savedServingG || 0;
         food.saved_serving_label = item.savedServingLabel || '';
         if (item.barcode) food.barcode = item.barcode;
+        // Read off a label and not touched since: kept for this person, never sent to the community.
+        if (item.keepBarcode) food.label_kept = true; else delete food.label_kept;
       }
       rememberEstimateItems(d, item.rememberItems);
     });
     // Community food DB: if this was a barcoded food whose numbers the user corrected, contribute the
     // correction to the shared consensus (fire-and-forget, aggregate-only, guarded server-side).
-    if (item.edited && item.baseMacros && item.barcode && supa && session) {
+    if (item.edited && !item.keepBarcode && item.baseMacros && item.barcode && supa && session) {
       const b = item.baseMacros;
       supa.rpc('submit_food_correction', { p_barcode: item.barcode, p_kcal: +b.kcal || 0, p_protein: +b.protein || 0, p_carbs: +b.carbs || 0, p_fat: +b.fat || 0, p_fiber: +b.fiber || 0, p_basis: item.baseKind || 'per100', p_serving_g: +item.savedServingG || 0, p_serving_label: item.savedServingLabel || '', p_name: item.name || '', p_source: item.source || '' }).then(function () {}, function () {});
     }

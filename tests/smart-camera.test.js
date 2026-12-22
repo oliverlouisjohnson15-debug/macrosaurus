@@ -136,3 +136,79 @@ test('the gold corners land on the barcode, however the video is cropped', () =>
   assert.deepStrictEqual(Object.assign({}, A.codeBox({ x: 400, y: 400, width: 200, height: 100 }, 1000, 1000, 400, 500)), { left: 136, top: 186, width: 128, height: 78 });
   assert.strictEqual(A.codeBox(null, 1000, 1000, 400, 500), null);
 });
+
+/* ---- barcodes: soonest answer first, a limit on the wait, and the label when nobody knows ---- */
+const CODE = '5000157024671';
+async function scanWith({ db, fetch, supa, auto = 'autoSnap', calls, picks = [] }, then) {
+  const real = { f: A.fetch, s: A.SmartCamera, l: A.LiveScanner, b: A.LabelScanner, v: A.claudeVision, st: A.setTimeout };
+  const cam = {}; let m;
+  const stand = (name) => (p) => { cam.now = name; cam.p = p; return React.createElement('div', null, 'CAM ' + name + ' ' + (p.reading || (p.ask && p.ask.line) || p.note || '')); };
+  A.SmartCamera = stand('smart'); A.LiveScanner = stand('scan'); A.LabelScanner = stand('label');
+  A.fetch = (...a) => { if (calls) calls.push(a[0]); return fetch(...a); };
+  A.claudeVision = async () => LABEL;
+  try {
+    m = mount(A.PhotoTab, { db: A.Store.migrate(Object.assign({ foods: [], log_entries: [], profile: {} }, db)), [auto]: true, onPick: (i) => picks.push(i), onAddItems() {}, onExit() {}, onSearch() {} });
+    await settle();
+    await then(m, cam);
+  } finally { if (m) m.unmount(); Object.assign(A, { fetch: real.f, SmartCamera: real.s, LiveScanner: real.l, LabelScanner: real.b, claudeVision: real.v, setTimeout: real.st }); }
+}
+const read = (cam) => React.act(async () => { cam.p.onBarcode ? cam.p.onBarcode(CODE) : cam.p.onFound(CODE); await new Promise(r => setTimeout(r, 20)); });
+const missing = async () => ({ ok: false, status: 404, json: async () => ({ status: 0 }) });
+
+test('a product you saved opens at once, without asking anyone', async () => {
+  const calls = [];
+  const foods = [{ id: 'f1', name: 'My beans', corrected: true, barcode: CODE, saved_kind: 'per100', saved_base: { kcal: 81, protein: 5, carbs: 13, fat: 0.4, fiber: 4 }, macros: {} }];
+  await scanWith({ db: { foods }, calls, fetch: () => Promise.reject(new Error('offline')) }, async (m, cam) => {
+    await read(cam);
+    assert.ok(m.has('Using the values you saved for this product.') && calls.length === 0);
+  });
+});
+
+test('an unknown barcode asks for the label, and keeps what it reads under that barcode', async () => {
+  const picks = [];
+  await scanWith({ fetch: missing, picks }, async (m, cam) => {
+    await read(cam);
+    assert.ok(m.has('CAM smart I don\u2019t know this one. Show me the label.'));
+    assert.strictEqual(cam.p.ignore, CODE, 'the same packet is not looked up again');
+    await React.act(async () => { cam.p.onPhoto({ name: 'snap.jpg' }); }); await settle();
+    m.click('Add 180 kcal');
+    assert.strictEqual(picks[0].barcode, CODE); assert.strictEqual(picks[0].keepBarcode, true);
+  });
+  await scanWith({ fetch: missing, auto: 'autoScan' }, async (m, cam) => {
+    await read(cam);
+    assert.ok(m.has('CAM label I don\u2019t know this one. Show me the label.'), 'the plain scanner hands over to the label camera');
+  });
+});
+
+test('a lookup that never answers, or a server that is down, offers another way', async () => {
+  for (const f of [() => new Promise(() => {}), async () => ({ ok: false, status: 503, json: async () => ({}) }), () => Promise.reject(new Error('offline'))]) {
+    await scanWith({ fetch: f }, async (m, cam) => {
+      A.setTimeout = (fn, ms) => setTimeout(fn, ms >= 4000 ? 5 : ms);
+      await read(cam);
+      assert.ok(m.has('get through'), 'says so');
+      assert.deepStrictEqual([cam.p.ask.main.label, cam.p.ask.other.label], ['Try again', 'Scan the label']);
+      await React.act(async () => { cam.p.ask.other.onClick(); });
+      assert.ok(m.has('CAM smart Show me the label.') && !cam.p.ask);
+    });
+  }
+});
+
+test('the question is asked on the camera, with its answers as the only controls', () => {
+  const r = render(A.SmartCamera, { onBarcode() {}, onPhoto() {}, onSearch() {}, onClose() {}, aiLeft: 5, ask: { line: 'No luck.', main: { label: 'Try again', onClick() {} }, other: { label: 'Scan the label', onClick() {} } } });
+  assert.ok(r.has('No luck.') && r.has('Try again') && r.has('Scan the label') && !r.html.includes('Take photo'));
+});
+
+test('a label kept for a barcode is saved for the person and never shared untouched', () => {
+  const src = readFileSync(path.join(__dirname, '../app/src/app.jsx'), 'utf8');
+  assert.ok(src.includes('(item.edited || (item.keepBarcode && item.barcode)) && item.baseMacros'));
+  assert.ok(src.includes('if (item.edited && !item.keepBarcode && item.baseMacros && item.barcode && supa && session)'));
+});
+
+test('2x is offered only where the lens can double what it shows', () => {
+  const z = (caps, now) => { const r = A.zoomRange(caps, now); return r && [r.from, r.to]; };
+  assert.deepStrictEqual(z({ zoom: { min: 1, max: 8 } }, { zoom: 1 }), [1, 2]);
+  assert.deepStrictEqual(z({ zoom: { min: 100, max: 800 } }, { zoom: 100 }), [100, 200]);
+  assert.deepStrictEqual(z({ zoom: { min: 0.5, max: 8 } }, {}), [1, 2]);
+  assert.strictEqual(z({ zoom: { min: 1, max: 1.5 } }, { zoom: 1 }), null);
+  assert.strictEqual(z({}, {}), null);
+});

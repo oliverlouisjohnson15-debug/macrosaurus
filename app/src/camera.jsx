@@ -40,19 +40,24 @@ function CamInput({ upload, multiple }) {
    onSearch      the way out to typing it instead
    alt           { icon, label, onClick }: takes Upload's place on the left
    reading       what it is busy with. The picture holds still and the only control is Cancel
+   note          said in place of `line` until something else happens
+   ask           { line, main, other }: a question with one or two answers. The picture holds still
+   ignore        a barcode not to read again
+   zoom          offers 2x where the lens has it: for small print, not for plates
    aiLeft, foot  the cost line; `foot` replaces it
  */
-function CameraScreen({ buddy, title, line, frame = 'full', onPhotos, onBarcode, steady = 1, onSearch, alt, onClose, reading, onCancelRead, aiLeft, foot, tip, multiple, fileName = 'photo.jpg' }) {
+function CameraScreen({ buddy, title, line, frame = 'full', onPhotos, onBarcode, steady = 1, onSearch, alt, onClose, reading, onCancelRead, note, ask, ignore, zoom, aiLeft, foot, tip, multiple, fileName = 'photo.jpg' }) {
   useBackClose(reading && onCancelRead ? onCancelRead : onClose);
   const videoRef = useRef(null); const viewRef = useRef(null);
-  const { err, ready, hasTorch, torch, toggleTorch } = useCaptureCamera(videoRef);
+  const { err, ready, hasTorch, torch, toggleTorch, canZoom, zoomed, toggleZoom } = useCaptureCamera(videoRef);
   const [holding, setHolding] = useState(false);   // letting autofocus settle
   const [blur, setBlur] = useState(null);          // a soft shot awaiting retake or use
   const [still, setStill] = useState(null);        // the shot being read
   const [box, setBox] = useState(null);            // where the barcode was
   const [miss, setMiss] = useState('');
   const det = useRef(null); const alive = useRef(true);
-  const busy = useRef(false); busy.current = holding || !!blur || !!reading;
+  const busy = useRef(false); busy.current = holding || !!blur || !!reading || !!ask;
+  const hold = !!reading || !!ask; const not = useRef(''); not.current = ignore || '';
   const found = useRef(onBarcode); found.current = onBarcode;
   useEffect(() => () => { alive.current = false; }, []);
   useEffect(() => () => { if (still) URL.revokeObjectURL(still); }, [still]);
@@ -60,12 +65,13 @@ function CameraScreen({ buddy, title, line, frame = 'full', onPhotos, onBarcode,
   useEffect(() => {
     if (!reading) { setStill(null); setBox(null); }
     const v = videoRef.current; if (!v || !ready) return;
-    try { if (reading) v.pause(); else { const p = v.play(); p && p.catch && p.catch(() => {}); } } catch (_) {}
-  }, [!!reading, ready]);
+    try { if (hold) v.pause(); else { const p = v.play(); p && p.catch && p.catch(() => {}); } } catch (_) {}
+  }, [!!reading, hold, ready]);
   // A code that was read and then cancelled is left alone until it has been out of the picture a while.
   const skip = useRef('');
   const hit = (c) => {
     skip.current = c.rawValue;
+    try { if (navigator.vibrate) navigator.vibrate(40); } catch (_) {}   // felt, not looked for (Android)
     const v = videoRef.current;
     if (v) setBox({ b: c.boundingBox, vw: v.videoWidth, vh: v.videoHeight });
     found.current(c.rawValue);
@@ -96,7 +102,7 @@ function CameraScreen({ buddy, title, line, frame = 'full', onPhotos, onBarcode,
             if (dead) return;
             let code = codes && codes.length ? codes[0].rawValue : '';
             gone = code ? 0 : gone + 1; if (gone > 5) skip.current = '';
-            if (code && code === skip.current) code = '';
+            if (code && (code === skip.current || code === not.current)) code = '';
             n = code && code === last ? n + 1 : code ? 1 : 0; last = code;
             if (code && n >= steady && !busy.current) { last = ''; n = 0; hit(codes[0]); }
           } catch (_) { /* a frame it couldn't read: try the next */ }
@@ -136,16 +142,17 @@ function CameraScreen({ buddy, title, line, frame = 'full', onPhotos, onBarcode,
   };
   const retake = () => { setBlur(null); setStill(null); };
 
-  const says = reading ? reading : blur ? 'That came out blurry. Shall we try again?'
+  const says = reading ? reading : ask ? ask.line : blur ? 'That came out blurry. Shall we try again?'
     : err ? (onPhotos ? (err === 'blocked' ? 'I can\u2019t see! Turn the camera on in your settings, or upload a photo.' : 'There\u2019s no camera here. Upload a photo instead.')
       : 'I can\u2019t see! Turn the camera on in your settings, or try another way.')
-    : holding ? 'Hold still\u2026' : none ? (reads ? 'Barcodes are still free. Photos come back on the 1st.' : 'You\u2019re out of free photos until the 1st.') : miss || line;
+    : holding ? 'Hold still\u2026' : miss || note || (none ? (reads ? 'Barcodes are still free. Photos come back on the 1st.' : 'You\u2019re out of free photos until the 1st.') : line);
   const cost = foot || (!onPhotos ? (reads ? 'Barcodes are free.' : null) : aiLeft == null ? null
     : <><span className="num text-[14px]" style={{ color: 'var(--text)' }}>{aiLeft}</span>{' free AI ' + (aiLeft === 1 ? 'log' : 'logs') + ' left.' + (reads && !none ? ' Barcodes are free.' : '')}</>);
   const left = none ? <CamSide icon="star" label="Go unlimited" onClick={upsell} /> : alt ? <CamSide {...alt} /> : upload ? <CamSide icon="photo" label="Upload" upload={upload} multiple={multiple} /> : <span />;
   const right = onSearch ? <CamSide icon="search" label="Search" onClick={onSearch} /> : <span />;
   let controls;
   if (reading) controls = onCancelRead ? <button type="button" className="cam-btn" onClick={onCancelRead}>Cancel</button> : null;
+  else if (ask) controls = <>{ask.other && <button type="button" className="cam-btn" onClick={ask.other.onClick}>{ask.other.label}</button>}<button type="button" className="cam-btn gold" onClick={ask.main.onClick}>{ask.main.label}</button></>;
   else if (blur) controls = <><button type="button" className="cam-btn" onClick={() => use([blur])}>Use it anyway</button><button type="button" className="cam-btn gold" onClick={retake}>Retake</button></>;
   else if (err) controls = <>
     {upload && !none ? <label className="cam-btn gold">Upload a photo<CamInput upload={upload} multiple={multiple} /></label>
@@ -163,38 +170,39 @@ function CameraScreen({ buddy, title, line, frame = 'full', onPhotos, onBarcode,
       <div className="cam-bar">
         <button type="button" onClick={onClose} aria-label="Close camera" className="cam-ic"><Icon.close width="24" height="24" /></button>
         <h2 className="flex-1 min-w-0 truncate text-[17px]" style={{ fontWeight: 600 }}>{title}</h2>
-        {hasTorch && !reading && !blur && <button type="button" onClick={toggleTorch} aria-label={torch ? 'Turn flash off' : 'Turn flash on'} aria-pressed={torch} className="cam-ic" style={torch ? { color: 'var(--on-header-accent)' } : undefined}><Icon.bolt width="24" height="24" /></button>}
+        {hasTorch && !hold && !blur && <button type="button" onClick={toggleTorch} aria-label={torch ? 'Turn flash off' : 'Turn flash on'} aria-pressed={torch} className="cam-ic" style={torch ? { color: 'var(--on-header-accent)' } : undefined}><Icon.bolt width="24" height="24" /></button>}
       </div>
       <div ref={viewRef} className="cam-view">
         <video ref={videoRef} playsInline muted className="absolute inset-0 w-full h-full object-cover" />
         {still && <img src={still} alt="" className="absolute inset-0 w-full h-full object-cover" />}
         {err && !still && <Icon.cam width="96" height="96" style={{ color: '#8d86a0' }} />}
-        {!err && ready && !blur && !(reading && still) && <CamFrame shape={frame} box={at} />}
+        {!err && ready && !blur && !ask && !(reading && still) && <CamFrame shape={frame} box={at} />}
+        {zoom && canZoom && ready && !hold && !blur && <button type="button" onClick={toggleZoom} aria-label="Zoom in 2 times" aria-pressed={zoomed} className="cam-zoom">2x</button>}
         {reading && <div className="cam-pips" aria-hidden="true">{[0, 1, 2, 3, 4, 5, 6, 7].map(k => <i key={k} style={{ animationDelay: (k * 0.14) + 's' }} />)}</div>}
       </div>
       <div className="cam-deck"><div className="cam-deck-in">
         <div className="cam-say"><CamBuddy buddy={buddy} /><p role="status">{says}</p></div>
         <div className="cam-ctl">{controls}</div>
         {/* Always there, so the picture never changes size under someone's thumb. */}
-        <div className="cam-foot"><div className="cam-cost">{reading ? null : blur ? (aiLeft != null ? 'No AI log used yet.' : null) : cost}</div>
-          {tip && <div style={{ visibility: reading || blur || err ? 'hidden' : undefined }}>Tip: hold the camera button to say what you ate.</div>}</div>
+        <div className="cam-foot"><div className="cam-cost">{hold ? null : blur ? (aiLeft != null ? 'No AI log used yet.' : null) : cost}</div>
+          {tip && <div style={{ visibility: hold || blur || err ? 'hidden' : undefined }}>Tip: hold the camera button to say what you ate.</div>}</div>
       </div></div>
     </div>
   );
 }
 
 /* ---- the cameras ---- */
-function SmartCamera({ buddy, onBarcode, onPhoto, onSearch, onClose, reading, onCancelRead, aiLeft = aiLeftNow(), tip }) {
+function SmartCamera({ buddy, onBarcode, onPhoto, onSearch, onClose, reading, onCancelRead, note, ask, ignore, aiLeft = aiLeftNow(), tip }) {
   return <CameraScreen buddy={buddy} title="Camera" line="Show me your food, a label or a barcode." steady={2} onBarcode={onBarcode} onPhotos={fs => onPhoto(fs[0])}
-    onSearch={onSearch} onClose={onClose} reading={reading} onCancelRead={onCancelRead} aiLeft={aiLeft} tip={tip} fileName="snap.jpg" />;
+    onSearch={onSearch} onClose={onClose} reading={reading} onCancelRead={onCancelRead} aiLeft={aiLeft} tip={tip} note={note} ask={ask} ignore={ignore} zoom fileName="snap.jpg" />;
 }
-function LiveScanner({ buddy, onFound, onClose, onLabel, onSearch, reading, onCancelRead }) {
+function LiveScanner({ buddy, onFound, onClose, onLabel, onSearch, reading, onCancelRead, note, ask, ignore }) {
   return <CameraScreen buddy={buddy} title="Scan a barcode" line="Fill the frame with the barcode." frame="wide" onBarcode={onFound} onSearch={onSearch}
-    alt={onLabel && { icon: 'menu', label: 'Scan label', onClick: onLabel }} onClose={onClose} reading={reading} onCancelRead={onCancelRead} />;
+    alt={onLabel && { icon: 'menu', label: 'Scan label', onClick: onLabel }} onClose={onClose} reading={reading} onCancelRead={onCancelRead} note={note} ask={ask} ignore={ignore} zoom />;
 }
-function LabelScanner({ buddy, onCapture, onClose, reading, onCancelRead, aiLeft = aiLeftNow() }) {
+function LabelScanner({ buddy, onCapture, onClose, onSearch, note, reading, onCancelRead, aiLeft = aiLeftNow() }) {
   return <CameraScreen buddy={buddy} title="Scan a label" line={'Fit the whole table in. I\u2019ll read the exact numbers.'} frame="tall" onPhotos={fs => onCapture(fs[0])}
-    onClose={onClose} reading={reading} onCancelRead={onCancelRead} aiLeft={aiLeft} fileName="label.jpg" />;
+    onClose={onClose} reading={reading} onCancelRead={onCancelRead} aiLeft={aiLeft} onSearch={onSearch} note={note} zoom fileName="label.jpg" />;
 }
 function MealCamera({ buddy, onFiles, onClose, title = 'Your meal', line = 'Fit the whole plate in.', foot, aiLeft = aiLeftNow(), fileName = 'meal.jpg' }) {
   return <CameraScreen buddy={buddy} title={title} line={line} onPhotos={onFiles} multiple onClose={onClose} foot={foot} aiLeft={foot ? null : aiLeft} fileName={fileName} />;

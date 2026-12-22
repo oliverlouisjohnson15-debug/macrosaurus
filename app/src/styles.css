@@ -1095,6 +1095,9 @@ body:has(.ms-a:not(.ms-side *), button[style*="background: var(--accent)"]:not(:
 .cam-frame i:nth-child(2) { right: 0; top: 0; border-width: 4px 4px 0 0; }
 .cam-frame i:nth-child(3) { left: 0; bottom: 0; border-width: 0 0 4px 4px; }
 .cam-frame i:nth-child(4) { right: 0; bottom: 0; border-width: 0 4px 4px 0; }
+/* 2x, for small print and small barcodes. Only where the lens has it. */
+.cam-zoom { position: absolute; left: calc(50% - 24px); bottom: 14px; width: 48px; height: 44px; background: #17131f; color: #ffffff; font-size: 15px; font-weight: 700; box-shadow: 0 0 0 2px #ffffff; }
+.cam-zoom[aria-pressed="true"] { background: #ffffff; color: #17131f; }
 .cam-pips { position: absolute; left: 0; right: 0; bottom: 22px; display: flex; justify-content: center; gap: 5px; }
 .cam-pips i { width: 18px; height: 12px; background: #ffffff; box-shadow: 0 0 0 2px #17131f; animation: cam-pip 1.12s steps(1) infinite; }
 @keyframes cam-pip { 0%, 50% { opacity: 1; } 51%, 100% { opacity: .35; } }

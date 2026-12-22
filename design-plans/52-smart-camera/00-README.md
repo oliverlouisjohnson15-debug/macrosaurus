@@ -19,6 +19,13 @@
 9. While it reads, the picture holds still and you can cancel. A late answer is dropped. A cancelled
    photo has still been sent, so it may still use a log.
 
+10. A barcode you have saved figures for opens at once, with no signal needed.
+11. A lookup gets 8 seconds. After that: "Try again" or "Scan the label".
+12. An unknown barcode keeps the camera open and asks for the label. The label's figures are saved under
+    that barcode, for you only, so the next scan is instant. Figures the AI estimated are not saved.
+13. 2x zoom shows on the smart, barcode and label cameras where the lens has it. A found barcode buzzes
+    where the browser allows it (Android).
+
 ## One screen for every camera
 
 Canvas: "Macrosaurus camera" (private to the owner). `CameraScreen` replaces four separate black screens:
