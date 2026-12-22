@@ -31,9 +31,8 @@ const type = (r, el, value) => r.type(el, value);
 // The goal-weight and confirm-weight fields are number inputs too; the protein box is the one
 // carrying the band as its min/max.
 const numberBox = (r) => r.host.querySelector('input[type="number"][min][max]');
-// Per-kg protein is set with a stepper (49-cohesion: an exact number in steps is never a slider).
-// The pace stepper is on the same screen, so find this one by its group name.
-const proteinSlider = (r) => r.host.querySelector('[role="group"][aria-label="Protein per kg lean"]');
+// The pace-per-week control is a range input too; the protein one runs over the g/kg lean band.
+const proteinSlider = (r) => r.host.querySelector('input[type="range"][min="1.8"]');
 const open = (extra) => mount(A.GoalEditor, { db: db(extra), update() {}, showToast() {}, onDone() {} })
   .click('Advanced: protein and diet style');
 
@@ -42,18 +41,6 @@ test('the guided slider is still what Goals opens on', () => {
   assert.ok(r.has('g/kg lean mass'), 'the per-kg reading should be on screen: ' + r.text.slice(0, 200));
   assert.ok(r.has('Protein: ' + Math.round(2.4 * 65.1718) + ' g a day'), r.text.slice(0, 300));
   assert.ok(proteinSlider(r), 'and the slider with it');
-});
-
-test('the per-kg stepper moves in 0.1 g/kg steps and stops at the band', () => {
-  const r = open();
-  const g = proteinSlider(r);
-  assert.ok(g.textContent.includes('2.4 g/kg'), g.textContent);
-  const more = () => proteinSlider(r).querySelector('button[aria-label="More: Protein per kg lean"]');
-  r.clickEl(more());
-  assert.ok(proteinSlider(r).textContent.includes('2.5 g/kg'), proteinSlider(r).textContent);
-  for (let i = 0; i < 10; i++) r.clickEl(more());
-  assert.ok(proteinSlider(r).textContent.includes('3.1 g/kg'), 'capped at the top of the band');
-  assert.ok(proteinSlider(r).querySelector('button[aria-label="More: Protein per kg lean"]').disabled, 'and + greys out there');
 });
 
 test('switching to exact grams seeds the box with the figure you were already on', () => {

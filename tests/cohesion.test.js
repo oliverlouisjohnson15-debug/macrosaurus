@@ -1,4 +1,4 @@
-// Design 49 (cohesion): gold once per screen, and exact numbers in steps rather than sliders.
+// Design 49 (cohesion): gold once per screen, and the Stepper primitive Weekly shape uses.
 const test = require('node:test');
 const assert = require('node:assert');
 const { app, render } = require('./helpers/app');
@@ -25,14 +25,6 @@ test('a Stepper greys out each end at its limit and names its buttons', () => {
   assert.ok(h.includes('aria-label="Slower pace"') && h.includes('aria-label="Faster pace"'), h);
   assert.ok(/aria-label="Faster pace"[^>]*disabled|disabled[^>]*aria-label="Faster pace"/.test(h), 'the + at the top should be disabled: ' + h);
   assert.ok(h.includes('1.2 kg/wk'));
-});
-
-test('no screen source sets an exact number with a range slider', () => {
-  const fs = require('node:fs'); const path = require('node:path');
-  const dir = path.join(__dirname, '..', 'app', 'src');
-  for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.jsx'))) {
-    assert.ok(!fs.readFileSync(path.join(dir, f), 'utf8').includes('type="range"'), f + ' still has a slider');
-  }
 });
 
 test('a Field holding buttons is a group, not a label (a tap on its words must not press −)', () => {

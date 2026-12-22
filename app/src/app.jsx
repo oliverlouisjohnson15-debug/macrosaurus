@@ -6497,9 +6497,8 @@ function Wizard({ initial, onDone, onCancel, buddy }) {
       <>
         <Field label="Goal"><Seg value={f.goalType} onChange={v => { set('goalType', v); if (!proteinTouched) set('proteinGPerKgLBM', E.defaultProteinPerKgLBM(v)); }} options={[{ v: 'cut', l: 'Lose fat' }, { v: 'maintain', l: 'Maintain' }, { v: 'gain', l: 'Build muscle' }]} /></Field>
         <Field label="Eating style" hint="How the calories split between carbs and fat. Protein stays the same either way."><Seg value={f.dietStyle} onChange={v => set('dietStyle', v)} options={[{ v: 'balanced', l: 'Balanced' }, { v: 'lower_carb', l: 'Lower carb' }, { v: 'higher_carb', l: 'Higher carb' }]} /></Field>
-        {f.goalType !== 'maintain' && <Field group label="Pace" hint="A steady 0.5 kg a week suits most people. Change it only if you want to.">
-          <Stepper label="Pace" wide value={f.rateKgPerWeek + ' kg/wk'} onDec={() => set('rateKgPerWeek', stepNum(f.rateKgPerWeek, -1, 0.05, 0.1, 1.2))} onInc={() => set('rateKgPerWeek', stepNum(f.rateKgPerWeek, 1, 0.05, 0.1, 1.2))}
-            decOff={f.rateKgPerWeek <= 0.1} incOff={f.rateKgPerWeek >= 1.2} decLabel="Slower pace" incLabel="Faster pace" />
+        {f.goalType !== 'maintain' && <Field label={`Pace: ${f.rateKgPerWeek} kg/week`} hint="A steady 0.5 kg a week suits most people. Drag only if you want to.">
+          <input type="range" min="0.1" max="1.2" step="0.05" value={f.rateKgPerWeek} onChange={e => set('rateKgPerWeek', +e.target.value)} className="w-full accent-[#4A9EEB]" />
           {(() => { const rl = rateLabel(f.rateKgPerWeek, f.goalType); return <div className="text-[12px] mt-1.5" style={{ color: rl.c }}>{rl.t}</div>; })()}
         </Field>}
         {f.goalType !== 'maintain' && <Field label="Goal weight (optional)" hint="Gives the plan a finish line. Leave it blank if you would rather not pick one yet.">
@@ -14303,19 +14302,14 @@ function MacroColumns({ et, tot, entries, onLog, onBalance, strip }) {
 /* Swap a day's calories between carbs and fat; protein and the calorie total stay put. One control,
    used by Today's detail sheet and by the balance sheet that Today's strip and the Food log open. */
 function BalanceSlider({ override, setShift, remCarbs, remFat, word = 'left' }) {
-  // A stepper, not a slider (49-cohesion note 03): 50 kcal a press, about 12 g of carbs, 8 a side.
   const sh = override.shiftKcal || 0;
   return (
     <div className="py-3">
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{'\u2212'} more carbs<br />+ more fat</span>
-        <Stepper label="Shift the day's calories between carbs and fat" wide value={sh === 0 ? 'Even' : (sh > 0 ? '+' : '\u2212') + Math.abs(sh) + ' kcal'}
-          onDec={() => setShift(stepNum(sh, -1, 50, -400, 400))} onInc={() => setShift(stepNum(sh, 1, 50, -400, 400))} decOff={sh <= -400} incOff={sh >= 400}
-          decLabel="50 kcal more to carbs" incLabel="50 kcal more to fat" />
-      </div>
+      <div className="flex justify-between text-[11px] mb-1" style={{ color: 'var(--muted)' }}><span>More carbs</span><span>More fat</span></div>
+      <input type="range" min="-400" max="400" step="10" value={sh} onChange={e => setShift(+e.target.value)} className="w-full accent-[#4A9EEB]" aria-label="Shift the day's calories between carbs and fat" />
       <div className="flex justify-between items-center mt-3">
         <div className="leading-tight"><div className="text-[16px] font-bold tnum" style={{ color: CARB_T }}>{remCarbs}g</div><div className="pf text-[11px] uppercase" style={{ color: 'var(--muted)' }}>carbs {word}</div></div>
-        {sh ? <TextBtn onClick={() => setShift(0)}>Reset</TextBtn> : <span />}
+        {sh ? <TextBtn onClick={() => setShift(0)}>Reset</TextBtn> : <span className="pf text-[11px] uppercase" style={{ color: 'var(--muted)' }}>Balanced</span>}
         <div className="text-right leading-tight"><div className="text-[16px] font-bold tnum" style={{ color: FAT_T }}>{remFat}g</div><div className="pf text-[11px] uppercase" style={{ color: 'var(--muted)' }}>fat {word}</div></div>
       </div>
     </div>
@@ -16429,9 +16423,8 @@ function EditEntryModal({ entry, onSave, onClose, onDelete, onCopy, onDuplicate,
       <AddImpact rest={dayRest} target={dayTarget} add={total} label={label} verb={saveVerb === 'Add' ? 'Adding' : 'Saving'} fibre={{ state: entryFibreState(entry) }} noFibre={isAlc} onFibrePaywall={entryFibreState(entry) === 'unknown' ? fibrePaywall : null} />
       {isAlc && <div>
         <SheetLabel className="block mb-2">Split these calories</SheetLabel>
-        <Field group label="Share as carbs">
-          <Stepper label="Share as carbs" wide value={carbPct + '% carbs'} onDec={() => setSplit(stepNum(carbPct, -1, 10, 0, 100))} onInc={() => setSplit(stepNum(carbPct, 1, 10, 0, 100))}
-            decOff={carbPct <= 0} incOff={carbPct >= 100} decLabel="Less carbs, more fat" incLabel="More carbs, less fat" />
+        <Field label={`${carbPct}% carbs · ${100 - carbPct}% fat`}>
+          <input type="range" min="0" max="100" step="10" value={carbPct} onChange={e => setSplit(+e.target.value)} className="w-full accent-[#4A9EEB]" />
           <div className="text-sm text-[var(--muted)] mt-2 tnum">= {total.carbs}g carbs · {total.fat}g fat</div>
         </Field>
       </div>}
@@ -18693,7 +18686,7 @@ function AlcoholTab({ onPick, day }) {
       add={manual ? { kcal: totalKcal, protein: (+mc.protein || 0) * n, carbs: (+mc.carbs || 0) * n, fat: (+mc.fat || 0) * n } : { kcal: totalKcal, protein: 0, carbs: autoCarbs, fat: autoFat }}
       label={(n > 1 ? n + ' drinks' : '1 drink') + (n > 1 ? ' · ' + perDrink + ' each' : '')} verb="Adding" /></div>
     <div className="mb-3"><Seg value={manual ? 'manual' : 'auto'} onChange={v => setManual(v === 'manual')} options={[{ v: 'auto', l: 'Auto split' }, { v: 'manual', l: 'Enter macros' }]} /></div>
-    {!manual ? (<Field group label="Split of the rest"><Stepper label="Split of the rest" wide value={carbPct + '% carbs'} onDec={() => setCarbPct(stepNum(carbPct, -1, 10, 0, 100))} onInc={() => setCarbPct(stepNum(carbPct, 1, 10, 0, 100))} decOff={carbPct <= 0} incOff={carbPct >= 100} decLabel="Less carbs, more fat" incLabel="More carbs, less fat" /><div className="text-sm text-[var(--muted)] mt-2 tnum">= {autoCarbs.toFixed(1)}g carbs · {autoFat.toFixed(1)}g fat</div></Field>) : (<div className="grid grid-cols-3 gap-3"><Field label="Protein"><NumInput value={mc.protein} onChange={e => setMc(p => Object.assign({}, p, { protein: e.target.value }))} /></Field><Field label="Carbs"><NumInput value={mc.carbs} onChange={e => setMc(p => Object.assign({}, p, { carbs: e.target.value }))} /></Field><Field label="Fat"><NumInput value={mc.fat} onChange={e => setMc(p => Object.assign({}, p, { fat: e.target.value }))} /></Field></div>)}
+    {!manual ? (<Field label={`Split: ${carbPct}% carbs · ${100 - carbPct}% fat`}><input type="range" min="0" max="100" step="10" value={carbPct} onChange={e => setCarbPct(+e.target.value)} className="w-full accent-[#4A9EEB]" /><div className="text-sm text-[var(--muted)] mt-2 tnum">= {autoCarbs.toFixed(1)}g carbs · {autoFat.toFixed(1)}g fat</div></Field>) : (<div className="grid grid-cols-3 gap-3"><Field label="Protein"><NumInput value={mc.protein} onChange={e => setMc(p => Object.assign({}, p, { protein: e.target.value }))} /></Field><Field label="Carbs"><NumInput value={mc.carbs} onChange={e => setMc(p => Object.assign({}, p, { carbs: e.target.value }))} /></Field><Field label="Fat"><NumInput value={mc.fat} onChange={e => setMc(p => Object.assign({}, p, { fat: e.target.value }))} /></Field></div>)}
     <Btn kind="accent" className="w-full mt-1" disabled={totalKcal <= 0} style={{ opacity: totalKcal <= 0 ? 0.5 : 1 }} onClick={add}>Add {n > 1 ? n + ' drinks' : 'drink'}</Btn>
   </div>);
 }
@@ -19038,9 +19031,8 @@ function GoalEditor({ db, update, showToast, onDone }) {
     <Card className="p-5 mb-4">
       {g.goalType !== 'maintain' && <>
         <div className="mb-4"><Seg value={plan} onChange={setPlan} options={[{ v: 'pace', l: 'Pick a pace' }, { v: 'date', l: 'Weight by a date' }]} /></div>
-        {plan === 'pace' && <Field group label="Pace" hint={g.goalType === 'gain' ? 'How fast you aim to gain. A gentler pace stays leaner; faster adds more fat alongside the muscle.' : 'How fast you aim to lose. A gentler pace is easier to sustain; faster brings more hunger.'}>
-          <Stepper label="Pace" wide value={g.rateKgPerWeek + ' kg/wk'} onDec={() => setg('rateKgPerWeek', stepNum(g.rateKgPerWeek, -1, 0.05, 0.1, 1.2))} onInc={() => setg('rateKgPerWeek', stepNum(g.rateKgPerWeek, 1, 0.05, 0.1, 1.2))}
-            decOff={g.rateKgPerWeek <= 0.1} incOff={g.rateKgPerWeek >= 1.2} decLabel="Slower pace" incLabel="Faster pace" />
+        {plan === 'pace' && <Field label={`Pace: ${g.rateKgPerWeek} kg a week`} hint={g.goalType === 'gain' ? 'How fast you aim to gain. A gentler pace stays leaner; faster adds more fat alongside the muscle.' : 'How fast you aim to lose. A gentler pace is easier to sustain; faster brings more hunger.'}>
+          <input type="range" min="0.1" max="1.2" step="0.05" value={g.rateKgPerWeek} onChange={e => setg('rateKgPerWeek', +e.target.value)} className="w-full accent-[#4A9EEB]" />
           {/* Pace as a share of bodyweight, with the evidence-backed ceiling shown either way, so the
               recommended band is visible BEFORE you overshoot it rather than only as a telling-off. */}
           {(() => {
@@ -19114,9 +19106,7 @@ function GoalEditor({ db, update, showToast, onDone }) {
           <Seg value={proteinMode} onChange={pickProteinMode} options={[{ v: 'adaptive', l: 'Adaptive' }, { v: 'perkg', l: 'Per kg lean' }, { v: 'grams', l: 'Exact grams' }]} />
           {proteinMode !== 'adaptive' && <div className="mt-3">{proteinMode === 'grams'
             ? <NumInput value={g.proteinManualG} min={pBounds ? pBounds.min : 1} max={pBounds ? pBounds.max : 400} step="1" onChange={e => setg('proteinManualG', e.target.value)} />
-            : <Stepper label="Protein per kg lean" wide value={(+g.proteinGPerKgLBM).toFixed(1) + ' g/kg'} decOff={g.proteinGPerKgLBM <= 1.8} incOff={g.proteinGPerKgLBM >= 3.1}
-                onDec={() => { setGProteinTouched(true); setg('proteinGPerKgLBM', stepNum(g.proteinGPerKgLBM, -1, 0.1, 1.8, 3.1)); }}
-                onInc={() => { setGProteinTouched(true); setg('proteinGPerKgLBM', stepNum(g.proteinGPerKgLBM, 1, 0.1, 1.8, 3.1)); }} />}</div>}
+            : <input type="range" min="1.8" max="3.1" step="0.1" value={g.proteinGPerKgLBM} onChange={e => { setGProteinTouched(true); setg('proteinGPerKgLBM', +e.target.value); }} className="w-full accent-[#4A9EEB]" aria-label="Protein per kg lean" />}</div>}
         </Field>
 
         {/* What the research puts you on, and the arithmetic that got there. Shown in every mode:
@@ -20626,9 +20616,8 @@ function CycleScreen({ db, update, onBack }) {
         <input type="date" className={inputCls} value={m.lastStart || ''} max={Store.todayISO()} onChange={e => setM({ lastStart: e.target.value || null })} />
         <button onClick={() => setM({ lastStart: Store.todayISO() })} className="text-[12px] text-[var(--link)] mt-1.5">My period started today</button>
       </Field>
-      <Field group label="Average cycle length">
-        <Stepper label="Average cycle length" wide value={(m.cycleLen || 28) + ' days'} decOff={(m.cycleLen || 28) <= 21} incOff={(m.cycleLen || 28) >= 40}
-          onDec={() => setM({ cycleLen: stepNum(m.cycleLen || 28, -1, 1, 21, 40) })} onInc={() => setM({ cycleLen: stepNum(m.cycleLen || 28, 1, 1, 21, 40) })} />
+      <Field label={`Average cycle length: ${m.cycleLen || 28} days`}>
+        <input type="range" min="21" max="40" step="1" value={m.cycleLen || 28} onChange={e => setM({ cycleLen: +e.target.value })} className="w-full accent-[#4A9EEB]" />
       </Field>
       {ph && <div className="text-[12px] mt-1 leading-snug" style={{ color: ph.waterHigh ? 'var(--fat-ink)' : ph.lowWater ? 'var(--good-ink)' : 'var(--muted)' }}>Today: cycle day {ph.cycleDay + 1}, {ph.phase} phase.{ph.waterHigh ? ' Water weight often runs high now (it peaks on day one of your period), so the scale may read up. Your check-in will hold rather than cut on it.' : ph.lowWater ? ' Water weight is at its lowest, so this is the cleanest window for a weigh-in or check-in.' : ' Water weight runs highest around your period; it is settling now.'}</div>}
     </>}
