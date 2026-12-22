@@ -1361,7 +1361,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       onTouchStart={e => { const p = e.touches[0]; swipe.current = e.target.closest && e.target.closest('input,.lb-tabs,.lb-strip,[role=dialog],.fixed') ? null : { x: p.clientX, y: p.clientY }; }}
       onTouchEnd={e => { const a = swipe.current, p = e.changedTouches[0]; swipe.current = null; if (!a || sheet) return; const dx = p.clientX - a.x; if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(p.clientY - a.y)) flipLift(dx < 0 ? 1 : -1); }}>
       <div className="lb-top">
-        <button type="button" onClick={onExit} aria-label={past ? 'Back. Changes are saved' : 'Back to Train. The session keeps running'}><Icon.arrow_left width="24" /></button>
+        <button type="button" onClick={onExit} aria-label={past ? 'Back. Changes are saved' : 'Back to Train. The session keeps running'}><Icon.arrow_left width="24" /><span>{openLogId ? 'Back' : 'Train'}</span></button>
         {away && stageRest ? <span className="lb-clock" aria-hidden="true">{stageRest.left > 0 ? fmtClock(stageRest.left) : 'GO'}</span> : <span className="truncate">{past ? 'Editing ' + relativeDay(dateISO, today).toLowerCase() : name}</span>}
         <button type="button" onClick={() => setSheet('all')} aria-label={'All lifts in this session. ' + doneSets + ' of ' + totalSets + ' sets done'}>All lifts</button>
       </div>

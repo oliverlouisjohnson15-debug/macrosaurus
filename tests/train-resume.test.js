@@ -339,6 +339,24 @@ test('a running session asks for the screen, and gives it back', () => {
   assert.deepEqual(seen, [true, false], 'and hands the chrome back when it closes: ' + JSON.stringify(seen));
 });
 
+// The way out says where it goes. It was a bare arrow, and people looked for an exit and did not find one.
+test('a running session has a named way back to Train', () => {
+  const block = minmax();
+  const db = accountWith(block);
+  const session = T.weekSessions(block, 1)[0];
+  let out = 0;
+  const ui = mount(A.SessionPlayer, {
+    db, update(fn) { fn(db); }, showToast() {},
+    sessionId: session.id, blockId: block.id, onExit() { out++; },
+  });
+  try {
+    const back = ui.host.querySelector('.lb-top button');
+    assert.equal(back.textContent.trim(), 'Train');
+    ui.clickEl(back);
+    assert.equal(out, 1, 'and one tap leaves');
+  } finally { ui.unmount(); }
+});
+
 // ---- the session runner, after the "tick-first" pass -------------------------------------------
 
 // A session part-way through, plus a WEEK OF HISTORY behind it, which is what makes "last time" a
