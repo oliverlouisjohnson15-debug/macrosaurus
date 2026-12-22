@@ -49,6 +49,30 @@ test('the filters narrow the grid and All brings everything back', () => {
   } finally { ui.unmount(); }
 });
 
+test('Push Pull Legs is the author\'s own three days, plus the hinge from the day it drops', () => {
+  const five = T.programmeOf('qp5'), three = T.programmeOf('qp3');
+  const day = (p, n) => p.template.find(d => d.name === n).exercises;
+  assert.deepEqual(three.template.map(d => [d.name, d.dayOfWeek]), [['Push', 0], ['Pull', 2], ['Legs', 4]]);
+  assert.deepEqual(day(three, 'Push'), day(five, 'Push'));
+  assert.deepEqual(day(three, 'Pull'), day(five, 'Pull'));
+  const rdl = day(five, 'Lower').find(e => e.exerciseId === 'rdl');
+  assert.deepEqual(day(three, 'Legs').filter(e => e.exerciseId === 'rdl'), [rdl]);
+  assert.deepEqual(day(three, 'Legs').filter(e => e.exerciseId !== 'rdl'), day(five, 'Legs'));
+});
+
+test('three days a week finds Push Pull Legs, and it starts', () => {
+  let picked = null;
+  const ui = mount(A.ProgrammeGallery, { db: emptyAccount(), onStart: (k, iso) => { picked = [k, iso]; }, onCustomise() {} });
+  try {
+    ui.click('3 days');
+    assert.ok(ui.has('Push Pull Legs') && !ui.has('Express Four') && !ui.has('Upper Lower PPL'), ui.text.slice(0, 300));
+    ui.click('Push Pull Legs');
+    ui.click('Start this programme');
+    ui.clickEl(ui.findEl('Next: your days'));
+    assert.deepEqual(picked, ['qp3', A.Store.todayISO()]);
+  } finally { ui.unmount(); }
+});
+
 test('every programme says who it is for', () => {
   for (const p of T.PROGRAMMES) {
     const s = T.programmeSummary(p.key);
