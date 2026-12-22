@@ -889,3 +889,11 @@ svg[role="img"][tabindex]:focus-visible { outline: 3px solid var(--cursor, var(-
 .ms-coach-in { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hairline); }
 .ms-coach-acts { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 -8px -8px; }
 .ms-coach-a { min-height: 44px; padding: 0 8px; font-size: 14px; font-weight: 600; }
+
+/* ============ 49 COHESION · Gold once (DESIGN.md Colour) ============ */
+/* A screen that has its own gold A button (Start, Check in, Save, Try free) steps the tab bar's
+   raised button down to B: cream with the ink ring. Home has no gold of its own, so its + stays gold. */
+/* `.ms-a` is what Btn sets on its gold tier; the second selector catches the older hand-built gold
+   buttons (Train's Start, the builder's Save) without touching each one. The desktop sidebar
+   (.ms-side) has its own gold Premium door and no tab bar, so it never counts. */
+body:has(.ms-a:not(.ms-side *), button[style*="background: var(--accent)"]:not(:disabled):not(.ms-side *)) .ms-fab { background: var(--card); color: var(--text); }

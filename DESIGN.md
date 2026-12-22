@@ -37,7 +37,10 @@ paper.
 Rules:
 - Paper must read as paper: light and warm, never grey. Dark keeps the app's neon on black. The
   two themes share structure, not palette.
-- Gold appears once per screen: the primary action (or the + in the tab bar).
+- Gold appears once per screen: the primary action (or the + in the tab bar). When a screen has its
+  own gold A button (Start, Check in, Save, Try free), the tab bar's raised button steps down to B,
+  cream with the ink ring; it is gold only where nothing else is (design-plans/49 note 02). This is
+  automatic: `Btn` marks its gold tier `.ms-a`, and styles.css reads the page for it.
 - On paper, text never uses a fill colour (gold, macro hues, bar purple). The audit checks this.
 - Body text contrast is at least 4.5:1 on whatever is painted behind it, in both themes.
 - No glows, no gradients, and no diagonal offset shadows. The dark hero keeps its neon frame but
@@ -161,6 +164,9 @@ Added 2026-12-21 with design-plans/48 (notes 04–08).
   More, and a session is logged in the player. A talk shows Read › Check › Add and "Nothing's added until you
   tap the gold button"; every error offers a next step. While
   the box asks for a number (the weigh-in), the type row hides: one input at a time.
+- **One ask per thing** (design-plans/49 note 01). When the box asks something (the check-in on its
+  day), the page around it doesn't ask again with a button: the row that also names it is a plain
+  row that opens the same thing.
 - **Each piece gets one home** (round 11, design-plans/48 note 11). Home shows one number, one
   character and one question. Anything that explains the number is a quiet line under it in the
   valley (the day's adjustment, "Day closed · Reopen"); tap for why. Anything that asks you something
@@ -197,7 +203,7 @@ detail or forecast as one row that opens it → secondary features as one row ea
 | The person is choosing… | Use |
 |---|---|
 | 2–5 named options | `Seg`, each option showing the number it would give |
-| An exact number in fixed steps | Stepper (− value +). Never a slider |
+| An exact number in fixed steps | `Stepper` (− value +, ends grey out at the limits; `ShapeStepper` is the row form). Never a slider. In a `Field`, pass `group` so a tap on the words doesn't press − |
 | On or off | `RowToggle` |
 | A starting point | `Row` with an icon of its result and a tick |
 | One item of a set (a day, a set, a meal) | Tap it in the hero; its editor opens in place, under it |
