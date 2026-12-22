@@ -304,7 +304,7 @@ function BoxTalk({ db, placeholder, date, idle }) {
    screen. Slide off the button to cancel. */
 function SnapTalkButton({ onSnap, onNoBox, buddy }) {
   const [hold, setHold] = useState(null);   // { words, cancel }
-  const timer = useRef(null); const rec = useRef(null); const held = useRef(false); const words = useRef('');
+  const timer = useRef(null); const rec = useRef(null); const held = useRef(false); const heldEnd = useRef(0); const words = useRef('');
   const stop = (send) => {
     clearTimeout(timer.current);
     try { rec.current && rec.current.stop(); } catch (_) {}
@@ -325,18 +325,22 @@ function SnapTalkButton({ onSnap, onNoBox, buddy }) {
       try { r.start(); } catch (_) { setHold(null); }
     }, 350);
   }
-  function up(e) {
-    const wasHeld = held.current;
-    const cancel = hold && hold.cancel;
-    stop(!cancel);
-    if (!wasHeld && e && e.type === 'pointerup') onSnap();
+  function up() {
+    if (held.current) heldEnd.current = Date.now();
+    stop(!(hold && hold.cancel));
+  }
+  // Snap on click, never on pointerup: on a touch screen the click comes after pointerup and lands on
+  // whatever is there by then, so a sheet opened on pointerup was shut by its own backdrop.
+  function tap() {
+    if (Date.now() - heldEnd.current < 500) return; // the click that ends a hold
+    onSnap();
   }
   return (<>
     <button aria-label="Snap a photo. Hold to talk" className="ms-fab justify-self-center self-start flex items-center justify-center" style={{ marginTop: -14, touchAction: 'none' }}
       onPointerDown={down} onPointerUp={up} onPointerCancel={() => stop(false)}
       onPointerLeave={() => { if (hold) setHold(h => h && Object.assign({}, h, { cancel: true })); }}
       onPointerEnter={() => { if (hold) setHold(h => h && Object.assign({}, h, { cancel: false })); }}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSnap(); } }}
+      onClick={tap}
       onContextMenu={(e) => e.preventDefault()}>
       <Icon.cam width="24" height="24" />
     </button>
