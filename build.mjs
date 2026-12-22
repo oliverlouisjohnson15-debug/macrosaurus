@@ -222,6 +222,15 @@ if (html.includes('<script>\n/*\n * insight.js')) {
 if (html.includes('—')) throw new Error('em dash found in bundle');
 if (!html.includes('ReactDOM.createRoot')) throw new Error('app render call missing');
 
+// ---- the build's identity ----
+// A hash of the page with its own stamp blanked, written into the page and into sw.js. The page carries
+// it so the app knows which build it IS, rather than asking the worker and being told about a newer one.
+const STAMP = /<meta name="build" content="[^"]*" \/>/;
+if (!STAMP.test(html)) html = html.replace('<title>', '<meta name="build" content="" />\n<title>');
+html = html.replace(STAMP, '<meta name="build" content="" />');
+const buildId = createHash('sha256').update(html).digest('hex').slice(0, 12);
+html = html.replace(STAMP, '<meta name="build" content="' + buildId + '" />');
+
 writeFileSync('index.html', html);
 console.log('built index.html:', html.length, 'bytes');
 
@@ -230,7 +239,6 @@ console.log('built index.html:', html.length, 'bytes');
 // sw.js changing. Deriving VERSION from the shell's content hash makes that automatic: every build
 // that changes index.html changes VERSION, gets a fresh cache, and raises the app's reload banner,
 // and a build that changes nothing writes nothing. Bumping it by hand was a step you could forget.
-const buildId = createHash('sha256').update(html).digest('hex').slice(0, 12);
 const sw = read('sw.js');
 const swNext = sw.replace(/const VERSION = '[^']*';/, "const VERSION = '" + buildId + "';");
 if (swNext === sw && !sw.includes("const VERSION = '" + buildId + "';")) {

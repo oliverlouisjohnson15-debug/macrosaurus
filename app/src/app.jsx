@@ -24587,6 +24587,10 @@ function PremiumRecapSheet({ week, db, buddy, buddyLabel, onClose, onKeep }) {
     </PremiumFrame>
   );
 }
+// Is a different build ready behind this page? Silence from the worker is never evidence of one, and a
+// build already reloaded for is not offered twice.
+function buildWaiting(page, worker, tried) { return !!page && !!worker && worker !== page && worker !== tried; }
+
 function App() {
   // ?demo&sprites - the sprite lab. Reviewing animation from static PNGs is guesswork: a pose can
   // look right in a contact sheet and read as a twitch in motion, at the size it actually ships at.
@@ -24979,13 +24983,14 @@ function App() {
   // down and restarted, when the browser evicts the registration and re-registers it, and when it
   // re-claims the page on resume. None of those are a new build, and all of them are routine on an
   // installed PWA, which is why the banner kept appearing on days with no deploy. So ask the worker
-  // which build it is (sw.js answers with its VERSION) and only offer the reload when the answer has
-  // actually moved on from the one this page booted with.
+  // which build it is (sw.js answers with its VERSION) and only offer the reload when that is not the
+  // build stamped into this page.
   const [updateReady, setUpdateReady] = useState(false);
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
     var cancelled = false;
-    var booted = null;      // the build this page started on; null until we get a first answer
+    var tag = document.querySelector('meta[name="build"]');
+    var booted = (tag && tag.getAttribute('content')) || null; // the build this page IS, stamped in by build.mjs
     var lastCheck = 0;      // ms, throttles the network poll for a new sw.js
     var queue = Promise.resolve(); // one comparison at a time, so two can't both claim the baseline
 
@@ -25006,16 +25011,9 @@ function App() {
     function compare() {
       return askVersion().then(function (v) {
         if (cancelled) return;
-        if (booted === null) {
-          // First answer wins the baseline. A controller that won't answer is a build from before
-          // this handler existed, so record it as such: the next worker to take over is genuinely
-          // newer and should raise the banner.
-          if (v) booted = v;
-          else if (navigator.serviceWorker.controller) booted = 'legacy';
-          return;
-        }
-        // No answer later on is a silent worker or a slow device, never evidence of a new build.
-        if (v && v !== booted) setUpdateReady(true);
+        var tried = null;
+        try { tried = sessionStorage.getItem('macrosaurus-reloaded-for'); } catch (_) {}
+        setUpdateReady(buildWaiting(booted, v, tried) ? v : false);
       });
     }
     function schedule() { queue = queue.then(compare); }
@@ -25023,11 +25021,12 @@ function App() {
     function onChange() { schedule(); }
     navigator.serviceWorker.addEventListener('controllerchange', onChange);
 
-    // Poll for a fresh sw.js, but not on every single refocus: on an installed PWA that fires on
-    // every app switch and screen unlock, which is a lot of network for a build that changes daily.
+    // Look for a new build every time you come back to the app. It is one small file, and the half
+    // minute only folds together the two or three events one return can fire. This was fifteen minutes,
+    // so an app left open and switched back to stayed on the old build with nothing to say so.
     function check() {
       var now = Date.now();
-      if (now - lastCheck < 15 * 60 * 1000) return;
+      if (now - lastCheck < 30 * 1000) return;
       lastCheck = now;
       navigator.serviceWorker.getRegistration().then(function (r) {
         if (r) r.update().catch(function () {});
@@ -25037,7 +25036,10 @@ function App() {
     check();
     function onVis() { if (document.visibilityState === 'visible') check(); }
     document.addEventListener('visibilitychange', onVis);
-    return function () { cancelled = true; navigator.serviceWorker.removeEventListener('controllerchange', onChange); document.removeEventListener('visibilitychange', onVis); };
+    window.addEventListener('pageshow', onVis);
+    window.addEventListener('online', onVis);
+    return function () { cancelled = true; navigator.serviceWorker.removeEventListener('controllerchange', onChange); document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pageshow', onVis); window.removeEventListener('online', onVis); };
   }, []);
 
   // Handle launch intents once data is ready: home-screen shortcuts (?action=log/weigh) and Web
@@ -25561,11 +25563,12 @@ function App() {
       {!focusMode && <MobileHeader onOpenPlay={() => setDexOpen(true)} onOpenYou={() => setView('more')} onHome={() => setView('dashboard')} context={appBarContext(view, db)} buddy={db.buddy} away={forageFor(db, Store.todayISO()).status === 'away'} week={week} onPremium={paidPremium || !subKnown ? null : week.inWeek ? () => { setWeekSheet('status'); try { window.MTRACK && MTRACK('premium_week_view', { source: 'appbar' }); } catch (_) {} } : () => openPremium('appbar', week.offerEnds ? 'offer' : 'manual')} />}
       {/* Same rule as the toast: the strip is full width but only the bar inside it is a control, so
           the empty margins either side of it must not eat taps on whatever is underneath. */}
-      {updateReady && <div className="fixed top-0 inset-x-0 z-[100] flex justify-center px-3 pointer-events-none" style={{ paddingTop: 'calc(0.6rem + env(safe-area-inset-top))' }}>
+      {/* Not during a session: the bar would sit on its controls, and it keeps until you are out. */}
+      {updateReady && !focusMode && <div className="fixed top-0 inset-x-0 z-[100] flex justify-center px-3 pointer-events-none" style={{ paddingTop: 'calc(0.6rem + env(safe-area-inset-top))' }}>
         <div className="pixel-box w-full max-w-md flex items-center gap-3 p-3 fade-in pointer-events-auto" style={{ background: 'var(--surface3)', borderColor: 'var(--accent)' }}>
           <PixelEgg size={20} color="var(--accent)" />
           <div className="min-w-0 flex-1 text-[12px]">A new version is ready.</div>
-          <button onClick={() => window.location.reload()} className="pixel-btn px-3 py-2 text-[11px] shrink-0" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}>Reload</button>
+          <button onClick={() => { try { sessionStorage.setItem('macrosaurus-reloaded-for', updateReady); } catch (_) {} window.location.reload(); }} className="pixel-btn px-3 py-2 text-[11px] shrink-0" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}>Reload</button>
         </div>
       </div>}
       {view === 'dashboard' && <Dashboard db={db} update={update} onCheckIn={() => setCheckingIn(true)} onReview={() => setCheckingIn('review')} onWeigh={(k) => setWeighing(k === 'resume' ? 'resume' : true)} setView={setView} onQuickAdd={(opt) => setAdding({ date: Store.todayISO(), mealId: meals[0].id, alc: opt === true, scan: !!(opt && opt.scan), describe: !!(opt && opt.describe) })} showToast={showToast} onOpenRecipe={(id) => { setOpenRecipeId(id); setView('recipes'); }} onOpenFridge={() => { setOpenFridge(true); setView('recipes'); }} onOpenPlay={() => setDexOpen(true)} onTalk={focusBox} isPremium={isPremium} aiCalls={aiCalls} premWeek={week} />}
