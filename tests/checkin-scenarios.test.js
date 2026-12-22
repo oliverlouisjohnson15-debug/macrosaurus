@@ -311,6 +311,19 @@ test('on your day it is simply due, with no early door', () => {
   } finally { ui.unmount(); }
 });
 
+test('a due check-in is asked once: the row opens it, with no second gold button (49-cohesion)', () => {
+  const db = account({ rate: -0.75 });
+  let opened = 0;
+  const ui = at(TODAY, () => mount(A.Goals, { db, update: (fn) => fn(db), showToast() {}, onCheckIn() { opened++; }, onWeigh() {}, onEditPlan() {}, onBack() {} }));
+  try {
+    const row = Array.from(ui.host.querySelectorAll('button')).find(b => b.textContent.includes('Weekly check-in') && b.textContent.includes('Due now'));
+    assert.ok(row, 'the due row should be a button: ' + ui.text.slice(0, 300));
+    assert.ok(!row.querySelector('.ms-a'), 'and carry no gold A button inside it');
+    ui.clickEl(row);
+    assert.strictEqual(opened, 1, 'tapping the row starts the check-in');
+  } finally { ui.unmount(); }
+});
+
 
 // ---- several weeks in a row ----------------------------------------------------------------------
 
