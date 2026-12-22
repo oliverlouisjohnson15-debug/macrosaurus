@@ -880,17 +880,19 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
     return ids.filter(k => by[k].some(s => s.done || !s.optional)).map((k) => {
       const ex = by[k][0].exerciseId, work = by[k].filter(s => !s.type || s.type === 'work'), did = work.filter(s => s.done);
       const spec = Training.loadSpecFor(ex, { gym: homeGym, custom: t.custom, prefs: t.prefs }), was = before(ex, hero.log);
-      const top = did.reduce((a, s) => Math.max(a, +s.weightKg || 0), 0);
+      const top = did.length ? +did[0].weightKg || 0 : 0;
       const lo = +((by[k][0].target || {}).repLow) || 0;
       return { key: k, name: (Training.byId(ex, t.custom) || {}).name || ex, of: by[k].filter(s => !s.optional).length, did: by[k].filter(s => s.done).length,
         plan: !did.length ? 'Not done' : top > 0 || isBodyweightLift(ex, t.custom) ? lbLoad(top, ex, spec, units, t.custom) + ' ×' : '',
-        reps: did.map((s, i) => ({ n: s.reps, up: setState(Object.assign({}, s, { lastTime: s.lastTime || was[i] || was[was.length - 1] || null }), lo) === 'up' })) };
+        reps: did.map((s, i) => ({ n: s.reps, kg: +s.weightKg > 0 ? String(Training.toMachine(s.weightKg, spec)) : 'BW', up: setState(Object.assign({}, s, { lastTime: s.lastTime || was[i] || was[was.length - 1] || null }), lo) === 'up' })) };
     });
   })() : items.map((it, i) => {
-    const h = Training.exerciseHistory(t.logs, it.exerciseId), last = h.length ? h[h.length - 1] : null;
     const spec = Training.loadSpecFor(it.exerciseId, { gym: homeGym, custom: t.custom, prefs: t.prefs });
-    return { key: it.id || i, name: nameLine(it), of: +it.target.sets || 1, did: 0, known: !!last,
-      plan: Training.setsLabel(it.target) + ' × ' + (last && (+last.topWeight > 0 || isBodyweightLift(it.exerciseId, t.custom)) ? lbLoad(last.topWeight, it.exerciseId, spec, units, t.custom) : Training.repLabel(it.target).replace('-', '–')) };
+    // The weight the session will open on, worked out the way it works it out, so the two never differ.
+    const first = Training.prefillSets(it, t.logs, t.custom, { style: block.style, spec: spec }).sets[0] || {};
+    const kg = +first.weightKg || (first.lastTime ? +first.lastTime.weightKg || 0 : 0), known = !!first.lastTime;
+    return { key: it.id || i, name: nameLine(it), of: +it.target.sets || 1, did: 0, known: known,
+      plan: Training.setsLabel(it.target) + ' × ' + (known && (kg > 0 || isBodyweightLift(it.exerciseId, t.custom)) ? lbLoad(kg, it.exerciseId, spec, units, t.custom) : Training.repLabel(it.target).replace('-', '–')) };
   });
   const heroSets = heroCols.reduce((a, c) => a + c.of, 0), heroDid = heroCols.reduce((a, c) => a + c.did, 0);
   const heroUps = heroCols.reduce((a, c) => a + (c.reps || []).filter(x => x.up).length, 0);
@@ -1080,7 +1082,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
         <div className="lb lb-home">
           <LogStage buddy={db.buddy} kind="home" says={voice.text} />
           {answers}
-          <div className="lb-days" role="tablist" aria-label={'Week ' + tabsWeek}>
+          <div className="lb-days" role="tablist" ref={el => { const b = el && el.querySelector('.on'); if (b && b.offsetLeft + b.offsetWidth > el.clientWidth + el.scrollLeft) el.scrollLeft = b.offsetLeft - 16; }} aria-label={'Week ' + tabsWeek}>
             {tabRows.map(x => {
               const on = !!(hero && x.session.id === hero.session.id), nxt = !!(next && x.session.id === next.session.id);
               return <button key={x.session.id} type="button" role="tab" aria-selected={on} className={(on ? 'on' : '') + (x.log && !x.live ? ' full' : '')} onClick={() => open(x)}
@@ -1090,7 +1092,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
           <div className="lb-when">
             <span className="min-w-0">
               <b className="block truncate">{!hero ? 'All done' : heroLive ? 'In progress' : heroDone ? relativeDay(hero.log.dateISO, today) : heroLate ? 'Was ' + WEEKDAYS_FULL[hero.session.dayOfWeek] : heroWeek === prog.week && hero.session.dayOfWeek === todayDow ? 'Today' : WEEKDAYS_FULL[hero.session.dayOfWeek] || 'No day set'}</b>
-              <span className="block truncate">{!hero ? '' : heroLive || (heroDone && heroDid < heroSets) ? heroDid + ' of ' + heroSets + ' sets. ' : heroDone ? lbMany(heroDid, 'set') + '. ' : lbMany(heroSets, 'set') + ', about ' + sessionMins(hero.session.exercises, t.prefs.restSec) + ' min. '}Week {tabsWeek} of {block.weeks}</span>
+              <span className="block">{!hero ? '' : heroLive || (heroDone && heroDid < heroSets) ? heroDid + ' of ' + heroSets + ' sets. ' : heroDone ? lbMany(heroDid, 'set') + '. ' : lbMany(heroSets, 'set') + ', about ' + sessionMins(hero.session.exercises, t.prefs.restSec) + ' min. '}<span className="whitespace-nowrap">Week {tabsWeek} of {block.weeks}</span></span>
             </span>
             <button type="button" className="tl-link" style={{ paddingRight: 0 }} onClick={() => setPlan(true)} aria-label="Programme. Every week, your days and your history">Programme</button>
           </div>

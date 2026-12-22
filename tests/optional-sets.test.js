@@ -56,7 +56,7 @@ test('the optional set is shown, and a movement is finished without it', () => {
     assert.ok(ui.has('2-3 ×') || ui.has('2–3 ×'), 'a 2-3 line reads as one in the list: ' + ui.text.slice(-700));
     S.press(ui, 'Close');
     S.goLift(ui, 'Overhead Machine Triceps Extension');
-    if (ui.has('No particular one')) ui.click('No particular one');
+    if (S.btns(ui).some(b => S.aria(b) === 'No particular one')) S.press(ui, 'No particular one');
     assert.ok(S.slots(ui).some(b => /Optional/.test(b.textContent)), 'the optional set says what it is');
     assert.ok(S.lifts(ui).some(b => S.aria(b).indexOf('Overhead Machine Triceps') === 0 && /0 of 2 sets/.test(S.aria(b))), 'and is not counted as one of the sets to do');
     S.log(ui, 10); S.log(ui, 10);

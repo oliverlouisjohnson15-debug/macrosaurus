@@ -2476,7 +2476,7 @@ function SessionSignOff({ db, facts, units, onDone, onBack, next, stuck, ask }) 
   const praise = Game.sessionPraise(facts);
   const line = signOffLine(praise, facts, buddyName(db), units);
   const party = praise && (praise.kind === 'block_done' || praise.kind === 'first' || praise.kind === 'pr');
-  const lifts = facts.lifts || [], seen = facts.seen || 0, n = seen ? facts.ups || 0 : facts.sets;
+  const lifts = facts.lifts || [], seen = facts.seen || 0, n = facts.ups || facts.sets;
   const after = facts.next ? 'Next is ' + facts.next.name + (facts.next.when ? ' ' + facts.next.when : '') + '.' : null;
   // Rare news is said; an ordinary day is left to the number.
   const said = facts.blockFinished || facts.first ? (line ? line.body : null) : null;
@@ -2491,7 +2491,7 @@ function SessionSignOff({ db, facts, units, onDone, onBack, next, stuck, ask }) 
         </div>
       )}
       <div className="lb-top plain"><h1 className="truncate">{facts.name} done</h1><span>{facts.minutes} min{facts.weekOf ? ' · ' + facts.weekDone + ' of ' + facts.weekOf + ' this week' : ''}</span></div>
-      <LogStage buddy={db.buddy} kind="done" done={{ n: n, text: seen ? 'of ' + lbMany(seen, 'set') + ' beat last time' : (n === 1 ? 'set' : 'sets') + ' in the book' }} />
+      <LogStage buddy={db.buddy} kind="done" done={{ n: n, text: facts.ups ? 'of ' + lbMany(seen, 'set') + ' beat last time' : (n === 1 ? 'set' : 'sets') + ' in the book' }} />
       <div className="lb-page">
         {(said || facts.prs > 0) && <p className="px-4 pt-3 text-[16px]" style={{ lineHeight: '23px' }}>{said || (facts.prs === 1 ? 'And a new best: ' : facts.prs + ' new bests: ') + (facts.prList || []).map(p => p.name).join(', ') + '.'}</p>}
         <div>{lifts.map((l, i) => (
@@ -2538,6 +2538,7 @@ function prFanfare(prefs) {
     setTimeout(() => { try { ctx.close(); } catch (_) {} }, 1200);
   } catch (_) {}
 }
+
 
 // ---- the character sheet ------------------------------------------------------------------------
 // The coverage panel was already a row of bars that looked exactly like RPG stats, so this leans all

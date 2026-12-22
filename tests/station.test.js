@@ -103,7 +103,7 @@ test('the first time a machine line comes up, the card asks which machine, and t
   try {
     S.goLift(ui, 'Hip Dominant Leg Press');
     assert.ok(ui.has('Which machine here?'), ui.text.slice(0, 600));
-    ui.click('Pick my machine');
+    S.press(ui, 'Pick my machine');
     assert.ok(ui.has('The plan says') && ui.has('Hammer Strength leg press'), 'your saved machine for this job is offered first');
     ui.clickEl(ui.findEl('Hammer Strength leg press'));
     assert.ok(ui.has('On Hammer Strength leg press'), 'named under his line: ' + ui.text.slice(0, 600));
@@ -126,7 +126,7 @@ test('"no particular one" is remembered, and with no gym saved the answer makes 
   const ui = open(db, block, session);
   try {
     S.goLift(ui, 'Seated Leg Curl');
-    ui.click('No particular one');
+    S.press(ui, 'No particular one');
   } finally { ui.unmount(); }
   assert.equal(db.training.gyms.length, 1);
   assert.equal(db.training.gyms[0].name, 'My gym');
@@ -139,7 +139,7 @@ test('a new machine can be added from the sheet, with its maker one tap away', (
   const ui = open(db, block, session);
   try {
     S.goLift(ui, 'Seated Leg Curl');
-    ui.click('Pick my machine');
+    S.press(ui, 'Pick my machine');
     ui.click('New machine');
     assert.ok(ui.findEl('Life Fitness') && ui.findEl('Panatta'), 'the makers, as chips');
   } finally { ui.unmount(); }
@@ -220,7 +220,7 @@ test('"no particular one" in a session picked up again is kept, and stops asking
   try {
     assert.ok(ui.has('Standing Lateral Raise (Cable)'), 'his name for the line, resumed: ' + ui.text.slice(0, 500));
     assert.ok(ui.has('Which machine here?'), ui.text.slice(0, 600));
-    ui.click('No particular one');
+    S.press(ui, 'No particular one');
   } finally { ui.unmount(); }
   assert.ok(db.training.gyms[0].lines['an4|Standing Lateral Raise (Cable)'].asWritten);
   ui = open(db, block, session);

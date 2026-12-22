@@ -25,7 +25,24 @@ and carry on, finish early, close and reopen, other days, short on time, notes, 
 Programme, and Photograph the machine. Both exist in the app and are kept.
 Weights, history and the dinosaur's colours on the canvas are samples.
 
-## Still to decide
+## Decided
 
-1. Which dinosaur. Recommended: walks your rest.
-2. The line or rep keys. Recommended: the line.
+The dinosaur walks your rest. The line is the input.
+
+## Built, and a full workout run through it
+
+The app's real pages, walked start to finish in a browser at 390 light and dark and 320 by 560, on made-up
+sessions and on a read-only copy of a real history (four sessions of a real week, 51 sets). Found and fixed:
+
+- "How hard was it?" was asked again after leaving and coming back. Now once.
+- A heavier set that fell short of the range was drawn as a beat. Now plain, and the next set comes down.
+- A note such as "Seat 4" was only a note. It can now be saved as the set-up.
+- **A session opened and left hid that day's real one**: last time's weights came back empty. This is in the
+  live app too. `Training.workOn` reads the log with the work in it.
+- Asked for 22 kg dumbbells in a gym that has 22.5. A weight used on that lift before now wins.
+- The finish page hid that later sets were lighter. The weight is written again wherever it changes.
+- The reps waiting on the line dropped one every set. They now follow how today compares with last time.
+- The rest clock scrolled away on the smallest phones. It takes the title's place at the top.
+- The Train page and the session could show different weights. They now ask the same function.
+
+Tests: `tests/train-logbook.test.js`. Not checked: photographing a real machine.

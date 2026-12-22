@@ -433,7 +433,7 @@ test('the warm-up is a step of its own, and goes once you are under the bar', ()
   const fx = partWayAccount();
   const ui = runner(fx);
   try {
-    if (ui.has('No particular one')) ui.click('No particular one');
+    if (S.btns(ui).some(b => S.aria(b) === 'No particular one')) S.press(ui, 'No particular one');
     assert.match(S.slots(ui)[0].textContent, /Warm-up\d[\d.]*×\d/, 'as weights, not a feature to find: ' + ui.text.slice(0, 400));
     S.log(ui, 8);
     assert.doesNotMatch(ui.text, /Warm-up/, 'and gone after the first set');
@@ -442,18 +442,18 @@ test('the warm-up is a step of its own, and goes once you are under the bar', ()
 
 test('finishing a movement moves you to the next one with work left, not the next one along', () => {
   // Sessions get done out of order - a rack is busy, so the accessory goes first - and advancing
-  // blindly to ii + 1 landed you on a card of ticks you had already filled.
-  const set = (done) => ({ sets: [{ done: done }, { done: done }] });
-  const items = [set(true), set(true), set(false), set(false)];
-  assert.equal(A.nextUnfinished(items, 0), 2, 'movement 1 is already done, so it is skipped');
-  assert.equal(A.nextUnfinished(items, 2), 3, 'and the ordinary case still goes to the next one');
-  // Out of order cuts both ways: finish the last thing first and everything left is ABOVE you.
-  assert.equal(A.nextUnfinished([set(false), set(true), set(true)], 2), 0, 'it wraps to the start');
-  // A part-finished movement is still work.
-  assert.equal(A.nextUnfinished([set(true), { sets: [{ done: true }, { done: false }] }], 0), 1,
-    'one set left is still one set left');
-  // Nothing left anywhere is the end of the session, not a jump back to where you already are.
-  assert.equal(A.nextUnfinished([set(true), set(true)], 0), -1, 'and it says so when there is nothing');
+  // blindly to the next number landed you on a card of ticks you had already filled.
+  const ui = runner(partWayAccount());
+  try {
+    S.ready(ui);
+    const total = S.lifts(ui).length, finish = () => { const at = S.liftName(ui); for (let i = 0; i < 8 && S.liftName(ui) === at; i++) { if (S.gold(ui)) S.go(ui); else S.press(ui, '1 or 2'); } };
+    const names = S.lifts(ui).map(b => S.aria(b).split(', lift ')[0]);
+    S.goLift(ui, names[1]); S.ready(ui); finish();                          // the second lift first
+    S.goLift(ui, names[0]); S.ready(ui); finish();                          // then the first
+    assert.equal(S.liftName(ui), names[2], 'the second is done, so it is skipped');
+    S.goLift(ui, names[total - 1]); S.ready(ui); finish();                  // the last thing early
+    assert.equal(S.liftName(ui), names[2], 'everything left is above you, so it wraps');
+  } finally { ui.unmount(); }
 });
 
 test('the receipt writes straight sets the way a lifter writes them', () => {

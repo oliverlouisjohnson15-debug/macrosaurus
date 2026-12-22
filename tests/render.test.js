@@ -327,7 +327,7 @@ test('ticking a set does not take the plan away from the movement', () => {
   });
   try {
     // The author's note is what the strip says before the first set, once the machine is settled.
-    ui.click('No particular one');
+    S.press(ui, 'No particular one');
     assert.ok(ui.has('Pause for a second at the bottom.'), 'the note is there to begin with: ' + ui.text.slice(0, 300));
     S.menuMore(ui).click('One more set');
     assert.ok(ui.has('Pause for a second at the bottom.'), 'and it is still there after an edit');

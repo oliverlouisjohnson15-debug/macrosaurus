@@ -23,11 +23,12 @@ test('vsLastTime: same weight compares reps, heavier says by how much, lighter u
   assert.equal(A.vsLastTime({ done: false, weightKg: 45, reps: 9, lastTime: { weightKg: 45, reps: 6 } }, kg), null);
 });
 
-test('soFarLine sums the movement up once sets are in', () => {
-  const set = (w, r, lw, lr) => ({ done: true, weightKg: w, reps: r, lastTime: { weightKg: lw, reps: lr } });
-  assert.equal(A.soFarLine([set(45, 9, 45, 6), set(45, 8, 45, 7)], kg).text, 'Both sets so far ahead of last time.');
-  assert.equal(A.soFarLine([set(45, 9, 45, 6), set(45, 5, 45, 7)], kg).text, '1 of 2 sets so far ahead of last time.');
-  assert.equal(A.soFarLine([{ done: false }], kg), null);
+test('a set beats last time only when it is a better set, and that is what the finish page counts', () => {
+  const st = (w, r, lw, lr, lo) => A.setState({ done: true, weightKg: w, reps: r, lastTime: { weightKg: lw, reps: lr } }, lo);
+  assert.equal(st(45, 9, 45, 6, 6), 'up');
+  assert.equal(st(45, 5, 45, 7, 6), 'done');
+  assert.equal(st(50, 4, 45, 6, 6), 'done', 'heavier, but short of the range, is not a beat');
+  assert.equal(A.setState({ done: false }, 6), 'todo');
 });
 
 // Week 2's first session has a both-to-failure isolation line, which is where back-off sets live.

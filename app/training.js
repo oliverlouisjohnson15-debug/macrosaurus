@@ -8705,6 +8705,32 @@
   // So the target is reps at an RIR, last time's numbers sit underneath as the reference, and the
   // person picks the weight that hits it. `suggested` is still computed and still explains itself,
   // but it is a note, not a number typed into the box on their behalf.
+  /* The working sets done on one movement on one day. A day can hold two logs - a session opened and
+     left, then the one that was trained - so it is the log with the WORK in it, not the first one. */
+  function workOn(logs, exerciseId, dateISO, notId) {
+    var out = [];
+    (logs || []).forEach(function (l) {
+      if (l.dateISO !== dateISO || (notId && l.id === notId)) return;
+      var did = (l.sets || []).filter(function (s) { return s.exerciseId === exerciseId && s.done && (!s.type || s.type === 'work'); });
+      if (did.length) out = did;
+    });
+    return out;
+  }
+  /* A weight you have had on this machine before beats one worked out from an assumed step: 22 asked
+     of dumbbells that go 20, 22.5, 25 is a weight that is not on the rack. Only within about half a
+     step, and only on the same side of last time, so going up still goes up. */
+  function nearUsed(kg, lastKg, logs, ex, exerciseId, spec) {
+    var reach = loadUnit(ex, spec, kg) * 0.6, best = null;
+    if (Math.abs(kg - lastKg) < 0.001) return kg;
+    (logs || []).forEach(function (l) {
+      (l.sets || []).forEach(function (s) {
+        var w = +s.weightKg || 0;
+        if (s.exerciseId !== exerciseId || !s.done || !(w > 0) || Math.abs(w - kg) > reach || (w - lastKg) * (kg - lastKg) <= 0) return;
+        if (best == null || Math.abs(w - kg) < Math.abs(best - kg)) best = w;
+      });
+    });
+    return best == null ? kg : best;
+  }
   function prefillSets(sessionExercise, logs, custom, opts) {
     opts = opts || {};
     var t = sessionExercise.target || {};
@@ -8712,11 +8738,11 @@
     var style = styleOf(opts.style);
     var hist = exerciseHistory(logs, sessionExercise.exerciseId);
     var last = hist.length ? hist[hist.length - 1] : null;
-    var prevSets = last ? (logs.filter(function (l) { return l.dateISO === last.dateISO; })[0].sets || [])
-      .filter(function (s) { return s.exerciseId === sessionExercise.exerciseId && s.done && (!s.type || s.type === 'work'); }) : [];
+    var prevSets = last ? workOn(logs, sessionExercise.exerciseId, last.dateISO) : [];
     var progressed = prevSets.length
       ? progressExercise(t, prevSets, ex, { style: opts.style, history: hist, spec: opts.spec })
       : null;
+    if (progressed && +progressed.weightKg > 0) progressed.weightKg = nearUsed(+progressed.weightKg, +prevSets[0].weightKg || 0, logs, ex, sessionExercise.exerciseId, opts.spec);
     var n = (progressed && progressed.sets) || t.sets || 3;
     // A "2-3 sets" line: the plan's sets, then the extra ones as OPTIONAL rows. An optional row is
     // there to tick if you have it in you; until it is ticked it is not work outstanding, so the
@@ -8894,7 +8920,7 @@
     nextWeight: nextWeight, repsNeeded: repsNeeded, goUpAt: goUpAt, nextSetWeight: nextSetWeight,
     guessLoadUnit: guessLoadUnit, relabelLoads: relabelLoads, loadUnit: loadUnit, loadStep: loadStep, backOffLoad: backOffLoad,
     blockTweak: blockTweak, setDaysPerWeek: setDaysPerWeek, TWEAK_MAX_OPS: TWEAK_MAX_OPS,
-    packBlock: packBlock, unpackBlock: unpackBlock, packBlocks: packBlocks, unpackBlocks: unpackBlocks,
+    workOn: workOn, packBlock: packBlock, unpackBlock: unpackBlock, packBlocks: packBlocks, unpackBlocks: unpackBlocks,
     blocksFromGrid: blocksFromGrid, remapBlocks: remapBlocks,
     PROGRAMMES: PROGRAMMES, programmeOf: programmeOf, programmeBlock: programmeBlock, programmeSummary: programmeSummary,
     PROGRAMME_FAMILIES: PROGRAMME_FAMILIES, familyOf: familyOf, programmeFamilies: programmeFamilies, variantDiff: variantDiff,

@@ -44,16 +44,18 @@ function lbPages(logs, exId, itemId, beforeISO, notId, n) {
     }).filter(Boolean).slice(0, n || 3);
 }
 
-/* The number of reps already on the line when you reach it: what today's last set, or this set last
-   time, says you will get at this weight. Within the range unless you are already past it. */
+/* The number of reps already on the line when you reach it: this set last time, moved by how today's last
+   set went against its own last time. With no last time, one fewer than the set before. Within the range
+   unless you are already past it. */
 function lbLikely(done, last, kg, target) {
   const lo = (target && +target.repLow) || 8, hi = (target && +target.repHigh) || Math.max(lo, 12);
   const at = (s) => {
     const w = +s.weightKg || 0, r = +s.reps || 0;
     return w > 0 && kg > 0 ? (w * (1 + r / 30) / kg - 1) * 30 : r;
   };
-  const r = done ? at(done) - 1 : last ? at(last) : (lo + hi) / 2;
-  const top = last && +last.reps >= hi && !done ? +last.reps + 1 : hi;
+  const was = done && done.lastTime && +done.lastTime.reps > 0 ? done.lastTime : null;
+  const r = done && last && was ? at(last) + at(done) - at(was) : done ? at(done) - 1 : last ? at(last) : (lo + hi) / 2;
+  const top = last && +last.reps >= hi && (!done || was) ? +last.reps + 1 : hi;
   return Math.max(lo, Math.min(top, Math.round(r)));
 }
 
@@ -79,7 +81,7 @@ function LogStage({ buddy, says, rest, done, kind }) {
   const tiny = kind === 'play' && tall < 620, px = tall < 740 || W < 360 ? 4 : 5;
   const left = rest ? rest.left : 0, total = rest ? rest.total : 1, age = rest ? rest.total - rest.left : 0;
   const resting = !!rest && left > 0, go = !!rest && left <= 0, soon = resting && left <= 10, green = go || soon;
-  const H = tiny ? 110 : kind === 'play' ? 65 + 21 * px : 45 + 21 * px;
+  const H = tiny ? 110 : kind === 'play' ? 65 + 21 * px : 45 + 21 * px + (W < 360 ? 18 : 0);
   // The walk.
   const end = Math.floor((W - 31 * px) / px) * px, a = Math.max(0, age - 5), legs = Math.max(1, Math.floor((total - 15) / 8));
   const along = Math.min(1, (Math.floor(a / 8) + Math.min(1, (a % 8 + 1) / 2)) / legs);
@@ -155,13 +157,14 @@ function RepStrip({ at, lo, hi, onPick }) {
   );
 }
 
-// One lift on a list: its number or a tick, its name, and what was written. Used by every list.
+// One lift on a list: its number or a tick, its name, and what was written, the weight again wherever it
+// changed. Used by every list.
 function LogRow({ no, full, name, plan, reps, on, onClick, label, tall }) {
   const inside = (
     <>
       <span className="lb-no">{full ? <Icon.check width="20" style={{ color: 'var(--lb-ink)' }} /> : no}</span>
       <span className="lb-rowname" style={{ fontWeight: on ? 700 : 500 }}>{name}</span>
-      <span className="lb-wrote">{plan}{(reps || []).map((r, i) => <span key={i} className="num" style={{ color: r.up ? 'var(--good-ink)' : 'var(--lb-ink)' }}>{r.n}</span>)}</span>
+      <span className="lb-wrote">{plan}{(reps || []).map((r, i, all) => <React.Fragment key={i}>{i > 0 && r.kg != null && r.kg !== all[i - 1].kg && <span className="then">{r.kg} ×</span>}<span className="num" style={{ color: r.up ? 'var(--good-ink)' : 'var(--lb-ink)' }}>{r.n}</span></React.Fragment>)}</span>
     </>
   );
   const cls = 'lb-row' + (on ? ' on' : '') + (tall ? ' tall' : '');

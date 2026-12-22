@@ -80,31 +80,7 @@ function vsLastTime(s, fmt) {
   const ahead = w > 0 && lw > 0 && e(w, r) > e(lw, lr) * 1.005;
   return { tone: ahead ? 'ahead' : 'behind', text: 'Last time ' + (lw > 0 ? fmt(lw) : 'BW') + ' × ' + lr };
 }
-// The movement so far, in one line, for the place the pre-lift coaching note used to be.
-function soFarLine(work, fmt) {
-  const cmp = work.filter(x => x.done).map(x => vsLastTime(x, fmt || String)).filter(Boolean);
-  if (!cmp.length) return null;
-  const n = cmp.length, a = cmp.filter(c => c.tone === 'ahead').length, lv = cmp.filter(c => c.tone === 'level').length;
-  if (a === n) return { ahead: true, text: n === 1 ? 'Ahead of last time on that set.' : (n === 2 ? 'Both sets so far' : 'All ' + n + ' sets so far') + ' ahead of last time.' };
-  if (a > 0) return { ahead: true, text: a + ' of ' + n + ' sets so far ahead of last time.' };
-  if (lv === n) return { ahead: false, text: 'Level with last time so far.' };
-  return { ahead: false, text: 'Under last time so far. Some days are like that.' };
-}
 
-function nextUnfinished(items, from) {
-  const n = (items || []).length;
-  for (let step = 1; step <= n; step++) {
-    const i = (from + step) % n;
-    if (i === from) break;
-    const it = items[i];
-    // WORK sets only. Warm-up rows are rarely ticked, so counting them left every movement somebody
-    // had added a warm-up to reading as unfinished for ever - and sent both the auto-advance and the
-    // rest bar's "next" button to a card of green ticks, which is the exact failure this exists to
-    // prevent.
-    if (it && it.sets && it.sets.some(s => !s.done && isWorkRow(s))) return i;
-  }
-  return -1;
-}
 
 /* `onExit` steps OUT of the session and leaves it open, so the tab can offer it straight back.
    `onFinish` ends it. Two different things, and until now one control did both: leaving threw away
@@ -224,10 +200,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
         const on = existing.dateISO || today;
         const hist = Training.exerciseHistory(t.logs, sx.exerciseId).filter(h => h.dateISO < on);
         const prevDay = hist.length ? hist[hist.length - 1] : null;
-        const prevLog = prevDay
-          ? t.logs.filter(l => l.dateISO === prevDay.dateISO && l.id !== existing.id)[0]
-          : null;
-        const rows = prevLog ? (prevLog.sets || []) : [];
+        const rows = prevDay ? Training.workOn(t.logs, sx.exerciseId, prevDay.dateISO, existing.id) : [];
         // Prefer the same LINE of that session where the log carries item ids; fall back to the
         // movement for logs written before they existed.
         const byItem = rows.filter(r => r.itemId && sx.itemId && r.itemId === sx.itemId
@@ -445,6 +418,13 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     const el = pageRef.current && pageRef.current.querySelector('[data-line="now"]');
     if (el && el.scrollIntoView && pageRef.current.scrollHeight > window.innerHeight) { try { el.scrollIntoView({ block: 'nearest' }); } catch (_) {} }
   }, [focus, items, sel]);
+  // Once the stage has scrolled away, the clock takes the session's name's place at the top.
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const on = () => setAway((window.scrollY || 0) > 56);
+    window.addEventListener('scroll', on, { passive: true });
+    return () => window.removeEventListener('scroll', on);
+  }, []);
   function persist(nextItems, nextNotes, nextExNotes) {
     const flat = [];
     (nextItems || items).forEach(it => {
@@ -1260,7 +1240,10 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     if (warm) return 'Warm-up. ' + warm.reps + ' easy ' + (warm.reps === 1 ? 'one' : 'ones') + '.';
     if (row0.type === 'warmup') return 'Warm-up. Keep it easy.';
     if (needsWeight) {
-      const ref = !pages.length && Training.lastReference(t.logs, it0.exerciseId, today, t.custom);
+      const own = pages.length ? null : Training.lastReference(t.logs, it0.exerciseId, today, t.custom);
+      // A machine that stands in for the plan's lift here: what you did on that one is the place to start.
+      const from = !own && !pages.length && it0.baseExerciseId && it0.baseExerciseId !== it0.exerciseId ? Training.lastReference(t.logs, it0.baseExerciseId, today, t.custom) : null;
+      const ref = own || (from ? Object.assign({}, from, { borrowed: true }) : null);
       return ref && ref.borrowed ? 'New to you. You did ' + wStr(ref.best.weightKg, it0.exerciseId) + ' × ' + ref.best.repsAtBest + ' on ' + ((Training.byId(ref.fromId, t.custom) || {}).name || 'the plain version').toLowerCase() + '.' : 'New to you. Pick a weight you know you can do.';
     }
     if (it0.technique && lastRow && it0.technique.length < 60) return 'Last set: ' + it0.technique.replace(/\.$/, '') + '.';
@@ -1334,14 +1317,15 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       showToast && showToast('Swapped for what is here.');
       setUnavailable([]);
     }, 'Leave them', () => setUnavailable([]))
+    : setupish && !past && !noSetup[note0] ? ask('Is that how you set the machine up?', 'Save as set-up', () => saveSetup(focus, note0), 'Just a note', () => setNoSetup(m => Object.assign({}, m, { [note0]: true })))
     // Which lift, then which machine for it.
     : it0.choice && !it0.slot && freshLift ? <div className="lb-ask"><p className="mb-2">The plan gives you a choice.</p><ChoiceToggle item={it0} custom={t.custom} onPick={(id) => pickChoice(focus, id)} locked={false} /></div>
     : !past && row0 && block && !stationDone[it0._k] && !setup0 && Training.stationAsks(block, it0, gym, t.custom, t.prefs.stationSkips)
-      ? ask(<><b>Which machine here?</b> Pick the exact one and your numbers stay on it. Asked once.</>, 'Pick my machine', () => setStationFor(focus), 'No particular one', () => pickStation(focus, null))
+      ? <div className="lb-ask one"><b>Which machine here?</b>
+        <button type="button" className="tl-link" onClick={() => setStationFor(focus)} aria-label="Pick my machine. Your numbers stay on it, and it is asked once">Pick it</button>
+        <button type="button" className="tl-link quiet" onClick={() => pickStation(focus, null)} aria-label="No particular one">Any</button></div>
     : it0.swap && freshLift ? ask('Level 3 times running. A change of lift usually moves it.', 'Change it', () => setSwapping(focus), 'Keep it', () => mutate(n => { n[focus].swap = null; }))
-    : setupish && !past ? ask('Is that how you set the machine up?', 'Save as set-up', () => saveSetup(focus, note0), 'Just a note', () => setNoSetup(m => Object.assign({}, m, { [note0]: true })))
     : null;
-  const showQuestion = question && !(setupish && noSetup[note0]) ? question : null;
 
   const tabs = items.map((it, i) => {
     const w = it.sets.filter(isWorkRow), did = w.filter(s => s.done).length;
@@ -1360,7 +1344,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       onTouchEnd={e => { const a = swipe.current, p = e.changedTouches[0]; swipe.current = null; if (!a || sheet) return; const dx = p.clientX - a.x; if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(p.clientY - a.y)) flipLift(dx < 0 ? 1 : -1); }}>
       <div className="lb-top">
         <button type="button" onClick={onExit} aria-label={past ? 'Back. Changes are saved' : 'Back to Train. The session keeps running'}><Icon.arrow_left width="24" /></button>
-        <span className="truncate">{past ? 'Editing ' + relativeDay(dateISO, today).toLowerCase() : name}</span>
+        {away && stageRest ? <span className="lb-clock" aria-hidden="true">{stageRest.left > 0 ? fmtClock(stageRest.left) : 'GO'}</span> : <span className="truncate">{past ? 'Editing ' + relativeDay(dateISO, today).toLowerCase() : name}</span>}
         <button type="button" onClick={() => setSheet('all')} aria-label={'All lifts in this session. ' + doneSets + ' of ' + totalSets + ' sets done'}>All lifts</button>
       </div>
       {!past && <LogStage buddy={db.buddy} kind="play" says={stageRest ? null : goal()} rest={stageRest} />}
@@ -1395,7 +1379,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
           );
         })()}
 
-        {showQuestion}
+        {question}
         {lines.length > 0 && (
           <div className="lb-table">
             <div className="lb-heads">
@@ -1608,7 +1592,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
             <p className="text-[14px] mb-1" style={{ color: 'var(--muted)' }}>{doneSets} of {totalSets} sets done{!past && minsLeft > 0 ? ', about ' + minsLeft + ' min left' : ''}</p>
             {items.map((it, i) => {
               const w = it.sets.filter(isWorkRow), d = wrote(it), full = w.length > 0 && w.every(s => s.done), opt = it.sets.filter(x => x.optional && !x.done).length, k0 = shownKg(it, it.sets.findIndex(isWorkRow));
-              return <LogRow key={it._k} tall no={i + 1} full={full} on={i === focus} name={titleOf(it)} reps={d.map(s => ({ n: s.reps, up: setState(s, lowOf(it)) === 'up' }))}
+              return <LogRow key={it._k} tall no={i + 1} full={full} on={i === focus} name={titleOf(it)} reps={d.map(s => ({ n: s.reps, kg: num(s.weightKg, it.exerciseId), up: setState(s, lowOf(it)) === 'up' }))}
                 plan={d.length ? num(d[0].weightKg, it.exerciseId) + ' ×' : Training.setsLabel({ sets: w.length, setsOptional: opt }) + ' × ' + (k0 > 0 ? say(k0, it.exerciseId) : it.target ? Training.repLabel(it.target).replace('-', '–') : 'open')}
                 label={titleOf(it) + (full ? ', done. Look back at it' : d.length ? ', started. Go to it' : ', go to it')} onClick={() => goTo(i)} />;
             })}
@@ -1736,65 +1720,6 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     </div>
   );
 }
-
-// One piece of the prescription, with the jargon explained right where it appears. A "?" next to
-// "2110 tempo" is worth more than a glossary nobody opens, because the question is only ever asked
-// at the moment you are looking at the number.
-// The "?" earns its place the first few times and becomes wallpaper after that, so it can be turned
-// off for good from inside the explainer it opens. The label stays tappable either way, so the
-// explanation is never actually lost, it just stops shouting.
-/* ---- your buddy trains with you --------------------------------------------------------------
-   The single most on-brand thing available in this module, and it costs no new mechanic and no new
-   art: the buddy stands in the corner of the movement you are working on and does the rep when you
-   tick it. It drops and springs for a squat, lunges for a press, pulls away for a row, using strips
-   the sprite pack already ships.
-
-   Driven off the tick rather than a timer, so it moves when you move and is otherwise perfectly
-   still. That distinction is the whole point: a sprite bouncing away on its own in the middle of a
-   set is decoration and would be the first thing anyone asked us to turn off. This is company.
-
-   Honours prefers-reduced-motion by simply not playing the one-shot, and an unhatched egg does not
-   pretend to lift. */
-const PATTERN_ANIM = {
-  squat: 'jump', hinge: 'jump', lunge: 'kick',
-  horizPress: 'bite', vertPress: 'bite',       // a press is a drive away from the body
-  horizPull: 'avoid', vertPull: 'avoid',       // a pull is a drive back toward it
-  carry: 'move', core: 'dash', isolation: 'bite',
-};
-/* The buddy in the session header: framed, idling, and doing the rep with you when you tick a set.
-   It used to stand at the end of the prescription row inside the open card, which meant two things
-   went wrong at once. It only existed on whichever movement happened to be open, so between
-   exercises and while resting the one character in the app was absent from the screen it should own
-   most. And three cues plus the prescription plus a 36px sprite do not fit a 375px row, so it hung
-   over the card border. In the header it is on screen for the whole hour and has room of its own.
-
-   Driven off the tick rather than a timer, so it moves when you move and is otherwise perfectly
-   still. That distinction is the whole point: a sprite bouncing away on its own mid-set is
-   decoration and would be the first thing anyone asked us to turn off. This is company. Honours
-   prefers-reduced-motion by not playing the one-shot, and an unhatched egg does not pretend to lift. */
-function SessionBuddy({ db, pattern, trigger, big }) {
-  const [rep, setRep] = useState(0);
-  useEffect(() => { if (trigger > 0) setRep(trigger); }, [trigger]);
-  const buddy = (db && db.buddy) || {};
-  if (buddy.hatched === false) return null;   // an egg does not come to the gym
-  const species = buddy.species || 'doux';
-  const move = PATTERN_ANIM[pattern] || 'jump';
-  let palette = buddy.palette || 'female';
-  // Some male colourways ship without these strips. Falling back keeps the buddy on screen rather
-  // than requesting a 404 and leaving a hole where it was standing.
-  if (!spriteHasAnim(palette, species, 'base', move) || !spriteHasAnim(palette, species, 'base', 'idle')) palette = 'female';
-  const playing = rep > 0 && rep === trigger && !prefersReducedMotion();
-  const anim = playing ? move : 'idle';
-  return (
-    <span className="shrink-0 flex items-center justify-center overflow-hidden" aria-hidden="true"
-      style={big ? { width: 48, height: 48, lineHeight: 0 } : { width: 30, height: 30, lineHeight: 0, background: 'var(--cardhead-bg)', border: '2px solid var(--border)' }}>
-      <SpriteSheet key={anim + ':' + rep} palette={palette} species={species} group="base" anim={anim}
-        px={big ? 2 : 1.1} fps={playing ? 9 : BUDDY_IDLE_FPS} loop={!playing}
-        onEnd={playing ? () => setRep(0) : undefined} />
-    </span>
-  );
-}
-
 
 /* The prescription line carries up to three of these, and each used to end in a solid accent-filled
    "?" chip: three neon squares in a row on the busiest card in the app, shouting louder than the
