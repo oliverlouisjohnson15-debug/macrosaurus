@@ -220,12 +220,12 @@ function trainHome(block, startOffsetDays) {
   return { A, db, toasts, ui: mount(A.TrainHome, props) };
 }
 
-test('Merge days: the footer opens a preview, and applying it changes this week only', () => {
+test('Merge days: Change opens a preview, and applying it changes this week only', () => {
   const A = app(); useHybrid(A.Training);
   const block = A.Training.programmeBlock('pplh5', {});
   const { db, toasts, ui } = trainHome(block);
   try {
-    ui.click('Merge days');
+    ui.click('Change').click('Merge days');
     assert.ok(ui.has('One session instead of several'), ui.text.slice(0, 400));
     // The best pair is picked for you, and the preview names where it came from.
     assert.ok(ui.has('Push + Pull'), ui.text.slice(0, 600));

@@ -9,6 +9,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { app, mount, accountWith, React } = require('./helpers/app.js');
+const S = require('./helpers/session.js');
 
 const A = app();
 const T = A.Training;
@@ -88,40 +89,34 @@ function playerProps(block, d) {
 }
 const nameOf = (it) => T.byId(it.exerciseId).name;
 
-test('"Do this one now" makes a movement from Up next the one you are on', () => {
+test('tapping a movement in the picture makes it the one you are on', () => {
   const block = minmax();
   const d = accountWith(block);
   const items = T.sessionItems(T.weekSessions(block, 1)[0]);
-  const pick = nameOf(items[3]);
   const ui = mount(A.SessionPlayer, playerProps(block, d));
   try {
-    assert.ok(new RegExp(nameOf(items[0]).replace(/[()]/g, '.') + '\\s*Set 1 of').test(ui.text), 'opens on the first: ' + ui.text.slice(0, 400));
-    ui.clickEl(ui.host.querySelector('button[aria-label^="Reorder ' + pick + '"]'));
-    ui.click('Do this one now');
-    assert.ok(new RegExp(pick.replace(/[()]/g, '.') + '\\s*Set 1 of').test(ui.text), 'the chosen movement is open now: ' + ui.text.slice(0, 500));
+    assert.equal(S.liftName(ui), nameOf(items[0]), 'opens on the first');
+    S.goLift(ui, nameOf(items[3]));
+    assert.equal(S.liftName(ui), nameOf(items[3]), 'the chosen movement is open now');
     // What was open is still in the session, waiting.
-    assert.ok(ui.has(nameOf(items[0])));
+    assert.ok(S.lifts(ui).some(b => S.aria(b).indexOf(nameOf(items[0])) === 0));
+    S.log(ui, 8); S.log(ui, 8);
+    assert.notEqual(S.liftName(ui), nameOf(items[3]), 'and once it is done you are taken to one with work left');
   } finally { ui.unmount(); }
 });
 
-test('moving a queued movement from its menu keeps you on the one you are doing, and the sheet follows it', () => {
+test('moving the movement you are on keeps you on it, and the sheet stays for the next step', () => {
   const block = minmax();
   const d = accountWith(block);
   const items = T.sessionItems(T.weekSessions(block, 1)[0]);
   const ui = mount(A.SessionPlayer, playerProps(block, d));
   try {
-    const open = nameOf(items[0]);
-    ui.clickEl(ui.host.querySelector('button[aria-label^="Reorder ' + nameOf(items[2]) + '"]'));
-    assert.ok(ui.has('Move earlier'));
-    ui.click('Move earlier');
+    S.goLift(ui, nameOf(items[2]));
+    S.menuMore(ui).click('Move earlier');
     assert.ok(ui.has('Move earlier'), 'the sheet stays open for the next step');
-    assert.ok(new RegExp(open.replace(/[()]/g, '.') + '\\s*Set 1 of').test(ui.text), 'still on the movement you were doing');
-    const order = Array.from(ui.host.querySelectorAll('[data-drag-id]')).map(e => e.textContent);
-    assert.ok(order.length >= 3);
-    // Moved from third to second in the session, so it now precedes the one that was second.
-    const iMoved = order.findIndex(t => t.indexOf(nameOf(items[2])) !== -1);
-    const iWas = order.findIndex(t => t.indexOf(nameOf(items[1])) !== -1);
-    assert.ok(iMoved < iWas, 'order is ' + order.map(x => x.slice(0, 20)).join(' | '));
+    assert.equal(S.liftName(ui), nameOf(items[2]), 'still on the movement you moved');
+    const order = S.lifts(ui).map(b => S.aria(b).split(',')[0]);
+    assert.deepEqual(order.slice(0, 3), [0, 2, 1].map(i => nameOf(items[i])));
   } finally { ui.unmount(); }
 });
 
@@ -175,18 +170,14 @@ test('opening a movement further down keeps the session in programme order aroun
   const items = T.sessionItems(T.weekSessions(block, 1)[0]);
   const ui = mount(A.SessionPlayer, playerProps(block, d));
   try {
-    const target = nameOf(items[2]);
-    const header = Array.from(ui.host.querySelectorAll('button')).filter(b => b.textContent.indexOf(target) !== -1 && !/^Reorder/.test(b.getAttribute('aria-label') || ''))[0];
-    ui.clickEl(header);
-    assert.ok(new RegExp(target.replace(/[()]/g, '.') + '\\s*Set 1 of').test(ui.text), 'the third movement is open');
-    // Every movement appears in the order the programme gives, the open one included.
-    const at = items.map(it => ui.text.indexOf(nameOf(it)));
-    assert.ok(at.every(i => i >= 0), 'every movement is on screen');
-    assert.deepEqual(at.slice().sort((a, b) => a - b), at, 'drawn in programme order');
-    // The two it stepped past sit above it, labelled as such, and are still to do.
-    const earlier = ui.text.indexOf('Earlier');
-    assert.ok(earlier >= 0 && earlier < at[0], 'an Earlier card heads the movements before the open one');
-    assert.ok(ui.has('2 to come back to'));
-    assert.ok(ui.text.indexOf('Up next') > at[2], 'Up next is what comes after the open one');
+    S.goLift(ui, nameOf(items[2]));
+    assert.deepEqual(S.lifts(ui).map(b => S.aria(b).split(',')[0]), items.map(nameOf), 'drawn in programme order');
+    assert.equal(S.lifts(ui).findIndex(b => b.getAttribute('aria-pressed') === 'true'), 2, 'with the open one marked');
+    // Finish everything after it: the two stepped past are what it brings you back to.
+    for (let i = 0; i < 40 && S.pad(ui).length; i++) {
+      if (S.liftName(ui) === nameOf(items[0])) break;
+      S.log(ui, S.pad(ui)[3].textContent);
+    }
+    assert.equal(S.liftName(ui), nameOf(items[0]), 'back to the first one you skipped');
   } finally { ui.unmount(); }
 });

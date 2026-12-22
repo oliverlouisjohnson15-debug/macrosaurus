@@ -10,11 +10,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { app, render, mount, accountWith } = require('./helpers/app.js');
+const S = require('./helpers/session.js');
 
 const A = app();
 const T = A.Training;
-const S = A.Store;
-const today = () => S.todayISO();
+const Store = A.Store;
+const today = () => Store.todayISO();
 const shift = (iso, days) => new Date(Date.parse(iso + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
 const minmax = () => T.generateBlock({ style: 'minmax', shape: 'minmax6', weeks: 6, daysPerWeek: 5, sessionMinutes: 60 });
 
@@ -112,7 +113,7 @@ test('carrying on after midnight writes to the same log, on the night it started
   });
   try {
     assert.ok(!ui.has('Editing'), 'this is a session being run, not one being corrected afterwards');
-    ui.click('Add set');
+    ui.click('Add a set');
   } finally { ui.unmount(); }
   assert.equal(db.training.logs.length, 1, 'no second log for the far side of midnight');
   assert.equal(db.training.logs[0].dateISO, yesterday, 'and the work stays on the night it was done');
@@ -120,11 +121,8 @@ test('carrying on after midnight writes to the same log, on the night it started
 
 // ---- B. the tab keeps your place ----------------------------------------------------------------
 
-/* "Am I in the session runner?", asked of the rendered text. It used to be the word "elapsed", which
-   the runner's header no longer carries: the clock moved to the More sheet, because a spine reporting
-   the same session better sat directly under it. The marker is the runner's own footer instead. The
-   spine's "n / n done" is NOT usable here - the tab's home draws the same shape for the week. */
-const IN_SESSION = /Add an exercise/;
+/* "Am I in the session?", asked of the screen: only it has the lift's own options in its header. */
+const IN_SESSION = { test: (ui) => !!ui.host.querySelector('[aria-label^="Options for this lift"]') };
 
 test('the Train tab opens on the session that is still open', () => {
   // `{view === 'train' && <TrainTab/>}` unmounts this whole tab whenever you look at your macros,
@@ -138,8 +136,7 @@ test('the Train tab opens on the session that is still open', () => {
     db, update(fn) { fn(db); }, showToast() {}, isPremium: true, onUpgrade() {}, onFocusMode() {},
   });
   try {
-    assert.ok(IN_SESSION.test(ui.text), 'straight back into the session: ' + ui.text.slice(0, 200));
-    assert.ok(ui.has('More'), 'the runner, not the preview');
+    assert.ok(IN_SESSION.test(ui), 'straight back into the session: ' + ui.text.slice(0, 200));
   } finally { ui.unmount(); }
 });
 
@@ -151,8 +148,8 @@ test('a pointer at something that is no longer there opens nothing', () => {
     db, update(fn) { fn(db); }, showToast() {}, isPremium: true, onUpgrade() {}, onFocusMode() {},
   });
   try {
-    assert.ok(ui.has('History'), 'it lands at home (its History link) rather than on a screen it cannot draw');
-    assert.ok(!IN_SESSION.test(ui.text), 'and not in a session: ' + ui.text.slice(0, 200));
+    assert.ok(ui.has('Empty session'), 'it lands at home (its row of links) rather than on a screen it cannot draw');
+    assert.ok(!IN_SESSION.test(ui), 'and not in a session: ' + ui.text.slice(0, 200));
   } finally { ui.unmount(); }
   assert.ok(!db.training.open, 'the dead pointer is cleared on the way past');
 });
@@ -171,7 +168,7 @@ function weekChips(ui, block, week) {
   const got = [];
   ui.host.querySelectorAll('button[aria-label]').forEach(el => {
     const a = el.getAttribute('aria-label') || '';
-    if (want.some(n => a.indexOf(n + ',') === 0) && DAYS_FULL.some(d => a.indexOf(d) !== -1)) got.push(a);
+    if (!/, week \d/.test(a) && want.some(n => a.indexOf(n + ',') === 0) && DAYS_FULL.some(d => a.indexOf(d) !== -1)) got.push(a);
   });
   return got;
 }
@@ -207,7 +204,7 @@ test('a day that is not the next one opens that day', () => {
     // The day is the COLUMN now, not part of the chip's text: the week is seven cells headed M T W
     // T F S S, so a cell reads as its session's name under the letter of the day it falls on. What
     // has to stay true is that it is still that day's own control.
-    ui.click(other.name.split(' - ')[0]);
+    S.press(ui, other.name.split(' - ')[0] + ', ');
     assert.ok(ui.has(other.name.split(' - ')[0]), 'lands on that session');
     assert.ok(ui.has('Start'), 'with the way to begin it: ' + ui.text.slice(0, 200));
   } finally { ui.unmount(); }
@@ -231,9 +228,9 @@ test('stepping out of a session keeps it open', () => {
     db, update(fn) { fn(db); }, showToast() {}, isPremium: true, onUpgrade() {}, onFocusMode() {},
   });
   try {
-    assert.ok(IN_SESSION.test(ui.text), 'starts in the session');
-    ui.click('Train');                                            // the session bar's way back
-    assert.ok(!IN_SESSION.test(ui.text), 'and lands on the tab: ' + ui.text.slice(0, 200));
+    assert.ok(IN_SESSION.test(ui), 'starts in the session');
+    S.stepOut(ui);
+    assert.ok(!IN_SESSION.test(ui), 'and lands on the tab: ' + ui.text.slice(0, 200));
     assert.ok(db.training.open, 'the session is still open');
     assert.ok(db.training.open.steppedOut, 'and marked as one you left on purpose');
   } finally { ui.unmount(); }
@@ -251,7 +248,7 @@ test('a session you stepped out of does not drag you back in', () => {
     db, update(fn) { fn(db); }, showToast() {}, isPremium: true, onUpgrade() {}, onFocusMode() {},
   });
   try {
-    assert.ok(!IN_SESSION.test(ui.text), 'the tab, not the runner: ' + ui.text.slice(0, 200));
+    assert.ok(!IN_SESSION.test(ui), 'the tab, not the runner: ' + ui.text.slice(0, 200));
     assert.ok(db.training.open, 'and the session is still there to go back to');
   } finally { ui.unmount(); }
 });
@@ -267,7 +264,7 @@ test('carrying on with a session clears the mark', () => {
   });
   try {
     ui.click('Carry on with');
-    assert.ok(IN_SESSION.test(ui.text), 'back in the runner: ' + ui.text.slice(0, 200));
+    assert.ok(IN_SESSION.test(ui), 'back in the runner: ' + ui.text.slice(0, 200));
     assert.ok(!db.training.open.steppedOut, 'and no longer marked as stepped out');
   } finally { ui.unmount(); }
 });
@@ -281,7 +278,7 @@ test('yesterday\'s pointer is not today\'s session', () => {
     db, update(fn) { fn(db); }, showToast() {}, isPremium: true, onUpgrade() {}, onFocusMode() {},
   });
   try {
-    assert.ok(!IN_SESSION.test(ui.text), 'the app does not put you back into last night: ' + ui.text.slice(0, 200));
+    assert.ok(!IN_SESSION.test(ui), 'the app does not put you back into last night: ' + ui.text.slice(0, 200));
   } finally { ui.unmount(); }
 });
 
@@ -304,9 +301,8 @@ test('finishing clears the pointer there and then, not when the send-off is dism
     db, update(fn) { fn(db); }, showToast() {}, isPremium: true, onUpgrade() {}, onFocusMode() {},
   });
   try {
-    assert.ok(IN_SESSION.test(ui.text), 'starts in the session');
+    assert.ok(IN_SESSION.test(ui), 'starts in the session');
     ui.click('That is every set');
-    ui.click('Finish');                                           // through the confirm
     assert.ok(db.training.logs[0].endedAt, 'the session is over');
     assert.ok(!db.training.open, 'and nothing is left saying you are still in one');
   } finally { ui.unmount(); }
@@ -323,7 +319,7 @@ test('a pointer at a session you already finished opens nothing', () => {
     db, update(fn) { fn(db); }, showToast() {}, isPremium: true, onUpgrade() {}, onFocusMode() {},
   });
   try {
-    assert.ok(!IN_SESSION.test(ui.text), 'the tab, not the runner you already left: ' + ui.text.slice(0, 200));
+    assert.ok(!IN_SESSION.test(ui), 'the tab, not the runner you already left: ' + ui.text.slice(0, 200));
     assert.ok(!/Still open/.test(ui.text), 'and nothing offers a finished session back');
   } finally { ui.unmount(); }
   assert.ok(!db.training.open, 'the spent pointer is swept on the way past');
@@ -341,7 +337,7 @@ test('a finished freeform session does not reopen itself either', () => {
     db, update(fn) { fn(db); }, showToast() {}, isPremium: true, onUpgrade() {}, onFocusMode() {},
   });
   try {
-    assert.ok(!IN_SESSION.test(ui.text), 'lands on the tab: ' + ui.text.slice(0, 200));
+    assert.ok(!IN_SESSION.test(ui), 'lands on the tab: ' + ui.text.slice(0, 200));
   } finally { ui.unmount(); }
   assert.ok(!db.training.open, 'and the pointer is gone');
 });
@@ -356,7 +352,7 @@ test('a session still going is not swept by any of that', () => {
     db, update(fn) { fn(db); }, showToast() {}, isPremium: true, onUpgrade() {}, onFocusMode() {},
   });
   try {
-    assert.ok(IN_SESSION.test(ui.text), 'straight back into it: ' + ui.text.slice(0, 200));
+    assert.ok(IN_SESSION.test(ui), 'straight back into it: ' + ui.text.slice(0, 200));
   } finally { ui.unmount(); }
   assert.ok(db.training.open, 'and the pointer is left where it is');
 });
@@ -375,7 +371,7 @@ test('a rest that was running is still running when the screen comes back', () =
     sessionId: session.id, blockId: block.id, onExit() {},
   });
   try {
-    assert.ok(ui.has('Next: A · set 2 of 3'), 'the countdown is where you left it: ' + ui.text.slice(-300));
+    assert.match(ui.host.querySelector('[role="timer"]').textContent, /^1:(30|29)$/, 'the countdown is where you left it');
   } finally { ui.unmount(); }
 });
 
@@ -390,10 +386,10 @@ test('a rest belonging to another session, or already run out, is ignored', () =
   };
   const spent = build({ endsAt: Date.now() - 1000, seconds: 120, from: 'A · set 2 of 3', logId: 'log_' + session.id });
   let ui = mount(A.SessionPlayer, { db: spent, update(fn) { fn(spent); }, showToast() {}, sessionId: session.id, blockId: block.id, onExit() {} });
-  try { assert.ok(!ui.has('Next: A · set 2 of 3'), 'a rest that finished while you were away is over'); } finally { ui.unmount(); }
+  try { assert.ok(!ui.host.querySelector('[role="timer"]'), 'a rest that finished while you were away is over'); } finally { ui.unmount(); }
   const elsewhere = build({ endsAt: Date.now() + 90000, seconds: 120, from: 'A · set 2 of 3', logId: 'some_other_session' });
   ui = mount(A.SessionPlayer, { db: elsewhere, update(fn) { fn(elsewhere); }, showToast() {}, sessionId: session.id, blockId: block.id, onExit() {} });
-  try { assert.ok(!ui.has('Next: A · set 2 of 3'), 'and one belonging to another session is not yours'); } finally { ui.unmount(); }
+  try { assert.ok(!ui.host.querySelector('[role="timer"]'), 'and one belonging to another session is not yours'); } finally { ui.unmount(); }
 });
 
 // ---- D. Finish keeps what you did not tick -------------------------------------------------------
@@ -411,10 +407,9 @@ test('finishing a session keeps the sets you did not tick', () => {
     sessionId: session.id, blockId: block.id, onExit() {},
   });
   try {
-    ui.click('More');
-    ui.click('Finish the session');
-    assert.ok(ui.has('stays on the session, unticked'), 'and the dialog says so: ' + ui.text.slice(0, 300));
-    ui.click('Finish');
+    S.menu(ui);
+    assert.ok(ui.has('1 set saved'), 'the row says what is kept: ' + ui.text.slice(-300));
+    ui.click('Finish here');
   } finally { ui.unmount(); }
   const log = db.training.logs[0];
   assert.ok(log && log.endedAt, 'the session is finished');
@@ -434,7 +429,9 @@ test('a finished session with nothing ticked is still thrown away', () => {
     db, update(fn) { fn(db); }, showToast() {}, sessionId: session.id, blockId: block.id, onExit() {},
   });
   try {
-    ui.click('More').click('Finish the session').click('Finish');
+    S.menu(ui);
+    assert.ok(ui.has('Nothing logged, so nothing saved'), 'said before you tap it');
+    ui.click('Finish here');
   } finally { ui.unmount(); }
   assert.equal(db.training.logs.length, 0, 'nothing ticked, nothing kept');
   assert.ok(Object.keys(db.deleted || {}).length, 'and tombstoned, so a sync cannot hand it back');
@@ -452,7 +449,7 @@ test('a session logged on two devices keeps both devices\' sets', () => {
     _rev: 9000,
     training: { blocks: [], custom: [], logs: [{ id: 'sess', dateISO: today(), endedAt: new Date().toISOString(), sets: [setRow(0, true), setRow(2, true)] }] },
   };
-  const m = S.mergeStates(phone, laptop);
+  const m = Store.mergeStates(phone, laptop);
   const log = m.training.logs.filter(l => l.id === 'sess')[0];
   assert.ok(log, 'the session survives');
   // join() rather than deepStrictEqual: the merged arrays come out of the app's own realm, and
@@ -465,7 +462,7 @@ test('the same set edited on two devices takes the later edit', () => {
   const row = (w) => ({ exerciseId: 'bb_bench', itemId: 'i1', setIndex: 0, type: 'work', weightKg: w, reps: 8, done: true });
   const stale = { _rev: 100, training: { blocks: [], custom: [], logs: [{ id: 'sess', dateISO: today(), sets: [row(60)] }] } };
   const later = { _rev: 9000, training: { blocks: [], custom: [], logs: [{ id: 'sess', dateISO: today(), sets: [row(80)] }] } };
-  const m = S.mergeStates(stale, later);
+  const m = Store.mergeStates(stale, later);
   const log = m.training.logs.filter(l => l.id === 'sess')[0];
   assert.equal(log.sets.length, 1, 'one set, not two');
   assert.equal(log.sets[0].weightKg, 80, 'and the correction wins over the typo');
@@ -477,6 +474,6 @@ test('a deleted session still stays deleted through the set-level merge', () => 
     training: { blocks: [], custom: [], logs: [{ id: 'sess', dateISO: today(), sets: [{ exerciseId: 'bb_bench', setIndex: 0, done: true }] }] },
   };
   const laptop = { _rev: 9000, deleted: { sess: Date.now() }, training: { blocks: [], custom: [], logs: [] } };
-  const m = S.mergeStates(phone, laptop);
+  const m = Store.mergeStates(phone, laptop);
   assert.equal(m.training.logs.length, 0, 'a tombstone still beats a union');
 });

@@ -2746,7 +2746,7 @@ const MOCK_READ = { name: 'Chilli con carne and rice', grams: 520, kcal: 655, pr
   items: [{ name: 'Chilli con carne', grams: 300, kcal: 405, protein_g: 31, carbs_g: 21, fat_g: 18, fiber_g: 7, assumption: 'a home-made bowl' },
     { name: 'White rice, boiled', grams: 220, kcal: 250, protein_g: 7, carbs_g: 57, fat_g: 1, fiber_g: 2 }] };
 async function claudeVision(files, prompt, opts) {
-  if (mockAi()) { await new Promise(r => setTimeout(r, 400)); return JSON.parse(JSON.stringify(MOCK_READ)); }
+  if (mockAi()) { await new Promise(r => setTimeout(r, 400)); return JSON.parse(JSON.stringify((opts && opts.mock) || MOCK_READ)); }
   opts = opts || {};
   const model = opts.model || AI_MODEL;
   const maxTokens = opts.maxTokens || 3000;
@@ -22092,7 +22092,8 @@ function unpackState(data) {
   try {
     if (!data || !data.training || !data.training.blocks) return data;
     return Object.assign({}, data, {
-      training: Object.assign({}, data.training, { blocks: Training.unpackBlocks(data.training.blocks) }),
+      // Lifts the library used to spell two ways are moved onto the one kept (Training.oneName).
+      training: Training.oneName(Object.assign({}, data.training, { blocks: Training.unpackBlocks(data.training.blocks) })),
     });
   } catch (e) { return data; }
 }
@@ -22516,7 +22517,8 @@ function untombstone(d, ids) { if (!d.deleted) return; ids.forEach(function (id)
 let LAST_UNDO_TOAST_AT = 0;
 function toastPlacement(lifted) {
   const up = typeof document !== 'undefined' && document.body && document.body.classList.contains('sheet-open');
-  return up ? { top: 'calc(10px + env(safe-area-inset-top))' } : { bottom: lifted ? 148 : 86 };
+  // In a session the foot of the screen is the rep pad, so a report goes to the top with the sheets'.
+  return up || lifted ? { top: 'calc(' + (up ? 10 : 48) + 'px + env(safe-area-inset-top))' } : { bottom: 86 };
 }
 function Toast({ toast, onClose, lifted }) {
   if (!toast) return null;
@@ -24310,7 +24312,7 @@ function Recipes({ onSwitch, db, update, showToast, importUrl, onConsumeImport, 
    opened by tapping a locked feature leads with that feature instead of making you hunt for it. */
 const PREMIUM_PERKS = [
   { keys: ['free_limit', 'manual', 'ai'], t: 'Unlimited AI logging', d: 'Snap a meal, scan a label or describe it, with no monthly limit' },
-  { keys: ['blockreview', 'coverage', 'training', 'block_review', 'coverage_advice', 'block_tweak', 'workout_import'], t: 'A coach for your training', d: 'Block reviews, what to change, and gaps in what you train' },
+  { keys: ['blockreview', 'coverage', 'training', 'block_review', 'coverage_advice', 'block_tweak', 'workout_import', 'machine_scan'], t: 'A coach for your training', d: 'Block reviews, what to change, and machines named from a photo' },
   { keys: ['weekplan'], t: 'Plan your week in a sentence', d: '"Out Friday, big lunch Sunday" and your targets reshuffle around it' },
   { keys: ['discover', 'fridge'], t: 'The whole recipe library', d: 'Community recipes, matched to what is in your fridge' },
   { keys: ['fibre'], t: 'Fibre on every food', d: 'Missing fibre filled in, so your daily fibre is real' },
@@ -24338,6 +24340,7 @@ function paywallCopy(reason, feature) {
     coverage_advice: ['Fix the gaps in your training', 'Premium tells you what to change so every muscle gets its share.'],
     block_tweak: ['Tweak a block in plain words', 'Say what you want changed and Premium rewrites the block.'],
     workout_import: ['Import any workout', 'Paste a programme from anywhere and Premium turns it into a block.'],
+    machine_scan: ['Photograph it, and it is named', 'Premium reads the maker and the lift off a photo, so every machine has one name and one history.'],
     training: ['A coach for your training', 'Block reviews, what to change, and the gaps in what you train.'],
   };
   return C[k] || ['Get more from Macrosaurus', 'Unlimited AI logging, a training coach and the whole recipe library. Everything free stays free.'];
@@ -24347,7 +24350,7 @@ function paywallCopy(reason, feature) {
    says what you have now in words where a tick would lie ("10 a month" is not "no"). */
 const PREMIUM_COMPARE = [
   { t: 'AI logging: snap, scan or describe', free: FREE_AI_MONTHLY + ' a month', prem: 'Unlimited', keys: ['free_limit', 'manual', 'ai', 'sale'] },
-  { t: 'Training coach and block reviews', free: null, prem: true, keys: ['blockreview', 'coverage', 'training', 'block_review', 'coverage_advice', 'block_tweak', 'workout_import'] },
+  { t: 'Training coach and block reviews', free: null, prem: true, keys: ['blockreview', 'coverage', 'training', 'block_review', 'coverage_advice', 'block_tweak', 'workout_import', 'machine_scan'] },
   { t: 'Plan your week in a sentence', free: null, prem: true, keys: ['weekplan'] },
   { t: 'Community recipes and fridge match', free: 'Your own', prem: 'All of them', keys: ['discover', 'fridge'] },
   { t: 'Fibre on every food', free: null, prem: true, keys: ['fibre'] },
@@ -24687,7 +24690,7 @@ function App() {
     // A live workout owns the screen. Rewards, trophies and streak news are not urgent and they were
     // landing on top of the set the user was in the middle of logging, which is the one moment in
     // the app where an interruption actually costs something. They queue until the session ends.
-    if (focusModeRef.current && !/logged|saved|swapped|session/i.test(String(msg || ''))) {
+    if (focusModeRef.current && actionLabel !== 'Undo' && (/\bbest|streak|trophy|Amber/i.test(String(msg || '')) || !/logged|saved|swapped|session/i.test(String(msg || '')))) {
       pendingToast.current = arguments;
       return;
     }
@@ -25551,17 +25554,11 @@ function App() {
     <BoxCtx.Provider value={boxCtx}>
     <div className="lg:pl-56">
       <Sidebar view={view} setView={setView} onAdd={() => setAdding({ date: Store.todayISO(), mealId: meals[0].id })} onOpenPlay={() => setDexOpen(true)} week={week} onPremium={paidPremium || !subKnown ? null : week.inWeek ? () => setWeekSheet('status') : () => openPremium('sidebar')} />
-      {/* On EVERY screen, sessions included. It used to step aside for a session, which made the
-          player the one place in the app with no brand bar and no way to reach Play or You without
-          first leaving what you were doing. The tab bar still hides (see BottomNav below) and that
-          is the part that matters: hiding the TABS is what stops a session competing with four
-          sideways destinations, while hiding the app's own frame just made one screen a different
-          app. The original complaint was real but it was a drawing fault, not an argument for
-          removal - two identical purple bands with a strip of paper stranded between them. They are
-          contiguous now: the session bar pins directly under this one at `--appbar-h` with no gap,
-          which is the SubHeader relationship the rest of the app already uses for going INTO
-          something. */}
-      <MobileHeader onOpenPlay={() => setDexOpen(true)} onOpenYou={() => setView('more')} onHome={() => setView('dashboard')} context={appBarContext(view, db)} buddy={db.buddy} away={forageFor(db, Store.todayISO()).status === 'away'} week={week} onPremium={paidPremium || !subKnown ? null : week.inWeek ? () => { setWeekSheet('status'); try { window.MTRACK && MTRACK('premium_week_view', { source: 'appbar' }); } catch (_) {} } : () => openPremium('appbar', week.offerEnds ? 'offer' : 'manual')} />
+      {/* The brand bar steps aside for a live session, as the tab bar does (design 50). It used to stay,
+          because two purple bars with paper between them looked like a fault. The session has no bar of
+          its own now: its first line is a back arrow and the set count, and those 52 pixels are what puts
+          the reps on the first screen of a small phone. Back is always there, and the session keeps. */}
+      {!focusMode && <MobileHeader onOpenPlay={() => setDexOpen(true)} onOpenYou={() => setView('more')} onHome={() => setView('dashboard')} context={appBarContext(view, db)} buddy={db.buddy} away={forageFor(db, Store.todayISO()).status === 'away'} week={week} onPremium={paidPremium || !subKnown ? null : week.inWeek ? () => { setWeekSheet('status'); try { window.MTRACK && MTRACK('premium_week_view', { source: 'appbar' }); } catch (_) {} } : () => openPremium('appbar', week.offerEnds ? 'offer' : 'manual')} />}
       {/* Same rule as the toast: the strip is full width but only the bar inside it is a control, so
           the empty margins either side of it must not eat taps on whatever is underneath. */}
       {updateReady && <div className="fixed top-0 inset-x-0 z-[100] flex justify-center px-3 pointer-events-none" style={{ paddingTop: 'calc(0.6rem + env(safe-area-inset-top))' }}>
@@ -25578,6 +25575,8 @@ function App() {
         onFocusMode={(on) => {
           focusModeRef.current = on;
           setFocusMode(on);
+          // News already on screen when a session opens would sit on top of the lift: it goes.
+          if (on) setToast(x => (x && x.actionLabel !== 'Undo' ? null : x));
           if (!on && pendingToast.current) {
             const held = pendingToast.current; pendingToast.current = null;
             setTimeout(() => showToast.apply(null, held), 400);

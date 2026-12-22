@@ -4,6 +4,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { app, mount, accountWith } = require('./helpers/app.js');
+const S = require('./helpers/session.js');
 
 const A = app();
 const T = A.Training;
@@ -42,44 +43,40 @@ function withHistory() {
 }
 const props = ({ block, session, d }) => ({ db: d, update(fn) { fn(d); }, showToast() {}, sessionId: session.id, blockId: block.id, onExit() {} });
 
-test('each set says what it did last time, and the summary line above the table is gone', () => {
+test('each set says what it did last time, and nothing says it twice', () => {
   const ctx = withHistory();
   const ui = mount(A.SessionPlayer, props(ctx));
   try {
-    assert.ok(ui.has('Last time 40kg × 7'), ui.text.slice(0, 900));
+    assert.deepEqual(S.slots(ui).map(b => b.textContent), ['Last time40 × 7', 'Last time34 × 7']);
     assert.ok(!ui.has('Last time:'), 'no separate summary line');
   } finally { ui.unmount(); }
 });
 
-test('the steppers nudge the set you are on, from what it shows', () => {
+test('the steppers nudge the set you are on, and the reps you beat are gold', () => {
   const ctx = withHistory();
   const ui = mount(A.SessionPlayer, props(ctx));
   try {
-    const box = ui.host.querySelector('input[inputmode="decimal"]');
-    const before = +(box.value || box.placeholder);
-    ui.clickEl(ui.host.querySelector('button[aria-label^="Weight up"]'));
-    assert.ok(+box.value > before, before + ' -> ' + box.value);
-    const reps = ui.host.querySelectorAll('input[inputmode="numeric"]')[0];
-    ui.clickEl(ui.host.querySelector('button[aria-label="One rep more"]'));
-    assert.equal(+reps.value, +reps.placeholder + 1);
+    const gold = () => S.pad(ui).filter(b => /gold/.test(b.className)).map(b => b.textContent);
+    assert.deepEqual(gold(), ['7'], 'same weight, so match or beat last time');
+    const before = +S.weight(ui).value;
+    S.press(ui, 'Weight up');
+    assert.ok(+S.weight(ui).value > before, before + ' -> ' + S.weight(ui).value);
+    assert.ok(+gold()[0] < 7, 'heavier asks for fewer: ' + gold());
   } finally { ui.unmount(); }
 });
 
-test('a back-off set follows the top-set weight you actually typed', () => {
+test('a back-off set follows the top-set weight you actually lifted', () => {
   const ctx = withHistory();
   const ii = ctx.items.findIndex(it => it.target && it.target.rir === 0);
   assert.ok(ii > 0, 'fixture has a both-to-failure line');
-  const name = T.byId(ctx.items[ii].exerciseId).name;
+  const id = ctx.items[ii].exerciseId;
   const ui = mount(A.SessionPlayer, props(ctx));
   try {
-    const header = Array.from(ui.host.querySelectorAll('button')).filter(b => b.textContent.indexOf(name) !== -1 && !/^Reorder/.test(b.getAttribute('aria-label') || ''))[0];
-    ui.clickEl(header);
-    assert.ok(/back-off, 15% under your/i.test(ui.text), 'the back-off row says what it is under: ' + ui.text.slice(0, 1200));
-    const boxes = ui.host.querySelectorAll('input[inputmode="decimal"]');
-    ui.type(boxes[0], '50');
-    const spec = T.loadSpecFor(ctx.items[ii].exerciseId, {});
-    assert.equal(+boxes[1].value, T.toMachine(T.backOffLoad(50, T.byId(ctx.items[ii].exerciseId), spec), spec));
-    assert.ok(ui.has('15% under your 50kg top set'));
+    S.goLift(ui, T.byId(id).name);
+    S.setWeight(ui, 50); S.log(ui, 8);
+    const spec = T.loadSpecFor(id, {});
+    assert.equal(+S.weight(ui).value, T.toMachine(T.backOffLoad(50, T.byId(id), spec), spec));
+    assert.ok(/back-off/i.test(ui.text) && ui.has('15% under your top set'), 'and says what it is under: ' + ui.text.slice(0, 500));
   } finally { ui.unmount(); }
 });
 
@@ -89,6 +86,6 @@ test('a fixed rep target reads "10 reps", not "10–10 reps"', () => {
   const ui = mount(A.SessionPlayer, props(ctx));
   try {
     assert.ok(!ui.has('10–10'), 'no doubled range');
-    assert.ok(/sets? · 10 reps/.test(ui.text));
+    assert.ok(/Set 1 of \d · 10 reps/.test(ui.text));
   } finally { ui.unmount(); }
 });

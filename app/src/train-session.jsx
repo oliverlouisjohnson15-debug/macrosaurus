@@ -120,7 +120,21 @@ function withKeys(rows) {
   return rows;
 }
 
-function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, openLogId, onExit, onFinish, onFocusMode, gym }) {
+// What comes after this one, for the send-off: the next session in the week, else the first of the next.
+function nextSession(block, session, logs, dateISO) {
+  if (!block || !session) return null;
+  const did = {};
+  logs.forEach(l => { if (l.sessionId) did[l.sessionId] = 1; });
+  const week = session.week || 1;
+  const left = (block.sessions || []).filter(s => !did[s.id] && (s.week || 1) >= week)
+    .sort((a, b) => (a.week || 1) - (b.week || 1) || a.dayOfWeek - b.dayOfWeek)[0];
+  if (!left) return null;
+  const dow = left.dayOfWeek, today = (new Date(dateISO + 'T00:00:00Z').getUTCDay() + 6) % 7;
+  const when = !(dow >= 0 && dow <= 6) ? null : (left.week || 1) === week && dow === today + 1 ? 'tomorrow' : (left.week || 1) === week && dow <= today ? null : 'on ' + WEEKDAYS_FULL[dow];
+  return { name: left.name.split(' - ')[0], when: when };
+}
+
+function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, openLogId, onExit, onFinish, onFocusMode, gym, short }) {
   const t = tdb(db);
   // How long to rest after a set: your own standard when you have set one in Train settings, and
   // otherwise what the plan wrote on the line.
@@ -302,17 +316,15 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
         warmups: e.warmups == null ? null : e.warmups, superset: e.supersetGroup || null };
     });
   })()));
-  const [focus, setFocus] = useState(0);
-  /* Two refs on the open movement, because "have I lost it" and "take me back to it" are different
-     questions about different boxes. The rows are what you LOSE - the card's last hundred pixels are
-     a note field and three tools, and counting those as the movement being visible means the bar
-     stays quiet at exactly the moment every row has gone. The card is where you want to be RETURNED
-     to: land on the rows and you arrive with the movement's name, its prescription and half its sets
-     already scrolled past above you. */
-  const openRowsRef = useRef(null);
-  const openCardRef = useRef(null);
-  const barRef = useRef(null);   // the session bar, so the observer measures the chrome rather than assuming it
-  const [openOffScreen, setOpenOffScreen] = useState(false);
+  // Back where you were: the first lift with work left. Correcting a finished session starts at the top.
+  const [focus, setFocus] = useState(() => (past ? 0 : Math.max(0, items.findIndex(it => it.sets.some(s => !s.done && isWorkRow(s))))));
+  const [sel, setSel] = useState(null);          // { k, si }: a set tapped by hand, over the one that is next
+  const [undo, setUndo] = useState(null);        // the set just logged, and what was there before
+  const [shift, setShift] = useState(0);         // how far the rep pad has been moved with Fewer and More
+  const [noWeight, setNoWeight] = useState({});  // lifts you have said use no weight
+  const [listOpen, setListOpen] = useState(false);
+  const [menuMore, setMenuMore] = useState(false);
+  const [shortOpen, setShortOpen] = useState(!!short);
   const [picking, setPicking] = useState(false);
   const [slotFor, setSlotFor] = useState(null);   // index of the movement whose kit is being changed
   // The Sets and reps sheet: how far an edit reaches, and the plan's lines as they were when it opened,
@@ -333,12 +345,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   const [help, setHelp] = useState(null);          // which "?" explainer is open
   const [pastFor, setPastFor] = useState(null);    // exercise id whose history sheet is open
   const [noteOpen, setNoteOpen] = useState(null);  // exercise id whose note field is open
-  const [formOpen, setFormOpen] = useState(null);  // exercise id whose form notes are showing
-  const [setMenu, setSetMenu] = useState(null);    // "ii:si" of the set whose type/remove menu is open
-  const [justDone, setJustDone] = useState(null);  // "ii:si" of the tick that was just pressed, for the pop
   const [lift, setLift] = useState({ ii: -1, n: 0 });  // bumped on each tick, so the buddy does the rep too
-  const [pr, setPr] = useState(null);              // a record just set, showing its celebration
-  const [plateFor, setPlateFor] = useState(null);  // "exerciseIndex:setIndex" whose plate breakdown is open
   // The rest clock. Held in component state because it ticks, and mirrored into the store because
   // the player gets unmounted by things that are none of its business - a tab switch, a reload, an
   // update landing - and a countdown you cannot see is not a countdown. Only picked back up if it
@@ -367,8 +374,6 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   const [tick, setTick] = useState(0);
   const [notes, setNotes] = useState(existing ? existing.notes || '' : '');
   const [exNotes, setExNotes] = useState(() => (existing && existing.exerciseNotes) || {});
-  const [confirmEnd, setConfirmEnd] = useState(false);
-  const [sessionMenu, setSessionMenu] = useState(false);  // the header's MORE, for the whole session
   const [notesOpen, setNotesOpen] = useState(false);        // the session notes field, off the header
   const [targetFor, setTargetFor] = useState(null); // index of the movement whose prescription is open
   const [signOff, setSignOff] = useState(null);    // the buddy's send-off, once the session is saved
@@ -381,13 +386,13 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   // be daft.
   const [readiness] = useState(() => {
     if (existing || !session) return null;
-    try { const r = readinessFor(db, today); return isFinite(r) ? Math.round(r) : null; } catch (_) { return null; }
+    try { const r = readinessFor(db, today); return r != null && isFinite(r) ? Math.round(r) : null; } catch (_) { return null; }
   });
   const [adjust, setAdjust] = useState(() => {
     if (existing || !session) return null;
     try {
       const r = readinessFor(db, today);
-      if (!isFinite(r)) return null;
+      if (r == null || !isFinite(r)) return null;   // nothing synced is not a bad night
       const a = Training.readinessAdjust(session, Math.round(r), { custom: t.custom });
       return a.action === 'none' ? null : a;
     } catch (_) { return null; }
@@ -458,81 +463,19 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   }
   function mutate(fn) {
     setItems(prev => {
-      // Every row is rebuilt from scratch here on every edit, so anything not named is lost on the
-      // first tap - which is why `id` is spelled out: it is what ties a logged set back to its line
-      // in the plan. Everything the PLAN says about a line has to survive the same way. It did not,
-      // so ticking a single set quietly took away that line's intensity technique, its coaching
-      // note, the substitutions its author wrote against it, and any record of what it was before
-      // somebody replaced it. None of that is a property of the sets, and none of it should have
-      // depended on whether you had touched them yet.
-      const next = prev.map(it => ({
-        _k: it._k, id: it.id || null, exerciseId: it.exerciseId, target: it.target, note: it.note,
-        superset: it.superset, sets: it.sets.map(s => Object.assign({ id: 's' + trainUid() }, s)),
-        alts: it.alts || null, choice: it.choice || null, technique: it.technique || null,
-        planNote: it.planNote || null, warmups: it.warmups == null ? null : it.warmups,
-        swap: it.swap || null,
-        baseExerciseId: it.baseExerciseId || null, basePlanNote: it.basePlanNote || null,
-      }));
+      // Everything already known about a line survives every edit: a row is copied and given its own
+      // sets, not rebuilt from a list of named fields. It was a list, and four fields missing from it
+      // (the kit question, the author's name for the line, this gym's machine) went on the first tap.
+      const next = prev.map(it => Object.assign({}, it, { sets: it.sets.map(s => Object.assign({ id: 's' + trainUid() }, s)) }));
       fn(next);
       withKeys(next);
       persist(next);
       return next;
     });
   }
-  /* Is the movement you are ON still on screen?
-
-     Scrolling down to see what is coming is the most common thing anyone does mid-session, and it
-     used to cost you the set you were in the middle of: you looked, then scrolled back hunting for
-     the card, because nothing pinned said which one it was. A sticky card header would answer it,
-     and would also cost 46px on top of the 140px the brand bar and the session bar already hold -
-     nearly a quarter of the screen given over to chrome on a phone.
-
-     So nothing new is pinned. The bar that is ALREADY pinned changes what it says: while the open
-     card is in view it names the session, and once the card is gone it names the movement instead
-     and offers the way back. The spine underneath does not change, so the session-level anchor is
-     never lost, and neither reading is ever on screen at the same time as the thing it duplicates.
-
-     The margin is the pinned chrome. Without it the card counts as visible while it sits behind the
-     two bars, which is the one position where you can see least and most need telling. */
-  useEffect(() => {
-    const el = openRowsRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') { setOpenOffScreen(false); return; }
-    let io = null;
-    /* The margin is the pinned chrome, MEASURED. It was hardcoded at 146 - the brand bar plus the
-       session bar on a phone - and neither number is fixed: `--appbar-h` is zeroed above 1024px
-       where the brand bar is not drawn, and the session bar grows when a title wraps or the
-       "Editing" line appears. One constant was wrong in both directions: on a desktop window it
-       discounted 69px of plainly visible page and flipped the bar while the set table was still on
-       screen; on an edited past session it stayed quiet after the rows had gone. */
-    const arm = () => {
-      if (io) io.disconnect();
-      const appbar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--appbar-h')) || 0;
-      const bar = barRef.current ? barRef.current.getBoundingClientRect().height : 77;
-      io = new IntersectionObserver(
-        es => setOpenOffScreen(!es[es.length - 1].isIntersecting),
-        { rootMargin: '-' + Math.round(appbar + bar) + 'px 0px 0px 0px', threshold: 0 },
-      );
-      io.observe(el);
-    };
-    arm();
-    // Crossing the desktop breakpoint in a resized window, or an orientation change, changes the
-    // chrome without changing anything this effect depends on.
-    window.addEventListener('resize', arm);
-    return () => { window.removeEventListener('resize', arm); if (io) io.disconnect(); };
-  }, [focus, items.length, past]);
-  // Back to the set you are on. Also used when you tap what is next from the rest bar, so "take me
-  // there" is one behaviour with one implementation rather than two that drift.
-  function scrollToOpen() {
-    const el = openCardRef.current;
-    if (!el || !el.scrollIntoView) return;
-    try { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (_) { el.scrollIntoView(); }
-  }
   function goTo(ii) {
-    setFocus(ii);
-    setPlateFor(null);
+    setFocus(ii); setSel(null); setShift(0);
     setMenuOpen(null);
-    // After the focus change has been painted, or there is nothing at the new position to scroll to.
-    setTimeout(scrollToOpen, 60);
   }
 
   /* A back-off set is 15% under the top set you ACTUALLY lifted, not under the one the plan guessed.
@@ -548,9 +491,12 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   }
   function setField(ii, si, key, value) {
     mutate(n => {
-      const row = n[ii].sets[si];
+      const row = n[ii].sets[si], was = +row.weightKg || 0;
       row[key] = value;
       if (key === 'weightKg') {
+        // Sets planned at the same weight move with it: changing set one and finding set two still at
+        // the old number is the app arguing with what you just did.
+        if (was) n[ii].sets.forEach((x, k) => { if (k > si && !x.done && !x.backOff && (x.type || 'work') === 'work' && +x.weightKg === was) x.weightKg = value; });
         if (row.backOff) row.backOff = false;
         else syncBackOff(n[ii]);
       }
@@ -619,126 +565,184 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     });
   }
 
-  function toggleDone(ii, si) {
-    const row = items[ii].sets[si];
-    const wasDone = row.done;
-    // Work out what the set WILL be before mutating, not after. `mutate` goes through a setState
-    // updater, which React runs when it schedules the re-render rather than inline, so anything read
-    // back straight afterwards is the old value. That is why the record check silently never fired.
-    const tgt = items[ii].target;
-    const filled = {
-      // The carry-over above is part of what the set WILL be, so the record check has to see it too.
-      // Read from the row alone and a personal best logged by a bare tick went uncelebrated.
-      weightKg: (+row.weightKg || 0) || (row.lastTime && +row.lastTime.weightKg > 0 && !wasDone ? +row.lastTime.weightKg : 0),
-      reps: (row.reps == null || row.reps === '')
-        ? (tgt ? tgt.repHigh : (row.lastTime ? row.lastTime.reps : null))
-        : +row.reps,
-    };
-    // You are part of the load on a bodyweight movement, and your weight on the day is written onto
-    // the set so it can never be rewritten by a later weigh-in.
-    const bwKg = isBodyweightLift(items[ii].exerciseId, t.custom) ? bodyWeightOn(db, dateISO) : 0;
-    mutate(n => {
-      const s = n[ii].sets[si];
-      s.done = !s.done;
-      if (s.done && bwKg > 0) s.bwKg = bwKg;
-      if (s.done && (s.reps == null || s.reps === '')) s.reps = filled.reps;
-      // And the weight, but ONLY from a real last time, and only into the box where you can see it.
-      //
-      // This is a change of mind, so it is worth saying what changed. The rule was that ticking must
-      // never write a weight, because a weight the app invented is a weight you did not lift. That
-      // is still true of an invented one. But the box opens EMPTY under the effort-not-load rule, so
-      // a tick with nothing typed was logging a set of no weight at all: no tonnage, no e1RM, no
-      // record check, a hole in the history that the progression then reads. The set was silently
-      // worse than not logged.
-      //
-      // What is written here is not a prescription and never appears before you act. Nothing is
-      // suggested up front, the headline still talks in reps and effort, and this lands only once
-      // you have said the set happened - at which point "the same as last time" is the single most
-      // likely truth, and it is written into the field in plain sight where one tap corrects it.
-      // With no last time there is nothing honest to write, so it stays empty.
-      if (s.done && !(+s.weightKg > 0) && s.lastTime && +s.lastTime.weightKg > 0) s.weightKg = +s.lastTime.weightKg;
-      if (!s.done) delete s.pr;
-      if (s.done && !s.backOff) syncBackOff(n[ii]);
-    });
-    if (wasDone) return;   // un-ticking should never start a rest, or claim a record
+  /* ---- the set you are on ---------------------------------------------------------------------
+     Worked out, never stored, so nothing can leave the screen pointing at a set that has gone: the
+     first warm-up before any work is in, then the first set still to do, then an optional one. A tap
+     on a slot overrides it until that set is logged. */
+  const it0 = items[focus] || null;
+  const si0 = (() => {
+    if (!it0) return -1;
+    if (sel && sel.k === it0._k && it0.sets[sel.si]) return sel.si;
+    const started = it0.sets.some(s => s.done && (s.type || 'work') !== 'warmup');
+    const warm = started ? -1 : it0.sets.findIndex(s => s.type === 'warmup' && !s.done);
+    if (warm >= 0) return warm;
+    const work = it0.sets.findIndex(s => !s.done && isWorkRow(s));
+    return work >= 0 ? work : it0.sets.findIndex(s => !s.done && s.optional);
+  })();
+  const row0 = si0 >= 0 ? it0.sets[si0] : null;
+  const tgt0 = it0 ? it0.target : null;
 
-    // The buzz is the point. Phone on the bench, chalky hands, eyes anywhere but the screen: a short
-    // vibration confirms the tap without you having to look back down and check.
-    try { if (navigator.vibrate) navigator.vibrate(15); } catch (_) {}
-    setJustDone(ii + ':' + si);
-    setTimeout(() => setJustDone(j => (j === ii + ':' + si ? null : j)), 220);
-    // Your buddy does the rep with you. Driven off the tick rather than a timer, so it moves when
-    // you move and stays still when you do.
+  /* The weight a set opens at. What is on the row if anything is, and otherwise what you are really
+     about to lift: the weight from this set last time, unless today's sets have already moved off it.
+     Last time's own drops are kept (75, then 68), because that is how that person trains the lift. */
+  function shownKg(it, si) {
+    const s = it.sets[si];
+    if (!s) return 0;
+    if (s.done || +s.weightKg) return +s.weightKg || 0;
+    if (s.type === 'warmup') return 0;
+    const own = s.lastTime ? +s.lastTime.weightKg || 0 : null;
+    const before = it.sets.slice(0, si).filter(x => x.done && (x.type || 'work') === 'work' && !x.backOff);
+    const prev = before[before.length - 1];
+    if (!prev) return own || 0;
+    const was = prev.lastTime ? +prev.lastTime.weightKg || 0 : null;
+    return own == null || was == null || was === own ? +prev.weightKg || 0 : own;
+  }
+  // Reps the plan wants left on this set: 0 is all out, null is a plan that does not say.
+  function planLeft(it, si) {
+    const s = it.sets[si], tg = it.target;
+    if (!s || s.type === 'warmup') return null;
+    if (s.type === 'failure' || s.type === 'drop') return 0;
+    if (s.targetRir != null) return +s.targetRir;
+    if (!tg || tg.rir == null) return null;
+    const work = it.sets.filter(x => (x.type || 'work') !== 'warmup' && !x.optional);
+    return style.toFailure && work.indexOf(s) >= work.length - 1 && tg.rirLast != null ? +tg.rirLast : +tg.rir;
+  }
+  // The rest of a superset still to do in this round: whoever comes after with fewer sets in.
+  function mateDue(list, ii) {
+    const g = list[ii].superset;
+    if (!g) return -1;
+    const count = it => it.sets.filter(s => s.done && isWorkRow(s)).length;
+    const mine = count(list[ii]);
+    for (let i = ii + 1; i < list.length; i++) {
+      if (list[i].superset === g && count(list[i]) < mine && list[i].sets.some(s => !s.done && isWorkRow(s))) return i;
+    }
+    return -1;
+  }
+
+  /* TAPPING THE REPS IS THE LOG. One write: the weight that was on screen, the reps you tapped, and
+     whether it is a record, all worked out before `mutate`, because React runs that updater later and
+     anything read back straight after is the old value. */
+  function logSet(reps) {
+    const ii = focus, si = si0;
+    if (!row0) return;
+    const kg = shownKg(it0, si), wasDone = !!row0.done, type = row0.type || 'work';
+    const bwKg = isBodyweightLift(it0.exerciseId, t.custom) ? bodyWeightOn(db, dateISO) : 0;
+    let hit = null;
+    if (type === 'work' && reps > 0 && (kg > 0 || bwKg > 0)) {
+      const best = Training.bestBefore(t.logs, it0.exerciseId, dateISO, logId);
+      Training.foldSessionSets(best, it0.sets.filter((prev, pi) => pi < si && prev.done && (prev.type || 'work') === 'work'));
+      hit = Training.prKind(kg, reps, best, bwKg);
+    }
+    const next = Object.assign({}, row0, { weightKg: kg, reps: reps, done: true });
+    if (bwKg > 0) next.bwKg = bwKg;
+    if (hit) next.pr = hit.label || 'New best'; else delete next.pr;
+    const after = items.map((x, i) => (i === ii ? Object.assign({}, x, { sets: x.sets.map((s, k) => (k === si ? next : s)) }) : x));
+    mutate(n => {
+      n[ii].sets[si] = Object.assign({}, next, { id: n[ii].sets[si].id });
+      if (type === 'work' && !next.backOff) syncBackOff(n[ii]);
+    });
+    setSel(null); setShift(0);
+    if (kg > 0 && !t.prefs.sawWarmupHint) trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { sawWarmupHint: true }); });
+    if (wasDone) return;   // putting a set right is not a new set: no rest, no fanfare
+
+    setUndo({ k: it0._k, si: si, prev: row0, ii: ii });
+    // Two buzzes for a lift finished, one for a set: through a pocket they should not feel the same.
+    const optional = after[ii].sets.some(s => !s.done && s.optional);
+    const liftOver = !after[ii].sets.some(s => !s.done && isWorkRow(s));
+    try { if (navigator.vibrate) navigator.vibrate(hit ? [30, 50, 30, 50, 90] : liftOver ? [14, 60, 22] : 15); } catch (_) {}
+    if (hit) prFanfare(t.prefs);
     setLift(l => ({ ii, n: (l.ii === ii ? l.n : 0) + 1 }));
 
-    // A record, worked out against everything before today plus the earlier sets of this session.
-    // Warm-ups and drop sets are excluded, so a light back-off set cannot claim one.
-    const setType = items[ii].sets[si].type || 'work';
-    if (setType === 'work' && filled && filled.reps > 0 && (filled.weightKg > 0 || bwKg > 0)) {
-      const best = Training.bestBefore(t.logs, items[ii].exerciseId, dateISO, logId);
-      // Folded in with the same rule the history of records uses, so the two cannot disagree.
-      Training.foldSessionSets(best, items[ii].sets.filter((prev, pi) => pi < si && prev.done && (prev.type || 'work') === 'work'));
-      const hit = Training.prKind(filled.weightKg, filled.reps, best, bwKg);
-      if (hit) {
-        try { if (navigator.vibrate) navigator.vibrate([30, 50, 30, 50, 90]); } catch (_) {}
-        prFanfare(t.prefs);
-        setPr({ exerciseId: items[ii].exerciseId, weightKg: filled.weightKg, bwKg: bwKg, reps: filled.reps, kind: hit.kind, label: hit.label });
-        // And kept on the row, so the record is still there when the flash has gone and you look back
-        // down the card - the moment the flash covers is the one moment you were not looking.
-        mutate(n => { if (n[ii] && n[ii].sets[si]) n[ii].sets[si].pr = hit.label || 'Best yet'; });
-      }
-    }
+    // Where you go. Round a superset first; then the same lift; then the next one with work left,
+    // which is not always the next one along.
+    const mate = mateDue(after, ii);
+    let to = ii;
+    if (mate >= 0) to = mate;
+    else if (it0.superset) {
+      const back = after.findIndex(x => x.superset === it0.superset && x.sets.some(s => !s.done && isWorkRow(s)));
+      to = back >= 0 ? back : nextUnfinished(after, ii);
+    } else if (liftOver && !optional) to = nextUnfinished(after, ii);
+    if (to >= 0 && to !== ii) setFocus(to);
 
-    const it = items[ii];
-    const type = it.sets[si].type || 'work';
-    const nextType = it.sets[si + 1] && it.sets[si + 1].type;
-    // A drop set is defined by NOT resting into it, and the same goes for the next leg of a
-    // superset. Starting a countdown there would be telling the user to do the opposite of the
-    // technique they just chose.
-    const skipRest = type === 'drop' || nextType === 'drop' || (it.superset && items.some(x => x !== it && x.superset === it.superset));
-    if (t.prefs.restTimer && !skipRest) {
-      const secs = restFor(it.target);
-      // What the rest is FOR. A bare countdown tells you when to move but not what to move to, and
-      // the answer is not si + 1: rows get ticked in any order, so the next set is the first one
-      // still unlogged. When there is none left, the movement is done and saying so is the point.
-      const workRows = it.sets.map((s, i) => ({ s: s, i: i })).filter(x => x.i === si || isWorkRow(x.s));
-      const nextPos = workRows.findIndex(x => x.i !== si && !x.s.done);
-      // Where it is, as well as what it is called: the line naming your next set is the one thing on
-      // this bar you might want to ACT on, and it was text.
-      const nextMovement = nextUnfinished(items, ii);
-      setRest({
-        endsAt: Date.now() + secs * 1000, seconds: secs, alerted: false,
-        // When this movement is finished, the next one by name: "Next movement is ready" made you
-        // tap through to find out what it was.
-        from: nextPos < 0
-          ? (nextMovement >= 0 ? codes[nextMovement] + ' · ' + ((Training.byId(items[nextMovement].exerciseId, t.custom) || {}).name || 'next movement') : null)
-          : codes[ii] + ' · set ' + (nextPos + 1) + ' of ' + workRows.length,
-        goIi: nextPos < 0 ? (nextMovement >= 0 ? nextMovement : null) : ii,
-      });
-    }
-    // Finishing an exercise moves you on, because otherwise you are looking at a card of ticks.
-    // Same rule as nextUnfinished: an unticked warm-up is not outstanding work, and treating it as
-    // such meant the advance never fired at all on those movements.
-    const allDone = it.sets.every((s, i) => (i === si ? true : s.done || !isWorkRow(s)));
-    if (allDone) {
-      // A distinct double-buzz for finishing a movement, against the single tap for a set. Two
-      // different events should never feel like the same event through a pocket, and this is the one
-      // that means "that is the last of those, the card is about to change under you".
-      try { if (navigator.vibrate) navigator.vibrate([14, 60, 22]); } catch (_) {}
-    }
-    if (allDone && ii === focus) {
-      // The next thing with work left in it, which is not the same as the next one along. Sessions
-      // get done out of order - a rack is busy, so you take the accessory first - and advancing
-      // blindly to ii + 1 landed you on a card of ticks you had already filled, with the actual next
-      // movement further down and nothing saying so.
-      const nextUp = nextUnfinished(items, ii);
-      // Scrolled to, not just switched to. The next movement with work left can be ABOVE the one you
-      // just finished - out-of-order sessions are the reason this wraps - and moving focus there
-      // reflows the three bands by hundreds of pixels while you are looking at the bottom of the
-      // screen. Landing on it is the difference between the page helping and the page lurching.
-      if (nextUp >= 0) setTimeout(() => { setFocus(f => (f === ii ? nextUp : f)); setTimeout(scrollToOpen, 80); }, 450);
-    }
+    // A drop set and the next leg of a superset are defined by NOT resting into them.
+    const follow = after[ii].sets[si + 1];
+    const none = mate >= 0 || (follow && follow.type === 'drop' && !follow.done) || (to < 0 && !optional);
+    if (t.prefs.restTimer && !none && !past) {
+      const secs = restFor(it0.target);
+      const goIi = to >= 0 ? to : ii;
+      setRest({ endsAt: Date.now() + secs * 1000, seconds: secs, alerted: false, goIi: goIi,
+        from: titleOf(after[goIi]) });
+    } else setRest(null);
   }
+  // What is left, as lines the engine can fit into the minutes you have.
+  const leftLines = () => items.map(it => ({ key: it._k, exerciseId: it.exerciseId, rest: restFor(it.target), superset: it.superset || null,
+    sets: it.sets.filter(s => !s.done && isWorkRow(s)).length, started: it.sets.some(s => s.done) })).filter(l => l.sets > 0);
+  function applyFit(fit) {
+    const was = items.slice(), at = focus;
+    const by = k => fit.lines.filter(l => l.key === k)[0];
+    const gone = fit.ops.filter(o => o.type === 'drop').map(o => o.key);
+    const next = items.filter(it => gone.indexOf(it._k) < 0).map(it => {
+      const l = by(it._k);
+      if (!l) return it;
+      let left = l.sets;
+      return Object.assign({}, it, { superset: l.superset, sets: it.sets.filter(s => s.done || s.type === 'warmup' || (!s.optional && left-- > 0)) });
+    });
+    mutate(n => { n.splice(0, n.length, ...next); });
+    const i = next.findIndex(it => it.sets.some(s => !s.done && isWorkRow(s)));
+    setFocus(Math.max(0, i)); setSel(null); setShift(0);
+    showToast && showToast('Session cut to about ' + fit.after + ' min.', 'Undo', () => { mutate(n => { n.splice(0, n.length, ...was); }); setFocus(at); });
+  }
+  function undoLog() {
+    if (!undo) return;
+    const i = items.findIndex(x => x._k === undo.k);
+    if (i >= 0 && items[i].sets[undo.si]) {
+      mutate(n => {
+        n[i].sets[undo.si] = Object.assign({}, undo.prev, { id: n[i].sets[undo.si].id });
+        if (undo.bumpSi != null && n[i].sets[undo.bumpSi] && !n[i].sets[undo.bumpSi].done) n[i].sets[undo.bumpSi].weightKg = undo.bumpWas;
+        syncBackOff(n[i]);
+      });
+      setFocus(i);
+    }
+    setUndo(null); setSel(null); setShift(0); setRest(null);
+  }
+  function untick(ii, si) {
+    mutate(n => { n[ii].sets[si].done = false; delete n[ii].sets[si].pr; });
+    if (undo && undo.k === items[ii]._k && undo.si === si) { setUndo(null); setRest(null); }
+    setSel(null);
+  }
+  /* How much was left on the set just logged. It answers itself: well over what the plan wanted and
+     the next set goes up one step, with the new weight said in the same breath. */
+  function rate(left) {
+    const i = undo ? items.findIndex(x => x._k === undo.k) : -1;
+    if (i < 0 || !items[i].sets[undo.si]) return;
+    const it = items[i], s = it.sets[undo.si], planned = planLeft(it, undo.si) || 0;
+    const nextSi = it.sets.findIndex((x, k) => k > undo.si && !x.done && isWorkRow(x) && !x.backOff);
+    const easy = left >= planned + 2;
+    const up = easy && nextSi >= 0 && +s.weightKg > 0;
+    const kg = up ? Training.round(+s.weightKg + Training.loadUnit(Training.byId(it.exerciseId, t.custom), specOf(it.exerciseId), +s.weightKg), 2) : null;
+    mutate(n => {
+      n[i].sets[undo.si].rir = left;
+      if (up) n[i].sets[nextSi].weightKg = kg;
+      else if (undo.bumpSi != null && n[i].sets[undo.bumpSi] && !n[i].sets[undo.bumpSi].done) n[i].sets[undo.bumpSi].weightKg = undo.bumpWas;
+    });
+    setUndo(u => u && Object.assign({}, u, { easy: easy, bump: kg },
+      up ? { bumpSi: nextSi, bumpWas: u.bumpSi === nextSi ? u.bumpWas : it.sets[nextSi].weightKg } : { bumpSi: null }));
+  }
+  // Out of today, never out of the plan. What you have already logged on it stays; Undo puts it back.
+  function skipLift(ii) {
+    const it = items[ii], done = it.sets.filter(s => s.done);
+    const was = items.slice();
+    if (done.length) mutate(n => { n[ii].sets = n[ii].sets.filter(s => s.done); });
+    else mutate(n => { n.splice(ii, 1); Training.dropBrokenGroups(n, 'superset'); });
+    const rest2 = done.length ? items.map((x, i) => (i === ii ? Object.assign({}, x, { sets: done }) : x)) : items.filter((x, i) => i !== ii);
+    const at = nextUnfinished(rest2, done.length ? ii : ii - 1);
+    setFocus(at >= 0 ? at : Math.max(0, Math.min(ii, rest2.length - 1)));
+    setSel(null); setShift(0);
+    showToast && showToast((done.length ? 'The rest of ' : '') + titleOf(it) + ' skipped this session.', 'Undo', () => {
+      mutate(n => { n.splice(0, n.length, ...was); }); setFocus(ii);
+    });
+  }
+
   function addSet(ii) {
     mutate(n => {
       const list = n[ii].sets;
@@ -850,9 +854,11 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
      uses the movement for two different lines. Today's row is rebuilt on the answer's own history,
      unless a set is already in - then today stands and the answer starts next time. */
   const [stationFor, setStationFor] = useState(null);
+  const [stationDone, setStationDone] = useState({});   // lines answered in this session, whatever could be kept
   function pickStation(ii, useId) {
     const row = items[ii];
     if (!row) return;
+    setStationDone(m => Object.assign({}, m, { [row._k]: true }));
     const plan = Training.planMovement(row);
     const own = useId && useId !== plan ? useId : null;
     let said = null;
@@ -869,7 +875,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     setStationFor(null);
     const ex = own ? Training.byId(own, t.custom) : null;
     const where = (said && said.gym && said.gym.name) || 'your gym';
-    if (showToast) showToast((own ? (ex ? ex.name : 'That') + ' is your ' + Training.lineTitle(block, row, t.custom) + ' at ' + where + '.'
+    if (showToast && (own || started || !session)) showToast((own ? (ex ? ex.name : 'That') + ' is your ' + Training.lineTitle(block, row, t.custom) + ' at ' + where + '.'
       : 'As written, at ' + where + '.') + (said && said.created ? ' Saved as a gym you can rename in Settings.' : '') + (started ? ' From your next session.' : ''));
   }
   // A line nobody answered this session is passed over once; twice and it stops asking.
@@ -899,11 +905,6 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     if (openKey != null && keys.indexOf(openKey) >= 0) setFocus(keys.indexOf(openKey));
     if (menuKey != null && keys.indexOf(menuKey) >= 0) setMenuOpen(keys.indexOf(menuKey));
   }
-  // A row's order after moving the row (and its superset partner) so it starts at `to`.
-  function orderAfter(list, key, to) {
-    const rows = list.map(x => ({ id: x._k, superset: x.superset }));
-    return Training.reorderUnits(rows, key, to, 'superset').map(r => r.id);
-  }
   // The fine adjustment, from the movement's menu: one step, a row at a time.
   function move(ii, delta) {
     const to = ii + delta;
@@ -911,49 +912,6 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     const keys = items.map(x => x._k);
     keys.splice(to, 0, keys.splice(ii, 1)[0]);
     applyOrder(keys);
-  }
-  // Which movements can be dragged: the ones still to do, minus the one that is open.
-  const queueKeys = items.filter((it, ii) => {
-    if (ii === focus) return false;
-    const work = it.sets.filter(isWorkRow);
-    return !(work.length > 0 && work.every(s => s.done));
-  }).map(it => it._k);
-  // A drop inside "Up next" reorders the queue only: the queued movements swap among the slots the
-  // queue already occupies, so everything finished, and the movement open, stays exactly where it is.
-  function dropQueued(key, toQ) {
-    const rows = queueKeys.map(k => ({ id: k, superset: (items.filter(x => x._k === k)[0] || {}).superset }));
-    const nextQ = Training.reorderUnits(rows, key, toQ, 'superset').map(r => r.id);
-    const out = items.map(x => x._k);
-    let j = 0;
-    out.forEach((k, i) => { if (queueKeys.indexOf(k) >= 0) out[i] = nextQ[j++]; });
-    applyOrder(out);
-  }
-  const dnd = useDragList({
-    ids: queueKeys,
-    onDrop: dropQueued,
-    unitOf: (k) => (items.filter(x => x._k === k)[0] || {}).superset || null,
-    // Every sheet below is holding an index into this list, and a reorder underneath one would point
-    // it at the wrong movement.
-    disabled: menuOpen != null || swapping != null || targetFor != null || plateFor != null || setupFor != null
-      || unitsFor != null || pastFor != null || setMenu != null || picking || sessionMenu || notesOpen || confirmEnd || !!help || !!pr || !!signOff,
-  });
-  // "The rack is taken, do this one now": the commonest reorder mid-session. The movement (with its
-  // superset partner) goes straight after the one you are on and becomes the one you are on. What you
-  // leave keeps its sets, and the app still comes back to it when everything else is done.
-  function doNow(ii) {
-    const key = items[ii] && items[ii]._k;
-    if (key == null) return;
-    const g = items[ii].superset;
-    let lo = ii, hi = ii;
-    while (g && lo > 0 && items[lo - 1].superset === g) lo--;
-    while (g && hi < items.length - 1 && items[hi + 1].superset === g) hi++;
-    const rest = items.filter((x, i) => i < lo || i > hi).map(x => x._k);
-    const open = focus >= 0 && items[focus] && (focus < lo || focus > hi) ? rest.indexOf(items[focus]._k) : -1;
-    // With nothing open, it goes in front of the first thing still to do.
-    const at = open >= 0 ? open + 1 : Math.max(0, rest.findIndex(k => queueKeys.indexOf(k) >= 0));
-    const next = orderAfter(items, items[lo]._k, at);
-    applyOrder(next);
-    goTo(next.indexOf(key));
   }
   // Pair with the next movement. Supersets are almost always adjacent, so "make a superset" needing
   // a multi-select picker would be ceremony for nothing.
@@ -1013,6 +971,17 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       // The receipt. The send-off used to be praise and three numbers, which is a lovely moment and
       // no record of what just happened: you closed it and the only way to see what you had actually
       // lifted was to go and find the session in History.
+      // The picture the session was drawn as, and what each lift did against last time.
+      cols: items.map(it => ({ key: it._k, name: titleOf(it), sets: it.sets.filter(x => (x.type || 'work') !== 'warmup' && (x.done || !x.optional)).map(setState) })).filter(c => c.sets.length),
+      lifts: items.map(it => {
+        const did = work(it), str = x => num(x.weightKg, it.exerciseId) + ' × ' + (x.reps == null ? '–' : x.reps);
+        if (!did.length) return null;
+        const up = did.filter(x => setState(x) === 'up')[0], old = did.filter(x => x.lastTime && +x.lastTime.reps > 0)[0];
+        const vs = up && up.lastTime && +up.lastTime.reps > 0 ? up : old;
+        return { name: titleOf(it), up: !!up && !!old, best: did.some(x => x.pr), was: vs ? str(vs.lastTime) : null, now: str(up || vs || did[0]),
+          detail: setsSummary(did, kg => wStr(kg, it.exerciseId)) };
+      }).filter(Boolean),
+      next: past ? null : nextSession(block, session, t.logs.concat([{ sessionId: sessionId, blockId: blockId, dateISO: dateISO, endedAt: 'now', sets: log.sets }]), dateISO),
       movementsDone: items.filter(it => it.sets.some(s => s.done && (s.type || 'work') !== 'warmup')).length,
       movementsTotal: items.length,
       prList: prs.slice(0, 3).map(p => ({
@@ -1032,7 +1001,18 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     };
   }
 
+  // "Back to the session" from the send-off: ending one by accident costs a tap to put right.
+  const openWas = useRef(null);
+  function reopen() {
+    trainUpdate(update, (tr) => {
+      const l = tr.logs.filter(x => x.id === logId)[0];
+      if (l) l.endedAt = null;
+      if (openWas.current) tr.open = openWas.current;
+    });
+    setSignOff(null);
+  }
   function finish() {
+    openWas.current = t.open || null;
     const facts = signOffFacts();
     trainUpdate(update, (tr, d) => {
       if (!past && block) noteStationSkips(tr);
@@ -1071,25 +1051,6 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
 
   const totalSets = items.reduce((a, it) => a + it.sets.filter(isWorkRow).length, 0);
   const doneSets = items.reduce((a, it) => a + it.sets.filter(s => s.done && (s.type || 'work') !== 'warmup').length, 0);
-  /* The session as its MOVEMENTS: one cell each, in the order they will be done.
-   *
-   * Each cell fills left to right with its own sets, so the set you are on is still visible inside
-   * the movement you are on - eight cells that each know how far through they are, rather than
-   * sixteen that know nothing about which lift they belong to. Warm-ups are left out here exactly as
-   * they are left out of both counts. */
-  const spine = items.map(it => {
-    const w = it.sets.filter(isWorkRow);
-    const d = w.filter(s => s.done).length;
-    return { total: w.length, done: d, complete: w.length > 0 && d === w.length, frac: w.length ? d / w.length : 0 };
-  }).filter(x => x.total > 0);
-  // The movement you are ON: the one open in front of you if it still has work in it, and otherwise
-  // the first one not finished. When everything is done there is no movement to be on.
-  const spineAt = (() => {
-    const first = spine.findIndex(x => !x.complete);
-    if (first < 0) return -1;
-    return (spine[focus] && !spine[focus].complete) ? focus : first;
-  })();
-  const doneMovements = spine.filter(x => x.complete).length;
   const elapsed = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
   const allWorkDone = totalSets > 0 && doneSets === totalSets;
   const codes = Training.sessionCodes(items);
@@ -1105,996 +1066,393 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     const left = it.sets.filter(sx => !sx.done && isWorkRow(sx)).length;
     return a + left * ((restFor(it.target) + 40) / 60);
   }, 0));
-  // The movement you are on, for the bar to name once its card has scrolled away.
-  const focusIt = items[focus];
-  const focusEx = focusIt && (focusIt.slot && !focusIt.slot.answered && Training.slotOf(focusIt.slot.key)
-    ? { name: Training.slotOf(focusIt.slot.key).name }
-    : { name: Training.lineTitle(block, focusIt, t.custom) });
-  const focusWork = focusIt ? focusIt.sets.filter(isWorkRow) : [];
-  const focusNext = focusWork.findIndex(sx => !sx.done);
-
-  return (
-    // Finish rides at the end of the list now, so the only thing to clear is the rest bar, and only
-    // while it is up. Nothing is pinned over the session otherwise.
-    <div className="fade-in" style={{ paddingBottom: rest ? '112px' : '24px' }}>
-      {/* ---- SESSION BAR, per `Session.dc.html` ----
-          A live session is the one screen in the app that owns the phone for an hour, and the design
-          gives it its own chrome to say so: the header's purple, the session's name, and the whole
-          session's progress drawn across the full width underneath with the count that matters
-          hanging off its end. On the paper background this was a back link, a title and a hairline,
-          which read as a page heading rather than as an instrument you are mid-way through.
-
-          It sits directly under the brand bar, which no longer steps aside for a session, so it is one
-          purple block with one rule under it, rather than two purple blocks with the page showing
-          between them. Its `top-0` needs no safe-area inset for the same reason the brand header
-          never did: `theme-color` paints the status bar and the web view begins below it.
-
-          `-mt-6` cancels the page wrapper's `pt-6` exactly as `-mx-5` already cancels its `px-5`.
-          That 24px of paper is the gutter that used to sit BETWEEN the two purple bars; with the
-          brand bar gone it was left stranded above this one, a cream strip along the top edge of the
-          screen at scroll 0. It is not visible once you scroll, which is precisely why a bar that is
-          only ever seen mid-scroll can carry a fault like this for months. */}
-      <div ref={barRef} className="sticky z-20 -mx-5 -mt-6 mb-6 border-b-[3px]"
-        style={{ top: 'var(--appbar-h)', background: 'var(--header)', borderColor: 'var(--border)' }}>
-        <div className="flex items-center gap-2 px-3 pt-2 pb-2">
-          {/* The way back NAMES where it goes, like every other back control in the app
-              (`SubScreen`, app.jsx) - and unlike the bare chevron this replaces, which was the only
-              unlabelled navigation left in the module. It matters more here than anywhere: the brand
-              bar and the tab bar both step aside for a session, so this is the only navigation on
-              the screen. It no longer ends anything either - see `onExit` below. */}
-          <button onClick={onExit} aria-label="Back to Train"
-            className="pf text-[11px] uppercase hit shrink-0 flex items-center gap-1"
-            style={{ color: 'var(--nav-off)', letterSpacing: '0.1em' }}>
-            <Icon.chevron width="12" height="12" style={{ transform: 'rotate(180deg)' }} />Train
-          </button>
-          {/* Your buddy is in the room with you for the whole hour, not only on the movement you have
-              open. It is the same idle strip the header uses everywhere else, so it costs no new art. */}
-          <SessionBuddy db={db} pattern={items[focus] && (Training.byId(items[focus].exerciseId, t.custom) || {}).pattern} trigger={lift.n} />
-          {/* Two lines, because one could not hold it. The name, the week and the count were a single
-              9.5px pixel string competing with a back link, a sprite and a MORE button for 375px, and
-              the pixel face is about twice the width of the body face at the same size: "Lower B ·
-              Week 2" alone spent three quarters of what was left, and on a longer day name it
-              truncated to nothing. Splitting on the natural break makes the title BIGGER rather than
-              smaller, and gives the count somewhere to live that is not the end of the spine.
-
-              What each line answers is different, which is why they separate cleanly: line one is
-              WHICH session, line two is WHERE you are in it. */}
-          <div className="flex-1 min-w-0 leading-tight">
-            {/* Two readings of the same bar, one at a time. While the open card is on screen this
-                names the SESSION, which is what a header is for. Once the card has scrolled out from
-                under the chrome it names the MOVEMENT and becomes the way back to it, because at
-                that moment "which session is this" is a question nobody has and "where was I" is the
-                only question anybody has. Nothing new is pinned to do it. */}
-            {openOffScreen && focusEx ? (
-              <button onClick={scrollToOpen} className="w-full text-left" aria-label={'Back to ' + focusEx.name}>
-                <span className="block pf text-[11px] uppercase truncate" style={{ color: 'var(--header-text)', letterSpacing: '0.08em' }}>
-                  {codes[focus]} {focusEx.name}
-                </span>
-                <span className="block pf text-[11px] uppercase truncate mt-[3px]" style={{ color: 'var(--on-header-accent)', letterSpacing: '0.1em' }}>
-                  {focusNext < 0 ? 'All sets in' : 'Set ' + (focusNext + 1) + ' of ' + focusWork.length} · Tap to go back
-                </span>
-              </button>
-            ) : (
-              <>
-                <div className="pf text-[11px] uppercase truncate" style={{ color: 'var(--header-text)', letterSpacing: '0.08em' }}>
-                  {(session && session.name) || (existing && existing.name) || 'Empty session'}
-                </div>
-                <div className="pf text-[11px] uppercase truncate mt-[3px]" style={{ color: 'var(--nav-off)', letterSpacing: '0.1em' }}>
-                  {session && session.week ? 'Week ' + session.week + ' · ' : ''}{doneMovements} of {spine.length} done
-                </div>
-              </>
-            )}
-            {/* The running clock used to sit here in gold, directly above a spine that reports the
-                same session better. After five hours it is measuring how long the phone has been
-                unlocked, not how the session is going, and it was the more prominent of the two
-                numbers. It moved to the More sheet, which is where you go for a fact ABOUT the
-                session rather than for the next set.
-
-                What stays is the one thing the title cannot say for itself - that you are correcting
-                a past session rather than running one - and that is a fixed short string, not a
-                number that ticks, which is the only thing the pixel face should be asked to set. */}
-            {past && <div className="pf text-[11px] uppercase mt-1" style={{ color: 'var(--on-header-accent)', letterSpacing: '0.11em' }}>
-              Editing · {relativeDay(dateISO, today).toLowerCase()}
-            </div>}
-          </div>
-          <button onClick={() => setSessionMenu(true)} aria-label="Session options"
-            className="pf text-[11px] uppercase shrink-0 px-2.5"
-            style={{ minHeight: 38, background: 'var(--cardhead-bg)', border: '2px solid var(--border)', color: 'var(--header-text)', letterSpacing: '0.1em' }}>More</button>
-        </div>
-        {/* ---- the spine ----
-            One cell per MOVEMENT, evenly spaced, in the order you will do them: green once it is
-            finished, gold for the one you are on, empty ahead. Each cell fills left to right with
-            its own sets, so where you are inside the movement is in the same picture without the
-            bar having to be sixteen anonymous cells.
-
-            It used to group cells by movement AND paint the whole current movement gold, which put
-            two gold cells above the words "0 / 16 sets" on a session where nothing had been logged
-            at all - the bar reading started and the count reading not started, on the same line.
-            Gold means one thing now, the movement in front of you, and the count beside it counts
-            the same things the cells do.
-
-            Deliberately not tappable: the movement headers are the navigation, and two ways to jump
-            around was the confusion this screen already had.
-
-            It sits on the header's own purple with no rule above it, because it is the second LINE
-            of one bar and not a second bar. It used to open `--card` behind a 3px border, which is
-            what turned one header into two stacked ones. The cells carry their own 2px frames, so
-            they still read against the purple.
-
-            It spans the full width now. The "3 / 8 done" count used to sit on its right, which cost
-            the bar a fixed 70px at exactly the moment it could least afford it: an eight-movement
-            leg day divided what was left into cells about 30px wide, and the one you are ON has to
-            be findable at a glance from arm's length. The count says the same thing as the cells, so
-            it is not lost by moving up into the title, where it also answers the question the title
-            line above it raises. */}
-        <div className="px-3 pb-2.5">
-          <div className="flex gap-[4px]" aria-hidden="true">
-            {spine.map((cell, i) => {
-              // What is left of the cell once its finished sets are filled in: gold on the movement
-              // you are on, nothing on one you have not reached.
-              const rest = i === spineAt ? 'var(--accent)' : 'var(--track)';
-              const pct = Math.round(cell.frac * 100);
-              return (
-                <i key={i} className="flex-1 min-w-0" style={{
-                  height: 10, border: '2px solid var(--border)', transition: 'background .18s',
-                  background: cell.complete ? 'var(--good)'
-                    : pct > 0 ? 'linear-gradient(to right, var(--good) 0 ' + pct + '%, ' + rest + ' ' + pct + '% 100%)'
-                      : rest,
-                }} />
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* Train the day you are actually having. The autoregulation literature is consistent that
-          adjusting to how recovered someone is beats running the written plan into the ground, and
-          that the useful adjustment is a small one. Almost nobody can do this because it needs to
-          know how you slept, and we already sync that for the buddy.
-          Always an offer: someone who slept badly and wants to train anyway is allowed to. */}
-      {/* Both of these are offers, not the session: a Banner (DESIGN.md) - one --sunk strip, a line
-          of text and two text actions - rather than a framed card with a gold button that outranked
-          the work below it. The set table is the screen's job; these sit above it and get out of
-          the way in one tap. */}
-      {adjust && (
-        <SessionBanner
-          text={<><span style={{ fontWeight: 600 }}>Readiness {readiness}.</span> {adjust.text}</>}
-          yes={adjust.action === 'trim' ? 'Trim it' : 'Ease off'}
-          no="Run as written"
-          onNo={() => setAdjust(null)}
-          onYes={() => {
-            mutate(n => {
-              (adjust.drop || []).slice().sort((a, b) => b.index - a.index).forEach(d => { n.splice(d.index, 1); });
-              if (adjust.rirDelta) n.forEach(it => { if (it.target) it.target = Object.assign({}, it.target, { rir: Math.min(5, (it.target.rir || 2) + adjust.rirDelta) }); });
-            });
-            showToast && showToast(adjust.action === 'trim' ? 'Trimmed for today.' : 'Eased off for today.');
-            setAdjust(null);
-          }} />
-      )}
-
-      {/* The rack is taken, or you are at the hotel gym. Offer the fix rather than making someone
-          swap five movements by hand before they can start. */}
-      {unavailable.length > 0 && (
-        <SessionBanner
-          text={<><span style={{ fontWeight: 600 }}>Not at {gym ? gym.name : 'this gym'}:</span>{' '}
-            {unavailable.map(u => (Training.byId(u.exerciseId, t.custom) || {}).name).filter(Boolean).join(', ')}.</>}
-          yes="Swap them" no="Leave them"
-          onNo={() => setUnavailable([])}
-          onYes={() => {
-            mutate(n => {
-              unavailable.forEach(u => {
-                if (!u.alt) return;
-                const old2 = n[u.index];
-                if (!old2) return;
-                n[u.index] = replacedRow(old2, u.alt);
-              });
-            });
-            showToast && showToast('Swapped for what is here.');
-            setUnavailable([]);
-          }} />
-      )}
-
-      {session && session.deload && (
-        <div className="text-[11px] mb-4 px-3 py-2" style={{ background: 'color-mix(in srgb, var(--warn) 14%, var(--surface2))', color: 'var(--warn)' }}>
-          Deload week. Keep the weight honest, halve the work, leave plenty in the tank.
-        </div>
-      )}
-
-      {items.length === 0 && (
-        <Card className="p-4 mb-4 mt-2">
-          <div className="text-[13px] mb-1">Nothing in this session yet.</div>
-          <div className="text-[12px] leading-snug" style={{ color: 'var(--muted)' }}>Add the first movement. Next time it comes back with your weights already in.</div>
-        </Card>
-      )}
-
-      {/* ---- the session, as an accordion ----
-          Every movement stays on screen as a header, so the shape of the session is always visible
-          and jumping to any of it is one tap. Only the one you are working on is open. The letter
-          codes down the left are how a coach writes a programme: A1 and A2 are done back to back,
-          A then B then C is the order. It tells you where you are without a word of explanation. */}
-      {/* renderRow is a named function rather than an inline map callback for exactly one reason: the
-          movements still to come are drawn as rows inside a shared "Up next" card rather than as
-          their own boxes, and the row body - the open and closed headers, the whole working table,
-          every handler - has to be identical either way. `grouped` changes nothing but the wrapper. */}
-      {(() => { function renderRow(it, ii, grouped, drag) {
-        const ex = Training.byId(it.exerciseId, t.custom);
-        const tgt = it.target;
-        const open = ii === focus;
-        const work = it.sets.filter(isWorkRow);
-        const done = work.length > 0 && work.every(s => s.done);
-        const warmups = it.sets.filter(s => (s.type || 'work') === 'warmup');
-        const hist = Training.exerciseHistory(t.logs, it.exerciseId);
-        // The set you are about to do: its tick is the gold one, and it gets the steppers.
-        const activeSi = open ? it.sets.findIndex(x => isWorkRow(x) && !x.done) : -1;
-        return (
-          <div key={it._k || it.exerciseId + '_' + ii}
-            ref={drag ? drag.ref : (open ? openCardRef : null)}
-            data-drag-id={drag ? drag['data-drag-id'] : undefined}
-            onPointerDown={drag ? drag.onPointerDown : undefined}
-            className={grouped ? '' : 'pixel-box mb-4'}
-            style={Object.assign(
-              grouped ? { borderTop: '2px solid var(--border)' } : { background: 'var(--card)' },
-              drag ? drag.style : null,
-              // `scrollIntoView` aligns to the top of the SCROLLPORT, which is underneath 140px of
-              // pinned bars, so without this the card is returned to with its header behind the
-              // chrome. The browser owns this offset; doing it by hand means measuring the bars.
-              open ? { scrollMarginTop: 'calc(var(--appbar-h) + 90px)' } : null,
-            )}>
-            {/* ---- header, always visible ----
-                The movement you are ON gets the design's filled ink title bar, the same object every
-                panel in this design opens with. The others stay as light rows. That one difference
-                is what says "this is the exercise you are doing"; before, six identical cream cards
-                said it with nothing but a chevron rotation. */}
-            <div className="flex items-stretch">
-            <button onClick={() => { if (drag && dnd.justDropped()) return; setFocus(open ? -1 : ii); setPlateFor(null); setMenuOpen(false); }}
-              className={'flex-1 min-w-0 flex items-center gap-2.5 text-left ' + (open ? 'px-2.5 py-2' : 'p-3')}
-              style={open ? { background: 'var(--cardhead-bg)', borderBottom: '2px solid var(--border)' } : null}>
-              <span className="pf text-[11px] shrink-0 flex items-center justify-center"
-                style={open
-                  ? { color: 'var(--accent)' }
-                  : { width: 30, height: 30, border: '2px solid var(--border)', background: done ? 'var(--good)' : 'var(--card)', color: done ? '#fff' : 'var(--accent-ink)' }}>{codes[ii]}</span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[14px] font-bold leading-tight" style={{ color: open ? 'var(--cardhead-text)' : done ? 'var(--muted)' : 'var(--text)' }}>
-                  {it.slot && !it.slot.answered && Training.slotOf(it.slot.key) ? Training.slotOf(it.slot.key).name : Training.lineTitle(block, it, t.custom)}
-                  {/* A line Macrosaurus added to somebody else's programme says so, so it is never
-                      mistaken for the author's. */}
-                  {it.id && session && (session.exercises || []).some(x => x.id === it.id && x.addedBy) && (
-                    <span className="ml-2 text-[11px]" style={{ color: 'var(--muted2)', fontWeight: 600 }}>added</span>
-                  )}
-                </span>
-                {/* The subtitle answers a different question in each of the three states, which is
-                    what makes the closed rows worth reading at all. Open: which set you are on.
-                    Finished: what you actually put in, so a scan down the card stack is a receipt.
-                    Ahead of you: what you are being asked for. It used to say the prescription in
-                    every state, so a movement you had already done still read as work outstanding. */}
-                <span className="block pf text-[11px] uppercase mt-1.5" style={{
-                  color: open ? 'var(--nav-off)' : done ? 'var(--good-ink)' : 'var(--accent-ink)', letterSpacing: '0.1em',
-                }}>
-                  {open
-                    ? (work.every(s => s.done)
-                      // Open and finished: "Set 2 of 2" reads as one still to do, on a card whose
-                      // every row is already green.
-                      ? 'All ' + work.length + ' sets logged'
-                      : 'Set ' + ((work.findIndex(s => !s.done) + 1) || work.length) + ' of ' + work.length)
-                    : done
-                      ? work.length + ' x ' + (work[0] && work[0].weightKg > 0 ? wStr(work[0].weightKg, it.exerciseId) : 'BW') + ' logged'
-                      // Started and stepped away from: how far you got, so it reads as unfinished
-                      // business rather than a fresh prescription you have not touched.
-                      : work.some(s => s.done)
-                        ? work.filter(s => s.done).length + ' of ' + work.length + ' sets logged · ' + (work.length - work.filter(s => s.done).length) + ' to go'
-                      : Training.setsLabel({ sets: work.length, setsOptional: it.sets.filter(x => x.optional && !x.done).length }) + ' x ' + (tgt ? Training.repLabel(tgt) : '–') + (tgt ? (style.toFailure ? (tgt.rir > 0 ? ' · last set to failure' : ' to failure') : ' at ' + tgt.rir + ' RIR') : ' reps')}
-                </span>
-              </span>
-              {open
-                ? <span className="shrink-0" style={{ color: 'var(--cardhead-text)' }}><Icon.chevron width="16" height="16" style={{ transform: 'rotate(90deg)' }} /></span>
-                : done
-                  ? <span className="shrink-0 w-6 h-6 flex items-center justify-center" style={{ background: 'var(--good)', color: '#fff' }}><Tick size={12} /></span>
-                  : <span className="shrink-0" style={{ color: 'var(--muted2)' }}><Icon.chevron width="16" height="16" /></span>}
-            </button>
-            {/* The way to pick a queued movement up. Only rows still to do can move: a finished one is a
-                receipt and the open one is where you are standing. Holding anywhere on the row works
-                too, this is the target for the person who did not know that. */}
-            {drag && <DragHandle dnd={dnd} id={it._k} label={ex ? ex.name : 'this movement'} onTap={() => setMenuOpen(ii)} />}
-            </div>
-
-            {open && (
-              <div className="px-3 pb-3 pt-3">
-                {/* ---- the prescription, with the jargon explained where it appears.
-                     The design sets the cues as framed chips on the left and what you owe as plain
-                     text on the right, so the whole prescription is one line instead of three. ---- */}
-                <div className="flex items-center gap-2 mb-4">
-                  {tgt && (style.toFailure
-                    ? <MetaBit label={(tgt.rirLast == null ? tgt.rir : tgt.rirLast) > 0 ? 'Intro week' : (tgt.rir > 0 ? 'Last set to failure' : 'To failure')}
-                      onHelp={() => setHelp('failure')} hideHelp={t.prefs.hideHelp} />
-                    : <MetaBit label={tgt.rir + ' RIR'} onHelp={() => setHelp('rir')} hideHelp={t.prefs.hideHelp} />)}
-                  {tgt && tgt.tempo && <MetaBit label={tgt.tempo} onHelp={() => setHelp('tempo:' + tgt.tempo)} hideHelp={t.prefs.hideHelp} />}
-                  {tgt && <MetaBit label={fmtRest(restFor(tgt))} onHelp={() => setHelp('rest')} muted hideHelp={t.prefs.hideHelp} />}
-                  {/* The buddy used to stand at the end of this row, where three cues plus the
-                      prescription plus a 36px sprite did not fit a 375px card and it hung over the
-                      border. It lives in the header now, where it is on screen for the whole session
-                      instead of only for whichever movement happens to be open. */}
-                  {/* The prescription is also the way to change it: one tap from the card rather than
-                      two menus deep. */}
-                  <button type="button" onClick={() => tgt && openTarget(ii)} disabled={!tgt}
-                    aria-label={'Change sets and reps, now ' + work.length + ' sets of ' + (tgt ? Training.repLabel(tgt).replace('-', ' to ') : '') + ' reps'}
-                    className="ml-auto shrink-0 text-[12px] text-right" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>
-                    {/* repLabel, so a fixed target reads "10 reps" and not "10–10 reps". */}
-                    {work.length} {work.length === 1 ? 'set' : 'sets'} · {tgt ? Training.repLabel(tgt).replace('-', '–') : '–'} reps
-                  </button>
-                </div>
-
-                {/* A slot: the job the plan named and the kit you picked for it, with the way to
-                    change it. Locked once a set is ticked, like an "or" line. */}
-                {/* Not picked yet: the plan named a job, so the first time it comes up the card asks
-                    which kit, one tap, before there is anything to log. Whatever is picked here is
-                    set for the rest of the programme, like a pick made on Your kit. */}
-                {it.slot && !it.slot.answered && Training.slotOf(it.slot.key) && (() => {
-                  const sl = Training.slotOf(it.slot.key);
-                  const eq = gym ? Training.gymEquipment(gym).equipment : null;
-                  const opts = sl.options.filter(o => Training.byId(o.id, t.custom));
-                  return (
-                    <div className="mb-3 p-3" style={{ background: 'var(--sunk)' }}>
-                      <div className="text-[15px] mb-1" style={{ fontWeight: 700 }}>What are you using?</div>
-                      <div className="text-[13px] mb-3 leading-snug" style={{ color: 'var(--muted)' }}>
-                        The plan says {sl.name.toLowerCase()}. Pick the kit and it stays for the rest of {(block && block.name) || 'the programme'}.
-                      </div>
-                      <div className="grid gap-1.5" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }} role="group" aria-label={'Kit for ' + sl.name}>
-                        {opts.map(o => {
-                          const ex2 = Training.byId(o.id, t.custom);
-                          const away = eq && ex2 && eq.indexOf(ex2.equipment) === -1;
-                          return (
-                            <button key={o.id} type="button" onClick={() => pickSlot(ii, o.id, true)}
-                              className="pixel-box text-left px-2.5 py-2" style={{ minHeight: 56, background: 'var(--card)', opacity: away ? 0.55 : 1 }}>
-                              <span className="block text-[15px]" style={{ fontWeight: 600 }}>{o.kit}</span>
-                              <span className="block text-[12px] truncate" style={{ color: 'var(--muted)' }}>{away ? 'Not at ' + gym.name : ex2.name}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <button type="button" onClick={() => setSlotFor(ii)} className="text-[13px] mt-1" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>
-                        Something else
-                      </button>
-                    </div>
-                  );
-                })()}
-                {it.slot && it.slot.answered && Training.slotOf(it.slot.key) && (() => {
-                  const locked = (it.sets || []).some(x => x.done);
-                  return (
-                    <div className="flex items-center gap-2 mb-2 text-[13px]" style={{ minHeight: 32 }}>
-                      <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--muted)' }}>
-                        {Training.slotOf(it.slot.key).name} · <span style={{ color: 'var(--text2)', fontWeight: 600 }}>{Training.slotKit(it.slot.key, it.exerciseId, t.custom)}</span>
-                      </span>
-                      {!locked && (
-                        <button onClick={() => setSlotFor(ii)} className="shrink-0 px-1" aria-label={'Change the kit for ' + Training.slotOf(it.slot.key).name}
-                          style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Change</button>
-                      )}
-                    </div>
-                  );
-                })()}
-                {/* Which machine, the first time this line comes up at this gym. Only for kit that
-                    differs gym to gym (Training.stationAsks), never blocking: log without answering
-                    and it asks again next time, twice at most. */}
-                {!past && block && Training.stationAsks(block, it, gym, t.custom, t.prefs.stationSkips) && (
-                  <div className="mb-3 p-3" style={{ background: 'var(--sunk)' }}>
-                    <div className="text-[15px] mb-1" style={{ fontWeight: 700 }}>Which machine here?</div>
-                    <div className="text-[13px] mb-2 leading-snug" style={{ color: 'var(--muted)' }}>
-                      Pick the exact one you use{gym ? ' at ' + gym.name : ''}, so every session's numbers are on the same machine. Asked once.
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button type="button" onClick={() => setStationFor(ii)} className="pixel-box px-3 text-[14px]"
-                        style={{ minHeight: 44, background: 'var(--card)', fontWeight: 700 }}>Pick my machine</button>
-                      <button type="button" onClick={() => pickStation(ii, null)} className="px-2 text-[13px]"
-                        style={{ minHeight: 44, color: 'var(--link)', fontWeight: 600 }}>No particular one</button>
-                    </div>
-                  </div>
-                )}
-                {it.gymMapped && (() => {
-                  const st = Training.byId(it.exerciseId, t.custom);
-                  const title = Training.lineTitle(block, it, t.custom);
-                  if (!st || st.name === title) return null;
-                  const locked = (it.sets || []).some(x => x.done);
-                  return (
-                    <div className="flex items-center gap-2 mb-2 text-[13px]" style={{ minHeight: 32 }}>
-                      <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--muted)' }}>
-                        {gym ? 'At ' + gym.name : 'Your machine'} · <span style={{ color: 'var(--text2)', fontWeight: 600 }}>{st.name}</span>
-                      </span>
-                      {!locked && (
-                        <button onClick={() => setStationFor(ii)} className="shrink-0 px-1" aria-label={'Change the machine for ' + title}
-                          style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Change</button>
-                      )}
-                    </div>
-                  );
-                })()}
-                {/* An "or" line: the author's options, answered here. Locked once a set is ticked,
-                    because by then what you lifted has answered it. */}
-                {it.choice && !it.slot && (
-                  <div className="mb-2">
-                    <ChoiceToggle item={it} custom={t.custom} onPick={(id) => pickChoice(ii, id)}
-                      locked={(it.sets || []).some(x => x.done)} />
-                  </div>
-                )}
-
-                {/* The note is advice for BEFORE you lift. Once a set is in, "only 6 last time, ten
-                    percent off" is about a session that is over, so it gives way to one line on how
-                    today is going against last time. A stall note stays: it is asking for a decision. */}
-                {it.note && !it.swap && work.some(x => x.done) && (() => {
-                  const line = soFarLine(work, kg => wStr(kg, it.exerciseId));
-                  return line ? (
-                    <div className="text-[12px] mb-2 leading-snug" style={{ color: line.ahead ? 'var(--good-ink)' : 'var(--muted)', fontWeight: 600 }}>{line.text}</div>
-                  ) : null;
-                })()}
-                {it.note && (it.swap || !work.some(x => x.done)) && (
-                  <div className="text-[12px] mb-2 leading-snug" style={{ color: 'var(--accent-ink)' }}>
-                    {it.note}
-                    {/* A stall is the one note that asks for a decision rather than reporting one,
-                        and it was asking for it with no way to say yes: you read "change the
-                        movement" and then went hunting for the swap tool yourself. The button is
-                        the note's own verb. */}
-                    {it.swap && (
-                      <button onClick={() => setSwapping(ii)}
-                        className="pixel-box px-2.5 ml-2 text-[11px] align-middle"
-                        style={{ minHeight: 34, background: 'var(--surface2)', color: 'var(--text2)' }}>
-                        Change it
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {/* What the plan's author wrote against this movement, and what they asked for on its
-                    last set. Both come out of an imported programme and both are instructions, not
-                    decoration: "1 second pause at the bottom" and "two drop sets at 25%" are the
-                    difference between doing the exercise and doing their exercise. */}
-                {it.technique && (
-                  <div className="text-[12px] mb-2 px-2.5 py-2 leading-snug"
-                    style={{ background: 'color-mix(in srgb, var(--warn) 14%, var(--surface2))', color: 'var(--text2)' }}>
-                    <b>On the last set:</b> {it.technique}
-                  </div>
-                )}
-                {/* Your own machine setup stays in view until the first set: it is short, it is
-                    yours, and it is what you need while adjusting the seat. */}
-                {!(it.slot && !it.slot.answered) && !work.some(x => x.done) && setupOf(it.exerciseId) && (
-                  <div className="text-[13px] mb-2 leading-snug" style={{ color: 'var(--text2)' }}>
-                    <span style={{ color: 'var(--muted2)' }}>Setup: </span>{setupOf(it.exerciseId)}
-                  </div>
-                )}
-                {/* The author's form note, folded behind one line. Worth reading once and then known;
-                    open, it pushed the set table - the part of the card you actually touch - half a
-                    screen down on every movement. */}
-                {it.planNote && (
-                  <div className="mb-2">
-                    <button onClick={() => setFormOpen(formOpen === it.exerciseId ? null : it.exerciseId)}
-                      aria-expanded={formOpen === it.exerciseId}
-                      className="text-[13px] flex items-center gap-1.5" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>
-                      <span aria-hidden="true" className="inline-flex items-center justify-center text-[11px]"
-                        style={{ width: 18, height: 18, border: '2px solid currentColor', borderRadius: 999, fontWeight: 700 }}>i</span>
-                      {formOpen === it.exerciseId ? 'Hide how to do it' : 'How to do it'}
-                    </button>
-                    {formOpen === it.exerciseId && (
-                      <div className="text-[13px] leading-snug mt-1 px-3 py-2.5" style={{ background: 'var(--sunk)', color: 'var(--text2)' }}>
-                        {it.planNote}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* ---- what you did last time, ABOVE the table ----
-                    It used to sit under the set rows, which is the one place it is no use: you type
-                    into the first row, and the thing you are trying to beat was below the fold. And
-                    it showed a single set, so "30kg x 9, 30kg x 9, 27.5kg x 8", the shape of the
-                    session and the drop-off on the last one and the whole reason to look, came back as
-                    "30kg x 9". Still only a reference line and never a number in the box: we ask for
-                    an effort, and what that costs in kilos is the lifter's call on the day. */}
-                {/* How the machine is set up for you, until you have started: it is what you need while
-                    you are adjusting the seat and no use once you are under the weight. */}
-                {(() => {
-                  // Each row now carries its own "last time" under it, where you are actually
-                  // looking when you type, so the summary line above the table would only repeat it.
-                  if (it.sets.some(x => x.lastTime)) return null;
-                  // A grip you have never done has no history, so the line borrows the movement it
-                  // came from and says whose number it is. Deliberately only the LINE: the weight box
-                  // stays empty, because a wide-grip row is not the weight of a plain one and a
-                  // number sitting in an input reads as an instruction rather than a reference.
-                  const ref = Training.lastReference(t.logs, it.exerciseId, today, t.custom);
-                  if (!ref || !ref.borrowed) return null;
-                  const from = Training.byId(ref.fromId, t.custom);
-                  return (
-                    <div className="text-[12px] mb-2 leading-snug" style={{ color: 'var(--muted)' }}>
-                      New to this one. On {from ? from.name : 'the plain version'} you did {wStr(ref.best.weightKg, it.exerciseId)} × {ref.best.repsAtBest}
-                    </div>
-                  );
-                })()}
-
-                {/* Say that the warm-up exists, to the only people who cannot see it.
-                    The ramp below is worked out FROM the weight in set one, and set one opens empty,
-                    so on a fresh movement the feature was invisible: a line that only appears once
-                    you have done the thing that makes it appear teaches nobody it is there. This is
-                    the offer, and it is careful to be an offer - the app is not asking what you
-                    should lift or telling you what to, it is saying that if you happen to have a
-                    number in mind it will do the arithmetic around it. Shown only where a ramp would
-                    actually follow, so it never promises something it will not deliver. */}
-                {/* Probed at the weight this movement is ACTUALLY likely to carry, not a flat 60kg.
-                    `warmupSets` short-circuits on the real number - isolation under 15kg gets nothing
-                    at all - so the flat probe promised a ramp to somebody whose lateral raise is 10kg
-                    and then produced none, which is the one thing an offer must not do. */}
-                {!(it.slot && !it.slot.answered) && !t.prefs.sawWarmupHint && warmups.length === 0 && !work.some(x => x.done) && work[0] && !(work[0].weightKg > 0)
-                  && Training.warmupSets((work[0].lastTime && work[0].lastTime.weightKg) || 60, ex, { count: it.warmups }).length > 0 && (
-                  <div className="text-[12px] mb-4 leading-snug" style={{ color: 'var(--muted)' }}>
-                    Got a weight in mind? Put it in set 1 and a warm-up is worked out for it.
-                  </div>
-                )}
-
-                {/* Warm-up, only until you have started. Once the first working set is in, telling
-                    you what to warm up with is stale advice taking up a third of the card. */}
-                {!(it.slot && !it.slot.answered) && warmups.length === 0 && !work.some(x => x.done) && work[0] && work[0].weightKg > 0
-                  && Training.warmupSets(work[0].weightKg, ex, { count: it.warmups }).length > 0 && (
-                  <div className="text-[12px] mb-4 leading-snug" style={{ color: 'var(--accent-ink)' }}>
-                    <span style={{ color: 'var(--muted2)' }}>Warm up: </span>
-                    {/* A suggestion and nothing more: no rows, no ticks, nothing logged. Where the
-                        plan states a count it decides how many rungs are on this line, and says
-                        nothing about it - a warm-up that announces itself is a warm-up being treated
-                        as a step you owe somebody. */}
-                    {Training.warmupSets(work[0].weightKg, ex, { count: it.warmups }).map(u => u.reps + ' @ ' + toDisplayWeight(u.weightKg, units) + unitLabel(units)).join(', ')}
-                  </div>
-                )}
-
-                {/* One shot. This is the whole psychological mechanism the style runs on: somebody
-                    who knows a movement gets three or four cracks treats the first two as rehearsal,
-                    and somebody who knows there is one set does not. It is said on the movement you
-                    are about to do, once, and only while it is still ahead of you - a line telling
-                    you to lock in, above a set you have already finished, is noise. */}
-                {/* ONE line of coaching above the table: the progression note when there is one
-                    (it is about THIS lift, today), and this when there is not. */}
-                {!(it.slot && !it.slot.answered) && style.toFailure && !it.note && !work.some(x => x.done) && tgt && (
-                  <div className="text-[12px] mb-3 px-2.5 py-2 leading-snug"
-                    style={{ borderLeft: '3px solid var(--accent)', background: 'var(--surface2)', color: 'var(--text2)' }}>
-                    {(tgt.rirLast == null ? tgt.rir : tgt.rirLast) > 0
-                      ? 'Intro week. Leave ' + (tgt.rirLast == null ? tgt.rir : tgt.rirLast) + ' in the tank on the last set: this week is what earns you the next five.'
-                      : work.length === 1
-                        ? 'One set here. Make it count: take it to the rep where the weight stops moving.'
-                        : tgt.rir > 0
-                          ? setWords(work.length) + '. Stop ' + (work.length === 2 ? 'the first one' : 'the early ones') + ' a rep short; the last is the one you take until the weight stops moving.'
-                          : setWords(work.length) + ', ' + (work.length === 2 ? 'both' : 'all') + ' to failure. ' + (work.length === 2 ? 'The second is' : 'The later ones are') + ' lighter for exactly that reason.'}
-                  </div>
-                )}
-
-                {/* ---- set table ----
-                    The ref the session bar watches is on the ROWS, not on the card around them.
-                    A card is mostly not the set you are on: its last hundred pixels are a note field
-                    and three tools, and while those are on screen the card counts as visible even
-                    though every row you could log into has gone. Watching the rows asks the question
-                    the bar actually answers, which is "can I still reach my next set from here". */}
-                <div ref={open ? openRowsRef : null} style={it.slot && !it.slot.answered ? { display: 'none' } : null}>
-                <div className="flex items-center gap-2 pb-2">
-                  <div className="w-8 pf text-[11px] uppercase" style={{ color: 'var(--muted2)' }}>Set</div>
-                  <div className="flex-1 pf text-[11px] uppercase text-center" style={{ color: 'var(--muted2)' }}>{(isBodyweightLift(it.exerciseId, t.custom) ? '+' : '') + machineSuffix(specOf(it.exerciseId), units).trim()}</div>
-                  <div className="flex-1 pf text-[11px] uppercase text-center" style={{ color: 'var(--muted2)' }}>Reps</div>
-                  {!style.toFailure && <div className="w-11 pf text-[11px] uppercase text-center" style={{ color: 'var(--muted2)' }}>RIR</div>}
-                  <div className="w-12 pf text-[11px] uppercase text-center" style={{ color: 'var(--muted2)' }}>Done</div>
-                </div>
-
-                {it.sets.map((s, si) => {
-                  const type = s.type || 'work';
-                  const tone = SET_TYPE_TONE[type];
-                  const workIndex = it.sets.slice(0, si + 1).filter(x => (x.type || 'work') !== 'warmup').length;
-                  const cellStyle = { background: 'var(--surface2)', color: s.done ? 'var(--text)' : 'var(--muted)' };
-                  // 15px could not fit "62.5" in the weight box, and a clipped decimal reads as a
-                  // different number rather than as truncation. 13px fits four characters at 375px.
-                  // Taller and larger now the Prev column is not stealing the width.
-                  const cell = 'h-12 pixel-box text-[15px] text-center tnum min-w-0 px-0.5';
-                  return (
-                    <div key={si} className="mb-2 -mx-1 px-1 py-0.5" style={s.optional && !s.done ? { opacity: 0.6 } : null}>
-                      {s.optional && !s.done && (
-                        <div className="text-[11px] pl-11 mb-0.5" style={{ color: 'var(--muted)', fontWeight: 600 }}>
-                          Optional: tick it if you have another set in you
-                        </div>
-                      )}
-                      <div className="flex items-center gap-2">
-                        {/* Tap the number to change what kind of set it is. Warm-ups stay out of the
-                            volume maths; a drop set suppresses the rest timer. */}
-                        <button onClick={() => setSetMenu(setMenu === ii + ':' + si ? null : ii + ':' + si)}
-                          aria-label={'Set ' + workIndex + ' options. Currently ' + (SET_TYPES.find(x => x.v === type) || {}).full}
-                          className="w-11 h-12 flex items-center justify-center shrink-0">
-                          <span className="w-7 h-7 flex items-center justify-center pf text-[11px] tnum"
-                            style={{
-                              // The set number reads green alongside its tick, so a completed row is
-                              // one colour from either end rather than a gold square and a gold tick
-                              // with a cream row between them. The frame stays either way: losing it
-                              // when done made the number jump a pixel as you ticked it.
-                              background: s.done ? 'var(--good)' : 'var(--card)',
-                              color: s.done ? '#ffffff' : (tone || 'var(--muted)'),
-                              border: '2px solid ' + (s.done ? 'var(--border)' : (tone || 'var(--border)')),
-                            }}>
-                            {type === 'work' ? workIndex : (SET_TYPES.find(x => x.v === type) || {}).label}
-                          </span>
-                        </button>
-                        {/* The placeholder is what you lifted last time, as a suggestion. Where
-                            there is no last time the box stays EMPTY rather than offering "0": the
-                            column is headed KG, and a nought sitting in it reads as a weight
-                            somebody has already entered rather than as an invitation to type one. */}
-                        <input type="number" inputMode="decimal" className={'flex-1 ' + cell} style={cellStyle}
-                          value={s.weightKg ? Training.toMachine(s.weightKg, specOf(it.exerciseId)) : ''}
-                          onFocus={e => { try { e.target.select(); } catch (_) {} }}
-                          onChange={e => setField(ii, si, 'weightKg', Training.fromMachine(e.target.value, specOf(it.exerciseId)))}
-                          placeholder={s.lastTime ? String(Training.toMachine(s.lastTime.weightKg, specOf(it.exerciseId))) : ''} />
-                        <input type="number" inputMode="numeric" className={'flex-1 ' + cell} style={cellStyle}
-                          value={s.reps == null ? '' : s.reps}
-                          onFocus={e => { try { e.target.select(); } catch (_) {} }}
-                          onChange={e => setField(ii, si, 'reps', e.target.value === '' ? null : +e.target.value)}
-                          placeholder={tgt ? String(tgt.repHigh) : (s.targetReps ? String(s.targetReps).split('-').pop() : '')} />
-                        {/* Nothing to ask for on a style where every set ends when the weight stops
-                            moving: "how many did you leave" has one answer, and a column asking it
-                            anyway is a column that makes people think they were allowed to leave
-                            some. The space goes back to the two numbers that matter. */}
-                        {!style.toFailure && (
-                          <input type="number" inputMode="numeric" className={'w-11 ' + cell} style={cellStyle}
-                            value={s.rir == null ? '' : s.rir}
-                            onFocus={e => { try { e.target.select(); } catch (_) {} }}
-                            onChange={e => setField(ii, si, 'rir', e.target.value === '' ? null : +e.target.value)}
-                            placeholder={tgt ? String(tgt.rir) : ''} />
-                        )}
-                        {/* A ghost tick, visible before you press it, so the control announces what
-                            it does. An empty box announced nothing. */}
-                        <button onClick={() => toggleDone(ii, si)}
-                          aria-label={s.done ? 'Set ' + (si + 1) + ' done, tap to undo' : 'Mark set ' + (si + 1) + ' done'}
-                          className="w-11 h-11 pixel-box flex items-center justify-center text-[19px] font-bold shrink-0 transition-transform"
-                          style={{
-                            // Green, not gold. The design keeps gold for the one thing you are being
-                            // asked to press next; a column of gold ticks for sets already behind you
-                            // competed with Finish for the loudest colour on the screen.
-                            // ...and gold for the one set that IS next: a tick on an empty row logs
-                            // the numbers shown faintly in it, so this is the one-tap way to log a set.
-                            background: s.done ? 'var(--good)' : si === activeSi ? 'var(--accent)' : 'var(--surface2)',
-                            color: s.done ? '#ffffff' : si === activeSi ? 'var(--on-accent)' : 'var(--muted2)',
-                            // Faint enough to read as an outline of what the button does rather than
-                            // as a set already ticked. At 0.85 a card of untouched sets looked like a
-                            // card of finished ones, which is the worst thing this screen can lie
-                            // about - and it lied about it hardest on the very first set of a block.
-                            opacity: s.done || si === activeSi ? 1 : 0.32,
-                            transform: justDone === ii + ':' + si ? 'scale(1.12)' : 'scale(1)',
-                          }}>
-                          <Tick size={12} />
-                        </button>
-                      </div>
-                      {/* One quiet line under each working row: what this set did last time (or, once
-                          logged, how it compares), and what the row is FOR when that is not obvious.
-                          It replaces a "Last time: a, b, c" summary above the table that you had to
-                          match up with the rows by counting.
-
-                          A back-off set is said out loud, with the weight it is under, because a
-                          weight the app quietly lowered reads as a bug rather than as the protocol. */}
-                      {(() => {
-                        if ((s.type || 'work') === 'warmup') return null;
-                        const fmt = kg => wStr(kg, it.exerciseId);
-                        const parts = [];
-                        let tone = 'var(--muted2)';
-                        if (s.done) {
-                          const c = vsLastTime(s, fmt);
-                          if (s.pr) { parts.push('Record: ' + s.pr); tone = 'var(--good-ink)'; }
-                          else if (c) { parts.push(c.text); if (c.tone === 'ahead') tone = 'var(--good-ink)'; }
-                        } else {
-                          if (s.lastTime && +s.lastTime.reps > 0) parts.push('Last time ' + (s.lastTime.weightKg > 0 ? fmt(s.lastTime.weightKg) : 'BW') + ' × ' + s.lastTime.reps);
-                          if (style.toFailure && !s.optional) {
-                            if (s.backOff) {
-                              const top = Math.max(0, ...it.sets.filter(x => isWorkRow(x) && !x.backOff).map(x => +x.weightKg || 0));
-                              parts.push(top > 0 ? 'back-off, 15% under your ' + fmt(top) + ' top set' : 'back-off, 15% lighter');
-                            } else if (s.targetRir > 0) parts.push(s.targetRir + ' in the tank');
-                          }
-                        }
-                        if (!parts.length) return null;
-                        const text = parts.join(' · ');
-                        return (
-                          <div className="text-[11px] mt-0.5 pl-11 leading-snug tnum" style={{ color: tone, fontWeight: tone === 'var(--muted2)' ? 400 : 600 }}>
-                            {text.charAt(0).toUpperCase() + text.slice(1)}
-                          </div>
-                        );
-                      })()}
-                      {/* Steppers on the set you are about to do, so most sets are a nudge and a tick
-                          rather than a keyboard with chalk on your fingers. They start from what the
-                          row shows, typed or faint, and step by the smallest jump this kit allows. */}
-                      {si === activeSi && (() => {
-                        const spec = specOf(it.exerciseId);
-                        const step = Training.loadUnit(ex, spec) || 2.5;
-                        const baseW = +s.weightKg || (s.lastTime ? +s.lastTime.weightKg || 0 : 0);
-                        const baseR = s.reps != null && s.reps !== '' ? +s.reps : (tgt ? tgt.repHigh : (s.lastTime ? s.lastTime.reps : 0)) || 0;
-                        const btn = 'flex-1 h-10 text-[13px] tnum';
-                        const bs = { background: 'var(--card)', color: 'var(--text2)', border: '2px solid var(--border)', fontWeight: 600 };
-                        const stepLabel = String(Training.toMachine(step, spec));
-                        return (
-                          <div className="flex items-center gap-2 mt-1.5" data-no-drag>
-                            <div className="w-11 shrink-0" />
-                            <div className="flex-1 flex gap-1 min-w-0">
-                              <button type="button" className={btn} style={bs} aria-label={'Weight down ' + stepLabel}
-                                onClick={() => setField(ii, si, 'weightKg', Math.max(0, Math.round((baseW - step) * 100) / 100))}>−{stepLabel}</button>
-                              <button type="button" className={btn} style={bs} aria-label={'Weight up ' + stepLabel}
-                                onClick={() => setField(ii, si, 'weightKg', Math.round((baseW + step) * 100) / 100)}>+{stepLabel}</button>
-                            </div>
-                            <div className="flex-1 flex gap-1 min-w-0">
-                              <button type="button" className={btn} style={bs} aria-label="One rep fewer"
-                                onClick={() => setField(ii, si, 'reps', Math.max(0, baseR - 1))}>−1</button>
-                              <button type="button" className={btn} style={bs} aria-label="One rep more"
-                                onClick={() => setField(ii, si, 'reps', baseR + 1)}>+1</button>
-                            </div>
-                            {!style.toFailure && <div className="w-11 shrink-0" />}
-                            <div className="w-11 shrink-0" />
-                          </div>
-                        );
-                      })()}
-                      {setMenu === ii + ':' + si && (
-                        <div className="flex gap-1 flex-wrap mt-1 mb-2 pl-1">
-                          {SET_TYPES.map(st => (
-                            <button key={st.v} onClick={() => { setField(ii, si, 'type', st.v); setSetMenu(null); }}
-                              className="pixel-box px-3 h-11 text-[11px]"
-                              style={{
-                                background: type === st.v ? 'var(--seg-on)' : 'var(--surface2)',
-                                color: type === st.v ? 'var(--seg-on-text)' : 'var(--text2)',
-                              }}>
-                              {st.full}
-                            </button>
-                          ))}
-                          <button onClick={() => { removeSet(ii, si); setSetMenu(null); }}
-                            className="pixel-box px-3 h-11 text-[11px]" style={{ background: 'var(--surface2)', color: 'var(--danger)' }}>
-                            Remove set
-                          </button>
-                        </div>
-                      )}
-                      {t.prefs.plateCalc !== false && Training.usesBar(ex) && s.weightKg > 0 && specOf(it.exerciseId).unit !== 'pin'
-                        && (si === 0 || it.sets[si - 1].weightKg !== s.weightKg) && (
-                        <button onClick={() => setPlateFor(plateFor === ii + ':' + si ? null : ii + ':' + si)}
-                          className="text-[11px] pl-10 tnum text-left" style={{ color: 'var(--muted2)' }}>
-                          {plateBarLine(s.weightKg, units)}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-                </div>
-
-                {/* One quiet row under the table: another set, and everything else about this
-                    movement (note, history, replace, sets and reps, setup...) in one menu. Three boxed
-                    buttons here read as three decisions pending on every card. */}
-                <div className="flex items-center justify-between mt-1">
-                  <button onClick={() => addSet(ii)} className="text-[13px] px-1" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>+ Add set</button>
-                  <button onClick={() => setMenuOpen(ii)} aria-label={'More for ' + (ex ? ex.name : 'this movement')}
-                    className="text-[13px] px-1 flex items-center gap-1" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>
-                    More
-                  </button>
-                </div>
-
-                {(noteOpen === it.exerciseId || exNotes[it.exerciseId]) && (
-                  <input value={exNotes[it.exerciseId] || ''} onChange={e => setExNote(it.exerciseId, e.target.value)}
-                    placeholder="e.g. seat 3, pin 6" autoFocus={noteOpen === it.exerciseId}
-                    className="w-full pixel-box px-3 h-10 text-[12px] mt-2" style={{ background: 'var(--surface2)', color: 'var(--text)' }} />
-                )}
-              </div>
-            )}
-          </div>
-        );
-      }
-
-      // Three bands: what is already logged (its own boxed row, a receipt), the one movement open
-      // right now (its full card), and what has not been touched yet. That last band used to be N
-      // more full-width boxes - readable, but a leg day with six accessories after the lead lift was
-      // six decisions' worth of weight for zero decisions actually pending. It becomes one "Up next"
-      // card of compact rows, which is what fixed that: the WEIGHT came from six framed boxes each
-      // with its own shadow, not from six names.
-      //
-      // Those rows are now all shown. Folding everything past the second behind "+ 5 more" was
-      // solving the same problem twice, and it cost more than it saved. What is left in a session is
-      // the single most common thing to want to know mid-set - whether to push the pace, whether the
-      // hard movement is still to come, whether to take the long rest - and the fold answered it
-      // with a number that names nothing. It was also a disclosure whose own label gave no clue what
-      // was behind it, and it hid the very rows it invited you to tap ("tap to jump"). Eight compact
-      // rows are about 300px of a page you are already scrolling; the cost of showing them is scroll,
-      // which is free, and the cost of hiding them was a decision.
-      //
-      // ...and every row stays in PROGRAMME ORDER. The bands used to be "finished, then open, then
-      // the rest", which is only programme order while you work straight down the list. Open B1 with
-      // A1 half done and B1 jumped above A1, A1 fell into "Up next" beneath it still wearing its full
-      // prescription, and the letters down the left read B1, A1, B2, C1: the one guide to the order
-      // on the screen contradicting itself. Now the open movement simply expands where it lives. What
-      // comes before it is one compact "Earlier" card (finished rows and anything you have stepped
-      // past), what comes after is "Up next", and A, B, C reads top to bottom at all times.
-      //
-      // During a drag the queued rows are shown in the drag's preview order, laid back into the slots
-      // the queue occupies, so a row dragged past the open card moves to the other side of it.
-      const isDone = (it) => { const w = it.sets.filter(isWorkRow); return w.length > 0 && w.every(s => s.done); };
-      const queued = {};
-      queueKeys.forEach(k => { queued[k] = true; });
-      const byKey = {};
-      items.forEach((it, ii) => { byKey[it._k] = { it, ii }; });
-      let qi = 0;
-      const shown = items.map(it => (queued[it._k] ? byKey[dnd.order[qi++]] : null) || byKey[it._k]);
-      const before = focus >= 0 && items[focus] ? shown.slice(0, focus) : shown;
-      const after = focus >= 0 && items[focus] ? shown.slice(focus + 1) : [];
-      const row = ({ it, ii }) => renderRow(it, ii, true, queued[it._k] ? dnd.rowProps(it._k) : undefined);
-      const group = (title, right, rows) => rows.length > 0 && (
-        <div className="pixel-box mb-4 overflow-hidden" style={{ background: 'var(--card)' }}>
-          <CardHead title={title} right={right} rightTone="muted" />
-          {rows.map(row)}
-        </div>
+  /* ---- the options ---------------------------------------------------------------------------
+     One sheet for this lift and the session. The things done mid-session are on it; the ones done once
+     a month are a tap further in. */
+  function renderMenu() {
+    const ii = menuOpen === 'session' ? -1 : menuOpen, it = items[ii];
+    const close = () => { setMenuOpen(null); setMenuMore(false); };
+    const after = it && items[ii + 1];
+    const ex = it && Training.byId(it.exerciseId, t.custom);
+    const started = it && it.sets.some(s => s.done);
+    const saves = after ? Math.round(Math.min(it.sets.filter(isWorkRow).length, after.sets.filter(isWorkRow).length) * restFor(it.target) / 60) : 0;
+    const work = it ? it.sets.filter(isWorkRow) : [];
+    const canStation = it && !past && block && !it.slot;
+    if (it && menuMore) {
+      return (
+        <Sheet title={titleOf(it)} onClose={close}>
+          <OptionRows onClose={close} rows={[
+            { label: 'Sets and reps', sub: it.target ? Training.setsLabel(it.target) + ' × ' + Training.repLabel(it.target).replace('-', '–') + ', today or for the rest of the programme' : 'No target on this one', disabled: !it.target, onClick: () => openTarget(ii) },
+            { label: exNotes[it.exerciseId] ? 'Edit note' : 'Add a note', sub: exNotes[it.exerciseId] || 'How it felt, what to change', onClick: () => setNoteOpen(it.exerciseId) },
+            { label: 'Machine setup', sub: setupOf(it.exerciseId) || 'Seat height, pad position, handles. Shown before your first set.', onClick: () => setSetupFor(ii) },
+            { label: 'Machine units', sub: specOf(it.exerciseId).explicit ? Training.specLabel(specOf(it.exerciseId)) : 'Follows your settings (' + unitLabel(units) + '). Tap if this one reads in pounds, pins or plates', onClick: () => setUnitsFor(ii) },
+            { label: 'Log warm-up sets', sub: 'Adds them above the working sets', disabled: started || specOf(it.exerciseId).unit === 'pin' || !(shownKg(it, 0) > 0), onClick: () => addWarmups(ii) },
+            row0 && ii === focus && row0.type !== 'warmup' && { label: 'This set is ' + (row0.type === 'drop' ? 'a drop set' : row0.type === 'failure' ? 'to failure' : 'a normal set'), sub: 'Tap to change it: normal, drop set, to failure', keepOpen: true, onClick: () => cycleType(ii, si0) },
+            row0 && ii === focus && it.sets.length > 1 && { label: row0.done ? 'Delete this set' : 'One set fewer', sub: row0.done ? 'Takes the logged set out' : 'Today only', onClick: () => removeSet(ii, si0) },
+            { label: 'Move earlier', disabled: ii === 0, keepOpen: true, onClick: () => move(ii, -1) },
+            { label: 'Move later', disabled: ii >= items.length - 1, keepOpen: true, onClick: () => move(ii, 1) },
+            started && { label: 'Take it out of the session', sub: 'Its logged sets go too', danger: true, onClick: () => removeExercise(ii) },
+          ]} />
+        </Sheet>
       );
-      const leftBefore = before.filter(r => !isDone(r.it)).length;
+    }
+    return (
+      <Sheet title={it ? titleOf(it) : name} onClose={close}>
+        {it && <OptionRows onClose={close} rows={[
+          { label: 'Swap this lift', sub: (it.alts && it.alts.length ? it.alts.length + (it.alts.length === 1 ? ' swap' : ' swaps') + ' from the plan first. ' : '') + 'Same sets and reps', onClick: () => (it.slot ? setSlotFor(ii) : setSwapping(ii)) },
+          it.superset ? { label: 'Stop pairing', sub: 'Back to normal rests', onClick: () => toggleSuperset(ii) }
+            : after && !after.superset && { label: 'Pair with ' + titleOf(after), sub: 'Go back and forth with no rest between. Saves about ' + saves + ' min', onClick: () => toggleSuperset(ii) },
+          ex && { label: 'How to do it', sub: Training.cueFor(it.exerciseId, t.custom) ? 'The one thing to get right, and why it is here' : 'Why it is here', onClick: () => setHelp('why:' + it.exerciseId) },
+          Training.exerciseHistory(t.logs, it.exerciseId).length > 0 && { label: 'History', sub: 'Every time you have done it', onClick: () => setPastFor(it.exerciseId) },
+          canStation && { label: 'Which machine here?', sub: it.gymMapped && ex ? ex.name : 'Pick or photograph the one you use', onClick: () => setStationFor(ii) },
+          { label: 'Add a set', sub: 'Makes it ' + (work.length + 1), onClick: () => addSet(ii) },
+          { label: started ? 'Skip the rest of it' : 'Skip this lift', sub: 'Today only. It stays in the plan', disabled: work.length > 0 && work.every(s => s.done), onClick: () => skipLift(ii) },
+          { label: 'More for this lift', sub: 'Sets and reps, notes, setup, units, order', keepOpen: true, onClick: () => setMenuMore(true) },
+        ]} />}
+        <div>
+          <SheetLabel>{past ? 'This session' : 'The session, ' + Math.max(1, Math.round(elapsed / 60)) + ' min in'}</SheetLabel>
+          <OptionRows onClose={close} rows={[
+            { label: 'Add a lift', sub: 'Something that is not in the plan', onClick: () => setPicking(true) },
+            !past && block && { label: 'Short on time', sub: 'About ' + minsLeft + ' min left. Cut it to fit', disabled: allWorkDone, onClick: () => setShortOpen(true) },
+            { label: 'Session notes', sub: notes ? notes.slice(0, 60) : 'How it felt, what to change next week', onClick: () => setNotesOpen(true) },
+            !past && { label: t.prefs.restTimer === false ? 'Turn the rest timer on' : 'Turn the rest timer off', sub: t.prefs.restTimer === false ? 'A countdown starts when you log a set' : 'No countdown after a set',
+              onClick: () => {
+                const on = t.prefs.restTimer === false;
+                trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { restTimer: on }); });
+                if (!on) setRest(null);
+              } },
+            { label: past ? 'Save and close' : 'Finish here', sub: doneSets ? doneSets + (doneSets === 1 ? ' set' : ' sets') + ' saved' : 'Nothing logged, so nothing saved', onClick: finish },
+          ]} />
+        </div>
+      </Sheet>
+    );
+  }
 
+  /* ---- the screen ------------------------------------------------------------------------------
+     Design 50. One lift at a time, and everything about it in reach of one thumb: the session drawn
+     as its sets, the set you are on, the weight, one strip that says the one thing worth saying, and
+     the reps to tap. There is no page to scroll and no table to keep level with. */
+  if (signOff) {
+    return <SessionSignOff db={db} facts={signOff} units={units} onDone={onFinish} onBack={reopen} />;
+  }
+
+  const exNow = it0 ? Training.byId(it0.exerciseId, t.custom) : null;
+  const specNowOf = it0 ? specOf(it0.exerciseId) : null;
+  const unit = specNowOf ? machineSuffix(specNowOf, units).trim() : unitLabel(units);
+  const body = !!it0 && isBodyweightLift(it0.exerciseId, t.custom);
+  const askKit = !!(it0 && it0.slot && !it0.slot.answered && Training.slotOf(it0.slot.key));
+  const titleOf = (it) => (it.slot && !it.slot.answered && Training.slotOf(it.slot.key) ? Training.slotOf(it.slot.key).name : Training.lineTitle(block, it, t.custom));
+  const num = (kg, exId) => {
+    const v = Training.toMachine(kg, specOf(exId));
+    return isBodyweightLift(exId, t.custom) ? (v > 0 ? 'BW+' + v : v < 0 ? 'BW−' + (-v) : 'BW') : v > 0 ? String(v) : 'BW';
+  };
+  const say = (kg, exId) => (isBodyweightLift(exId, t.custom) || !(kg > 0) ? num(kg, exId) : wStr(kg, exId));
+  const lo = (tgt0 && +tgt0.repLow) || 8, hi = (tgt0 && +tgt0.repHigh) || Math.max(lo, 12);
+  const kgNow = row0 ? shownKg(it0, si0) : 0;
+  const last0 = row0 && row0.lastTime && +row0.lastTime.reps > 0 ? row0.lastTime : null;
+  const lastKg = last0 ? +last0.weightKg || 0 : null;
+  const gold = last0 ? padGold(lo, { reps: last0.reps, weightKg: lastKg }, kgNow) : null;
+  const from = Math.max(1, padWindow(lo, hi, row0 && row0.done ? +row0.reps : gold || (last0 && +last0.reps) || 0) + shift);
+  const jump = hi > 20 ? 10 : 5;
+  const needsWeight = !!row0 && !body && !(kgNow > 0) && !noWeight[it0._k];
+  const work0 = it0 ? it0.sets.filter(isWorkRow) : [];
+  const liftDone = !!it0 && work0.length > 0 && work0.every(s => s.done);
+  const leave0 = row0 ? planLeft(it0, si0) : null;
+  const nextIi = it0 ? nextUnfinished(items, focus) : -1;
+  const partner = it0 && it0.superset ? items.filter(x => x !== it0 && x.superset === it0.superset)[0] : null;
+  const nth = row0 ? it0.sets.slice(0, si0 + 1).filter(s => (s.type || 'work') !== 'warmup').length : 0;
+  const typeName = row0 && (SET_TYPES.filter(x => x.v === (row0.type || 'work'))[0] || SET_TYPES[0]);
+  const name = (session && session.name) || (existing && existing.name) || 'Empty session';
+  const sel0 = sel && it0 && sel.k === it0._k;
+  const mapped = it0 && it0.gymMapped && exNow && exNow.name !== titleOf(it0) ? 'On ' + exNow.name : null;
+  const under = askKit ? null : mapped
+    || (it0 && it0.slot && it0.slot.answered && Training.slotOf(it0.slot.key) ? Training.slotOf(it0.slot.key).name + ' in the plan' : null)
+    || (it0 && it0.baseExerciseId && it0.baseExerciseId !== it0.exerciseId ? 'Instead of ' + ((Training.byId(it0.baseExerciseId, t.custom) || {}).name || 'the plan’s lift').toLowerCase() : null)
+    || (it0 && it0.id && session && (session.exercises || []).some(x => x.id === it0.id && x.addedBy) ? 'Added by Macrosaurus' : null);
+
+  // Shorter phones get a shorter picture, so the reps stay on the first screen.
+  const tall = typeof window !== 'undefined' ? window.innerHeight || 800 : 800;
+  const room = tall < 700 ? 42 : tall < 790 ? 60 : 80;
+  const cols = items.map((it, i) => {
+    const rows = it.sets.map((s, si) => ({ s, si })).filter(x => (x.s.type || 'work') !== 'warmup');
+    const mateAfter = !!it.superset && !!items[i + 1] && items[i + 1].superset === it.superset;
+    return { key: it._k, name: titleOf(it), sets: rows.map(x => setState(x.s)), on: i === focus,
+      now: i === focus && si0 >= 0 ? rows.findIndex(x => x.si === si0) : -1, join: mateAfter, joined: !!it.superset };
+  });
+
+  // The warm-up, as weights, for the first set of a lift. Nothing to tick: a suggestion you act on.
+  const ups = row0 && !work0.some(s => s.done) && !it0.sets.some(s => s.type === 'warmup') && kgNow > 0 && !body && specNowOf.unit !== 'pin'
+    ? Training.warmupSets(kgNow, exNow, { count: it0.warmups }) : [];
+  const warmLine = ups.length ? 'Warm up ' + ups.map(u => Training.toMachine(u.weightKg, specNowOf) + ' × ' + u.reps).join(', ') : null;
+  const barLine = row0 && t.prefs.plateCalc !== false && exNow && Training.usesBar(exNow) && kgNow > 0 && specNowOf.unit !== 'pin' ? plateBarLine(kgNow, units) : null;
+  const firstSentence = (s) => { const c = String(s || '').split(/(?<=[.!?])\s/)[0]; return c.length > 110 ? c.slice(0, 107).replace(/\s+\S*$/, '') + '…' : c; };
+  const freshLift = !!row0 && !work0.some(s => s.done);
+  const effort = leave0 == null ? null : leave0 > 0 ? 'leave ' + leave0 : 'all out';
+
+  /* THE STRIP. One thing at a time, most urgent first, so there is never a column of notices to read
+     past: the rest you are in, a question about today, a question about this lift, what to know before
+     the first set, and otherwise what you are up against. */
+  const strip = (() => {
+    if (!it0) return null;
+    if (rest) {
+      const u = undo && items.filter(x => x._k === undo.k)[0];
+      const us = u && u.sets[undo.si];
+      const planned = us ? planLeft(u, undo.si) : null;
+      const over = restLeft <= 0;
+      const asks = us && us.done && planned > 0;
       return (
         <>
-          {focus >= 0 && items[focus]
-            ? group('Earlier', leftBefore ? leftBefore + ' to come back to' : 'All done', before)
-            : group(items.some(isDone) ? 'The session' : 'Up next', String(items.filter(it => !isDone(it)).length) + ' to do', before)}
-          {focus >= 0 && items[focus] != null && renderRow(items[focus], focus, false)}
-          {group('Up next', String(after.filter(r => !isDone(r.it)).length), after)}
+          <div aria-hidden="true" className="absolute left-0 top-0" style={{ height: 4, background: 'var(--set-done)', transition: 'width 1s linear', width: (rest.seconds > 0 ? Math.max(0, Math.min(100, restLeft / rest.seconds * 100)) : 0) + '%' }} />
+          <div className="flex items-center">
+            <span className="num tl-clock" role="timer">{over ? 'Go' : fmtClock(restLeft)}</span>
+            <span className="sr-only" aria-live="assertive">{over ? 'Rest over, next set' : ''}</span>
+            <button type="button" className="tl-link" aria-label="Thirty seconds more rest" onClick={() => setRest(r => r && Object.assign({}, r, { endsAt: Math.max(Date.now(), r.endsAt) + 30000, seconds: r.seconds + 30, alerted: false }))}>+30 s</button>
+            <button type="button" className="tl-link" style={{ paddingRight: 0 }} onClick={() => setRest(null)}>Skip rest</button>
+          </div>
+          {asks ? (
+            <div className="flex items-center gap-2.5">
+              <span className="flex-1 text-[13px]" style={{ lineHeight: '17px' }}>
+                {undo.bump ? 'Too easy. Next set is ' + say(undo.bump, u.exerciseId) + '.'
+                  : us.rir == null ? 'Reps you had left?' : us.rir < planned ? 'Closer than planned. Hold the weight.' : 'Right on plan.'}
+              </span>
+              <LeftScale value={us.rir == null ? null : Math.min(4, us.rir)} onPick={rate} />
+            </div>
+          ) : (
+            <div>
+              <p style={{ fontWeight: 600 }}>{undo && undo.k !== it0._k ? (partner && undo.k === partner._k ? 'Back to ' : 'Next: ') + titleOf(it0) : !row0 ? 'That was the last one.' : row0.optional ? 'One more is optional.' : row0.backOff ? 'Back-off set, 15% under your top set' : 'Same again' + (effort ? ', ' + effort : '') + '.'}</p>
+              <small>{freshLift && warmLine ? warmLine : last0 ? 'Last time ' + say(lastKg, it0.exerciseId) + ' × ' + last0.reps : minsLeft > 0 ? 'About ' + minsLeft + ' min left' : ''}</small>
+            </div>
+          )}
         </>
       );
-      })()}
+    }
+    const ask = (text, yes, onYes, no, onNo) => (
+      <>
+        <p>{text}</p>
+        <div className="flex justify-end" style={{ marginBottom: -8 }}>
+          <button type="button" className="tl-link quiet" onClick={onNo}>{no}</button>
+          <button type="button" className="tl-link" style={{ paddingRight: 0 }} onClick={onYes}>{yes}</button>
+        </div>
+      </>
+    );
+    if (adjust) {
+      return ask(<><b>Readiness {readiness}.</b> {adjust.text}</>, adjust.action === 'trim' ? 'Trim it' : 'Ease off', () => {
+        mutate(n => {
+          (adjust.drop || []).slice().sort((a, b) => b.index - a.index).forEach(d => { n.splice(d.index, 1); });
+          if (adjust.rirDelta) n.forEach(it => {
+            if (it.target) it.target = Object.assign({}, it.target, { rir: Math.min(5, (it.target.rir || 2) + adjust.rirDelta) });
+            it.sets.forEach(s => { if (s.targetRir != null) s.targetRir = Math.min(5, s.targetRir + adjust.rirDelta); });
+          });
+        });
+        showToast && showToast(adjust.action === 'trim' ? 'Session trimmed for today.' : 'Session eased off for today.');
+        setAdjust(null);
+      }, 'Run as written', () => setAdjust(null));
+    }
+    if (unavailable.length > 0) {
+      return ask(<><b>Not at {gym ? gym.name : 'this gym'}:</b> {unavailable.map(u => (Training.byId(u.exerciseId, t.custom) || {}).name).filter(Boolean).join(', ')}.</>, 'Swap them', () => {
+        mutate(n => { unavailable.forEach(u => { if (u.alt && n[u.index]) n[u.index] = replacedRow(n[u.index], u.alt); }); });
+        showToast && showToast('Swapped for what is here.');
+        setUnavailable([]);
+      }, 'Leave them', () => setUnavailable([]));
+    }
+    if (askKit) return null;
+    // Which lift, then which machine for it.
+    if (it0.choice && !it0.slot && freshLift) {
+      return <><p>The plan gives you a choice.</p><ChoiceToggle item={it0} custom={t.custom} onPick={(id) => pickChoice(focus, id)} locked={false} /></>;
+    }
+    if (!past && row0 && !row0.done && block && !stationDone[it0._k] && !setupOf(it0.exerciseId) && Training.stationAsks(block, it0, gym, t.custom, t.prefs.stationSkips)) {
+      return ask(<><b>Which machine here?</b> Pick the exact one, so your numbers stay on the same machine. Asked once.</>, 'Pick my machine', () => setStationFor(focus), 'No particular one', () => pickStation(focus, null));
+    }
+    if (it0.note && it0.swap) return ask(it0.note, 'Change it', () => setSwapping(focus), 'Keep it', () => mutate(n => { n[focus].swap = null; }));
+    if (liftDone && !sel0) {
+      const line = soFarLine(work0, kg => wStr(kg, it0.exerciseId));
+      return <><p>{line ? line.text.replace(' so far', '').replace(' so far', '') : work0.length > 1 ? 'All ' + work0.length + ' sets logged.' : 'Set logged.'}</p><small>Tap a set above to change it.</small></>;
+    }
+    const rows = [];
+    let head = null;
+    if (freshLift) {
+      const setup = setupOf(it0.exerciseId);
+      const intro = style.toFailure && tgt0 && (tgt0.rirLast == null ? tgt0.rir : tgt0.rirLast) > 0;
+      head = partner && undo && undo.k === partner._k ? 'Straight in, no rest. You rest after this one.'
+        : session && session.deload ? 'Deload week. Same weight, half the work, plenty left in the tank.'
+        : it0.note || (it0.planNote ? firstSentence(it0.planNote) : null)
+        || (exNow && Training.cueFor(it0.exerciseId, t.custom) ? firstSentence(Training.cueFor(it0.exerciseId, t.custom)) : null)
+        || (intro ? 'Intro week. Leave a little on the last set.' : null);
+      if (setup) rows.push('Setup: ' + setup);
+      if (warmLine) rows.push(warmLine);
+      if (!last0) {
+        const ref = Training.lastReference(t.logs, it0.exerciseId, today, t.custom);
+        if (ref && ref.borrowed) rows.push('New to this one. On ' + ((Training.byId(ref.fromId, t.custom) || {}).name || 'the plain version').toLowerCase() + ' you did ' + wStr(ref.best.weightKg, it0.exerciseId) + ' × ' + ref.best.repsAtBest);
+      }
+    } else if (it0.technique && si0 === it0.sets.length - 1 && !row0.done) {
+      head = 'Last set: ' + it0.technique;
+    } else if (row0.backOff && !row0.done) {
+      head = 'Back-off set, 15% under your top set.';
+    } else if (row0.optional) {
+      head = 'Optional. Do it if you have another one in you.';
+    } else {
+      head = sel0 && row0.done ? 'Put the weight right, then tap the reps.' : partner ? 'Paired with ' + titleOf(partner) + '.' : 'Ready when you are.';
+    }
+    if (barLine) rows.push(barLine.charAt(0).toUpperCase() + barLine.slice(1));
+    if (last0 && rows.length < 2) rows.push('Last time ' + say(lastKg, it0.exerciseId) + ' × ' + last0.reps);
+    if (!head && !rows.length) head = 'Pick a weight you know you can do.';
+    return (
+      <div className="flex items-center gap-3">
+        <SessionBuddy db={db} pattern={exNow && exNow.pattern} trigger={lift.n} big />
+        <div className="min-w-0 flex-1 flex flex-col gap-1">
+          {head && <p className="line-clamp-3">{head}</p>}
+          {rows.slice(0, 2).map((r, i) => <small key={i}>{r}</small>)}
+        </div>
+      </div>
+    );
+  })();
 
-      <Btn kind="ghost" className="w-full mb-4" onClick={() => setPicking(true)}>+ Add an exercise</Btn>
+  const logged = undo && !sel0 && items.filter(x => x._k === undo.k)[0];
+  const loggedRow = logged && logged.sets[undo.si];
+  const padTitle = sel0 && row0 ? (row0.done ? 'Change set ' + nth : 'Set ' + nth)
+    : needsWeight ? 'Set the weight first'
+    : loggedRow && loggedRow.done && rest ? (loggedRow.pr ? 'New best · ' : 'Logged ') + num(loggedRow.weightKg, logged.exerciseId) + ' × ' + loggedRow.reps
+    : 'Tap the reps you got';
+  const gone = it0 && items[focus];
 
-      {/* The count that used to sit here said "0 of 16 sets logged so far" three inches under the
-          spine, which says the same thing permanently and in view. What is worth putting at the foot
-          of the session is the one moment the main action changes: every set ticked, nothing left to
-          do but finish. Finish otherwise stays in the header's MORE, where it belongs - it is an
-          end-of-session tool and this is the end of the session. */}
-      {/* ---- the end of the session, at the end of the list ----
-          There is a way to finish here in BOTH states now. It used to appear only once every set was
-          ticked, so the ordinary end of a session - you got six of eight movements done and the gym
-          is closing - had nothing at the bottom of the screen at all, and the way out was a Finish
-          buried in the header's MORE sheet. Scrolling to the end of the work and finding no way to
-          say you are finished is the plainest kind of dead end.
-
-          The two states are different KINDS of object, not loud and quiet versions of one. Every set
-          ticked is a commit and takes the gold: it is the thing you came to do. Sets still open is a
-          secondary path, and a gold Finish sitting under a card of empty rows is an invitation to
-          stop early - so it gets the inset treatment and, more importantly, it states the score
-          rather than asking a question. "20 of 26 ticked" is a fact you can act on; "are you sure?"
-          on a button is a question asked before anybody has decided anything.
-
-          The asking belongs one step later, and already happens: the confirm dialog names how many
-          sets counted and promises that anything unticked stays on the session, which is the actual
-          worry - that finishing early throws the rest away. It does not. */}
-      {/* Pinned to the foot of the screen, so the way out is always one thumb away rather than at
-          the end of an eight-movement scroll (the app's toast is already lifted clear of it). */}
-      <div className="sticky bottom-0 z-10 -mx-5 px-5 pt-3 pb-3" style={{ background: 'var(--bg)', boxShadow: '0 -2px 0 0 var(--border)', paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom))' }}>
-        {allWorkDone ? (
-          <Btn className="w-full fade-in" onClick={() => setConfirmEnd(true)}>That is every set · finish</Btn>
-        ) : (
-          <Btn kind="ghost" className="w-full" onClick={() => setConfirmEnd(true)}>
-            {doneSets ? 'Finish here · ' + doneSets + ' of ' + totalSets + ' sets ticked' : 'Finish without logging anything'}
-          </Btn>
-        )}
+  return (
+    <div className="tl fade-in">
+      <div className="tl-head">
+        <button type="button" onClick={onExit} aria-label={past ? 'Back. Changes are saved' : 'Back to Train. The session keeps running'}><Icon.arrow_left width="24" /></button>
+        <button type="button" onClick={() => setListOpen(true)} disabled={!items.length} aria-label={'Every lift in this session. ' + doneSets + ' of ' + totalSets + ' sets done'}
+          className="flex-1 min-w-0 text-[13px]" style={{ color: 'var(--muted)' }}>
+          <span className="truncate">{past ? 'Editing ' + relativeDay(dateISO, today).toLowerCase() : name} · <span className="tnum">{doneSets} of {totalSets}</span> sets</span>
+        </button>
+        <button type="button" onClick={() => setMenuOpen(it0 ? focus : 'session')} aria-label="Options for this lift and the session"><Icon.more width="24" /></button>
       </div>
 
-      {/* Session notes and finishing both used to live here, at the bottom of the scroll: a titled
-          panel and a full-width button sitting under every set on the way past. Both are
-          end-of-session tools rather than mid-set ones, so both moved into the header's MORE sheet -
-          "Session notes" opens the same field, and "Finish the session" was already there. What is
-          worth keeping on the main screen is a plain word of where you stand, which used to be the
-          finish button's second job. */}
-      {/* ---- THE REST BAR ----
-          Now the only thing pinned to the bottom, and only while it is running. The clock is big
-          because it is read across a gym at arm's length, and the line beside it says what the rest
-          is for: a countdown that does not name the next set makes you go back up and find it.
-
-          Your buddy gets its breath back with you inside the ring, which is what RestRing was
-          written for. The redesign that turned this into a bar took the ring off the screen and left
-          the component behind it in the tree, rendered by nothing: a minute and a half of every set
-          you rest, several times an hour, with the one animation in the app that was drawn for
-          exactly that moment sat in a file. The digits stay - a ring is a shape, and the seconds are
-          read across a gym. */}
-      {rest && (
-        <div className="fixed inset-x-0 bottom-0 max-w-md mx-auto z-30 border-t-[3px] fade-in px-3 pt-2.5 pb-2"
-          style={{ background: 'var(--cardhead-bg)', borderColor: 'var(--border)', paddingBottom: 'calc(8px + env(safe-area-inset-bottom))' }}>
-          {/* The countdown as a strip along the bar's top edge rather than a framed bar of its own
-              underneath: the same information, without a third row covering the session. */}
-          <div aria-hidden="true" className="absolute left-0 right-0" style={{ top: 0, height: 4, background: 'rgba(255,253,247,0.14)' }}>
-            <div style={{
-              height: '100%', background: 'var(--accent)', transition: 'width 1s linear',
-              width: (rest.seconds > 0 ? Math.max(0, restLeft / rest.seconds * 100) : 0) + '%',
-            }} />
+      {items.length === 0 && (
+        <div className="flex-1 flex flex-col justify-center gap-4 text-center">
+          <div>
+            <h1 className="tl-name" style={{ display: 'block' }}>Nothing in it yet</h1>
+            <p className="text-[15px] mt-1" style={{ color: 'var(--muted)' }}>Add what you are about to do. Next time it comes back with your weights in.</p>
           </div>
-          {/* Two rows, because the five things on this bar do not share one.
-              The ring, a 20px pixel clock and three 44px targets are all fixed-width and all
-              non-negotiable - the clock is read across a gym, and the buttons are pressed one-handed
-              with chalk on - which left the one flexible item, the line naming what is next, with
-              about fifteen pixels. It wrapped to four lines of two or three characters and made the
-              bar taller than the thing it was squeezing. Since the FLEX item is the one that has to
-              give, give it the whole width instead: controls on one row, the sentence on the next.
-              It is also the half of this bar you read rather than see, so a full-width line at a
-              readable size is what it wanted in the first place. */}
-          <div className="flex items-center gap-2.5">
-            <RestRing left={restLeft} total={rest.seconds} db={db} />
-            <span className="pf text-[20px] tnum shrink-0" role="timer"
-              style={{ color: restLeft <= 0 ? 'var(--on-header-accent)' : 'var(--cardhead-text)' }}>
-              {restLeft <= 0 ? 'GO' : fmtClock(restLeft)}
-            </span>
-            <span className="flex-1" />
-            {/* The timer finishing was announced by a beep and a colour, both of which are no use to
-                a screen reader. Only the transition is announced, never the count: a polite region
-                on a per-second value would read the whole two minutes out loud. */}
-            <span className="sr-only" aria-live="assertive">{restLeft <= 0 ? 'Rest over, next set' : ''}</span>
-            {/* Pressed mid-set, one handed, phone on a bench, chalk on your fingers: the worst
-                pointing conditions the app ever sees, so all three keep a real 44px target. */}
-            <button onClick={() => setRest(r => r && Object.assign({}, r, { endsAt: r.endsAt - 10000 }))} aria-label="Ten seconds less rest"
-              className="shrink-0 w-11 h-11 text-[12px]" style={{ border: '2px solid var(--cardhead-text)', color: 'var(--cardhead-text)' }}>−10</button>
-            <button onClick={() => setRest(r => r && Object.assign({}, r, { endsAt: r.endsAt + 30000, seconds: r.seconds + 30, alerted: false }))} aria-label="Thirty seconds more rest"
-              className="shrink-0 w-11 h-11 text-[12px]" style={{ border: '2px solid var(--cardhead-text)', color: 'var(--cardhead-text)' }}>+30</button>
-            <button onClick={() => setRest(null)} aria-label="Skip rest"
-              className="shrink-0 h-11 px-3 pf text-[11px] uppercase" style={{ border: '2px solid var(--accent)', background: 'var(--accent)', color: 'var(--on-accent)', letterSpacing: '0.06em' }}>Skip</button>
-          </div>
-          {/* The line you read while you are doing nothing else, so it carries the two facts worth
-              having at that moment: what is next, and how much is left.
-
-              What is next is a BUTTON. It was the one thing on this bar you might want to act on and
-              it was text, so the way to your next set was to dismiss the timer, scroll, and find the
-              card yourself. Resting is exactly when a tracker should be doing that for you.
-
-              The time is the plan's own arithmetic over the sets still to do - the same sum behind
-              "about 76 min" on the card you started from - and it is a fact, not a verdict. It reads
-              off remaining WORK rather than off the clock, so a long chat with somebody at the water
-              fountain does not turn into the app telling you that you are behind. */}
-          <div className="mt-1.5 flex items-baseline gap-3">
-            {rest.goIi != null ? (
-              <button onClick={() => { goTo(rest.goIi); setRest(null); }}
-                className="flex-1 min-w-0 text-left text-[12px] leading-snug truncate"
-                style={{ color: 'var(--cardhead-text)', textDecoration: 'underline', textUnderlineOffset: 3 }}>
-                {rest.from ? 'Next: ' + rest.from : 'Next movement is ready'} &rsaquo;
-              </button>
-            ) : (
-              <span className="flex-1 min-w-0 text-[12px] leading-snug truncate" style={{ color: 'var(--nav-off)' }}>
-                {rest.from ? 'Next: ' + rest.from : 'That is the last of them'}
-              </span>
-            )}
-            {minsLeft > 0 && (
-              <span className="pf text-[11px] uppercase shrink-0 tnum" style={{ color: 'var(--nav-off)', letterSpacing: '0.08em' }}>
-                ~{minsLeft} min left
-              </span>
-            )}
-          </div>
+          <Btn onClick={() => setPicking(true)}>Add the first lift</Btn>
         </div>
       )}
 
-      {plateFor != null && (() => {
-        const [pi, ps] = String(plateFor).split(':').map(Number);
-        const s = items[pi] && items[pi].sets[ps];
-        return s ? <PlateSheet weightKg={s.weightKg} units={units} onClose={() => setPlateFor(null)} /> : null;
-      })()}
-      {menuOpen != null && items[menuOpen] && (
-        <ActionSheet kicker="Movement" title={(Training.byId(items[menuOpen].exerciseId, t.custom) || {}).name || 'This movement'}
-          onClose={() => setMenuOpen(null)}
-          actions={[
-            // Note and History used to be their own buttons on every card. They are reached for
-            // between sets, not during one, so they live with the movement's other options.
-            { label: exNotes[items[menuOpen].exerciseId] ? 'Edit note' : 'Add a note', sub: exNotes[items[menuOpen].exerciseId] || 'Seat height, pin, how it felt', onClick: () => setNoteOpen(items[menuOpen].exerciseId) },
-            Training.exerciseHistory(t.logs, items[menuOpen].exerciseId).length
-              ? { label: 'History', sub: 'Every time you have done it', onClick: () => setPastFor(items[menuOpen].exerciseId) }
-              : null,
-            { label: 'Replace it', sub: 'Something else that does the same job, keeping your sets and reps', onClick: () => setSwapping(menuOpen) },
-            // The prescription was readable on this screen and editable only back in the builder, so
-            // "three sets is plenty today" meant leaving the session to change it. It is the most
-            // common on-the-day edit there is and it belongs where the work is happening.
-            {
-              label: 'Sets and reps',
-              sub: items[menuOpen].target
-                ? Training.setsLabel(items[menuOpen].target) + ' × ' + Training.repLabel(items[menuOpen].target) + ' at ' + items[menuOpen].target.rir + ' RIR'
-                : 'Set the prescription for today',
-              disabled: !items[menuOpen].target,
-              onClick: () => openTarget(menuOpen),
-            },
-            { label: 'Machine setup', sub: setupOf(items[menuOpen].exerciseId) || 'Seat height, pad position, handles. Shown before your first set.', onClick: () => setSetupFor(menuOpen) },
-            { label: 'Machine units', sub: specOf(items[menuOpen].exerciseId).explicit ? Training.specLabel(specOf(items[menuOpen].exerciseId)) : 'Follows your settings (' + unitLabel(units) + '). Tap if this one reads in pounds, pins or plates.', onClick: () => setUnitsFor(menuOpen) },
-            { label: 'Log warm-up sets', sub: 'Adds rows above the working sets', disabled: specOf(items[menuOpen].exerciseId).unit === 'pin', onClick: () => addWarmups(menuOpen) },
-            items[menuOpen].superset
-              ? { label: 'Break the superset', onClick: () => toggleSuperset(menuOpen) }
-              : { label: 'Superset with the next', sub: 'No rest between them', disabled: !items[menuOpen + 1], onClick: () => toggleSuperset(menuOpen) },
-            // Queued movements only: one you have finished is a record, and the one that is open is
-            // already the one you are doing.
-            menuOpen !== focus && queueKeys.indexOf(items[menuOpen]._k) >= 0
-              ? { label: 'Do this one now', sub: 'Goes next. Anything you leave is still waiting for you after.', onClick: () => doNow(menuOpen) }
-              : null,
-            // keepOpen: several steps in a row is the normal use, and the sheet follows the movement.
-            { label: 'Move earlier', disabled: menuOpen === 0, keepOpen: true, onClick: () => move(menuOpen, -1) },
-            { label: 'Move later', disabled: menuOpen >= items.length - 1, keepOpen: true, onClick: () => move(menuOpen, 1) },
-            { label: 'Remove from session', danger: true, onClick: () => removeExercise(menuOpen) },
-          ]} />
+      {it0 && (
+        <>
+          <SetStack cols={cols} onPick={goTo} area={room} />
+          <div style={{ marginTop: 'var(--tl-gap)' }}>
+            <h1 className="tl-name">{titleOf(it0)}</h1>
+            {askKit ? <div className="tl-aim">Pick your kit first</div> : (
+              <button type="button" className="tl-aim hit" disabled={!tgt0} onClick={() => openTarget(focus)}
+                aria-label={'Change sets and reps, now ' + work0.length + ' sets of ' + (tgt0 ? Training.repLabel(tgt0).replace('-', ' to ') : '') + ' reps'}>
+                {liftDone && !row0 ? (work0.length > 1 ? 'All ' + work0.length + ' sets' : 'One set') + ' logged'
+                  : typeName && typeName.v !== 'work' ? <><b>{typeName.full}</b>{row0.targetReps && row0.type === 'warmup' ? ' · ' + row0.targetReps + ' reps' : ''}</>
+                  : <>{row0 && row0.optional ? 'Optional set ' + nth : 'Set ' + nth + ' of ' + work0.length} · {tgt0 ? Training.repLabel(tgt0).replace('-', '–') : lo + '–' + hi} reps{exNow && exNow.unilateral ? ' each side' : ''}{effort && <> · <b>{effort}</b></>}</>}
+              </button>
+            )}
+            {under && <div className="text-[13px]" style={{ color: 'var(--muted)' }}>{under}</div>}
+          </div>
+
+          {!askKit && (
+            <div className="tl-slots">
+              {it0.sets.map((s, si) => {
+                const st = setState(s), wn = it0.sets.slice(0, si + 1).filter(x => (x.type || 'work') !== 'warmup').length;
+                const warm = s.type === 'warmup';
+                const lt = s.lastTime && +s.lastTime.reps > 0 ? s.lastTime : null;
+                const top = s.done ? (s.pr ? 'New best' : warm ? 'Warm-up' : 'Set ' + wn) : warm ? 'Warm-up' : s.optional ? 'Optional' : lt ? 'Last time' : 'Set ' + wn;
+                const val = s.done ? num(s.weightKg, it0.exerciseId) + ' × ' + (s.reps == null ? '–' : s.reps)
+                  : warm ? num(s.weightKg, it0.exerciseId) + ' × ' + (s.targetReps || '') : lt ? num(lt.weightKg, it0.exerciseId) + ' × ' + lt.reps : tgt0 ? Training.repLabel(tgt0).replace('-', '–') : '–';
+                return (
+                  <button key={s.id || si} type="button" className={si === si0 ? 'on' : ''} aria-pressed={si === si0}
+                    onClick={() => { setShift(0); setSel(si === si0 && sel0 ? null : { k: it0._k, si }); }}
+                    aria-label={'Set ' + (si + 1) + (s.done ? ', ' + val + '. Change it' : lt ? ', last time ' + val : '')}>
+                    <small>{top}</small>
+                    <span style={s.done ? { color: st === 'up' ? 'var(--good-ink)' : 'var(--text)', fontWeight: 700 } : null}>{val}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {askKit && gone && (() => {
+            const sl = Training.slotOf(it0.slot.key);
+            const eq = gym ? Training.gymEquipment(gym).equipment : null;
+            return (
+              <div className="mt-4">
+                <p className="text-[15px] mb-3">The plan says {sl.name.toLowerCase()}. What are you using? It stays for the rest of {(block && block.name) || 'the programme'}.</p>
+                <div className="grid grid-cols-2 gap-2.5" role="group" aria-label={'Kit for ' + sl.name}>
+                  {sl.options.filter(o => Training.byId(o.id, t.custom)).map(o => {
+                    const ex2 = Training.byId(o.id, t.custom), away = eq && eq.indexOf(ex2.equipment) === -1;
+                    return (
+                      <button key={o.id} type="button" onClick={() => pickSlot(focus, o.id, true)} className="pixel-box text-left px-3 py-2" style={{ minHeight: 64, background: 'var(--card)', opacity: away ? 0.55 : 1 }}>
+                        <span className="block text-[16px]" style={{ fontWeight: 600 }}>{o.kit}</span>
+                        <span className="block text-[12px] truncate" style={{ color: 'var(--muted)' }}>{away ? 'Not at ' + gym.name : ex2.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <button type="button" onClick={() => setSlotFor(focus)} className="tl-link" style={{ paddingLeft: 0 }}>Something else</button>
+              </div>
+            );
+          })()}
+
+          {row0 && !askKit && (
+            <WeightDial key={it0._k + ':' + si0} value={Training.toMachine(kgNow, specNowOf)} step={specNowOf.explicit ? specNowOf.step : Training.round(units === 'lb' ? Training.loadUnit(exNow, null, 0) * 2.20462 : Training.loadUnit(exNow, null, lastKg || kgNow), 1)} unit={body ? (kgNow ? unit : 'bodyweight') : unit}
+              prefix={body ? (kgNow < 0 ? '−' : '+') : null} floor={body ? -200 : 0}
+              last={last0 ? Training.toMachine(lastKg, specNowOf) : null}
+              onSet={(v) => setField(focus, si0, 'weightKg', Training.fromMachine(v, specNowOf))} />
+          )}
+          {strip && <div className="tl-strip" style={rest ? { background: 'var(--sunk)' } : null}>{strip}</div>}
+
+          {!askKit && (
+            <div className="tl-foot">
+              {row0 ? (
+                <>
+                  <div className="tl-padhead">
+                    <span className="text-[15px] truncate" style={{ fontWeight: 700, color: loggedRow && loggedRow.pr && rest && !sel0 ? 'var(--good-ink)' : undefined }} aria-live="polite">{padTitle}</span>
+                    <div className="flex items-center shrink-0">
+                      {needsWeight ? <button type="button" className="tl-link" style={{ paddingRight: 0 }} onClick={() => setNoWeight(m => Object.assign({}, m, { [it0._k]: true }))}>No weight used</button> : (
+                        <>
+                          {sel0 && row0.done && <button type="button" className="tl-link" onClick={() => untick(focus, si0)}>Not done</button>}
+                          {sel0 && !row0.done && <button type="button" className="tl-link" onClick={() => setSel(null)}>Cancel</button>}
+                          {!sel0 && row0.optional && nextIi >= 0 && <button type="button" className="tl-link" onClick={() => goTo(nextIi)}>Skip it</button>}
+                          {undo && !sel0 && !row0.optional && <button type="button" className="tl-link" onClick={undoLog} aria-label="Undo the last set">Undo</button>}
+                          <button type="button" className="tl-link quiet" disabled={from <= 1} style={from <= 1 ? { opacity: 0.4 } : null} onClick={() => setShift(s => s - Math.min(jump, from - 1))} aria-label="Fewer: show lower reps">Fewer</button>
+                          <button type="button" className="tl-link quiet" style={{ paddingRight: 0 }} onClick={() => setShift(s => s + jump)} aria-label="More: show higher reps">More</button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <RepPad lo={lo} hi={hi} from={from} gold={row0.done ? +row0.reps : gold} disabled={needsWeight} onLog={logSet} what={say(kgNow, it0.exerciseId)} />
+                </>
+              ) : (
+                <div className="flex flex-col gap-2.5 pt-3">
+                  <div className="flex justify-between">
+                    <button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => addSet(focus)}>Add a set</button>
+                    {undo && <button type="button" className="tl-link" onClick={undoLog} aria-label="Undo the last set">Undo</button>}
+                    <button type="button" className="tl-link" style={{ paddingRight: 0 }} onClick={() => setPicking(true)}>Add a lift</button>
+                  </div>
+                  {nextIi >= 0
+                    ? <Btn style={{ minHeight: 56 }} onClick={() => goTo(nextIi)}>Next: {titleOf(items[nextIi])}</Btn>
+                    : <Btn style={{ minHeight: 56 }} onClick={finish}>{past ? 'Save and close' : 'That is every set. Finish'}</Btn>}
+                </div>
+              )}
+            </div>
+          )}
+        </>
       )}
+
+      {listOpen && (
+        <Sheet title={name} onClose={() => setListOpen(false)}>
+          <OptionRows onClose={() => setListOpen(false)} rows={items.map((it, i) => {
+            const w = it.sets.filter(isWorkRow), d = w.filter(s => s.done);
+            return { label: titleOf(it), on: i === focus, onClick: () => goTo(i),
+              sub: d.length ? (d.length < w.length ? d.length + ' of ' + w.length + ' sets · ' : '') + setsSummary(d, kg => wStr(kg, it.exerciseId))
+                : Training.setsLabel({ sets: w.length, setsOptional: it.sets.filter(x => x.optional && !x.done).length }) + ' × ' + (it.target ? Training.repLabel(it.target).replace('-', '–') : '–') + (it.superset ? ' · paired' : '') };
+          }).concat({ label: 'Add a lift', sub: 'Something that is not in the plan', onClick: () => setPicking(true) })} />
+        </Sheet>
+      )}
+      {menuOpen != null && (menuOpen === 'session' || items[menuOpen]) && renderMenu()}
+
       {/* Changing the prescription changes the SETS as well, or the number in the header and the
           number of rows underneath it disagree, which is the app arguing with itself. Rows already
           logged are never taken away: dropping a set you have done would delete work you did. */}
@@ -2142,36 +1500,6 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
         );
       })()}
 
-      {/* The session's own options, off the header. Everything here is about the whole session
-          rather than one movement, which is why it was homeless before: adding a movement was a
-          button at the bottom of the list and the rest had nowhere to live at all.
-
-          Its kicker carries the clock the header used to. A session being corrected says so instead:
-          the hour since you opened it is not a fact about the day it happened. */}
-      {sessionMenu && (
-        <ActionSheet kicker={past ? 'Session · editing' : 'Session · ' + fmtClock(elapsed) + ' elapsed'}
-          title={session ? session.name : 'Empty session'} onClose={() => setSessionMenu(false)}
-          actions={[
-            { label: 'Add a movement', sub: 'Something you did that is not in the plan', onClick: () => setPicking(true) },
-            { label: 'Session notes', sub: notes ? 'Written' : 'How it felt, what to change next week', onClick: () => { setSessionMenu(false); setNotesOpen(true); } },
-            {
-              label: t.prefs.restTimer === false ? 'Turn the rest timer on' : 'Turn the rest timer off',
-              sub: t.prefs.restTimer === false ? 'A countdown starts when you tick a set' : 'No countdown when you tick a set',
-              onClick: () => {
-                const on = t.prefs.restTimer === false;
-                trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { restTimer: on }); });
-                if (!on) setRest(null);
-                showToast && showToast(on ? 'Rest timer on.' : 'Rest timer off.');
-              },
-            },
-            past
-              ? { label: 'Save and close', sub: doneSets + (doneSets === 1 ? ' set' : ' sets') + ' on this session', onClick: () => setConfirmEnd(true) }
-              : { label: 'Finish the session', sub: doneSets ? doneSets + (doneSets === 1 ? ' set' : ' sets') + ' saved' : 'Nothing ticked, so nothing saved', onClick: () => setConfirmEnd(true) },
-            // Now literally true: the session stays open and the Train tab carries it back.
-            { label: past ? 'Close' : 'Step out for now', sub: 'Everything ticked is already saved. The session stays open on the Train tab.', onClick: onExit },
-          ]} />
-      )}
-
       {/* The notes field, off the header rather than a card sitting under every set on the way past.
           Same field, same prompt, one more tap than before and mid-set zero times. */}
       {notesOpen && (
@@ -2183,8 +1511,14 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
         </ActionSheet>
       )}
 
-      {pr && <PRFlash pr={pr} db={db} units={units} onClose={() => setPr(null)} />}
-      {signOff && <SessionSignOff db={db} facts={signOff} units={units} onDone={onFinish} />}
+      {shortOpen && <ShortSheet lines={leftLines()} custom={t.custom} nameOf={k => titleOf(items.filter(x => x._k === k)[0] || items[0])} onApply={applyFit} onClose={() => setShortOpen(false)} />}
+      {noteOpen && (
+        <ActionSheet kicker="Note" title={(Training.byId(noteOpen, t.custom) || {}).name} onClose={() => setNoteOpen(null)}
+          actions={[{ label: 'Done', onClick: () => setNoteOpen(null) }]}>
+          <textarea value={exNotes[noteOpen] || ''} onChange={e => setExNote(noteOpen, e.target.value)} rows={3} autoFocus aria-label="Note for this lift"
+            placeholder="How it felt, what to change next time" className="w-full px-3 py-3 text-[15px]" style={{ border: '2px solid var(--border)', background: 'var(--surface2)', color: 'var(--text)' }} />
+        </ActionSheet>
+      )}
       {help && <TrainHelp topic={help} db={db} onClose={() => setHelp(null)}
         onHideForGood={() => { trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { hideHelp: true }); }); setHelp(null); }} />}
       {unitsFor != null && items[unitsFor] && (
@@ -2262,12 +1596,6 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
             ]} />
         );
       })()}
-      {confirmEnd && (
-        <ConfirmDialog title={past ? 'Save these changes?' : 'Finish this session?'}
-          body={doneSets ? doneSets + ' sets counted. Anything you did not tick stays on the session, unticked, so you can come back and tick it.' : 'You have not ticked any sets, so nothing will be saved.'}
-          confirmLabel={past ? 'Save' : 'Finish'} confirmKind="primary"
-          onConfirm={finish} onClose={() => setConfirmEnd(false)} />
-      )}
     </div>
   );
 }
@@ -2307,7 +1635,7 @@ const PATTERN_ANIM = {
    still. That distinction is the whole point: a sprite bouncing away on its own mid-set is
    decoration and would be the first thing anyone asked us to turn off. This is company. Honours
    prefers-reduced-motion by not playing the one-shot, and an unhatched egg does not pretend to lift. */
-function SessionBuddy({ db, pattern, trigger }) {
+function SessionBuddy({ db, pattern, trigger, big }) {
   const [rep, setRep] = useState(0);
   useEffect(() => { if (trigger > 0) setRep(trigger); }, [trigger]);
   const buddy = (db && db.buddy) || {};
@@ -2322,9 +1650,9 @@ function SessionBuddy({ db, pattern, trigger }) {
   const anim = playing ? move : 'idle';
   return (
     <span className="shrink-0 flex items-center justify-center overflow-hidden" aria-hidden="true"
-      style={{ width: 30, height: 30, lineHeight: 0, background: 'var(--cardhead-bg)', border: '2px solid var(--border)' }}>
+      style={big ? { width: 48, height: 48, lineHeight: 0 } : { width: 30, height: 30, lineHeight: 0, background: 'var(--cardhead-bg)', border: '2px solid var(--border)' }}>
       <SpriteSheet key={anim + ':' + rep} palette={palette} species={species} group="base" anim={anim}
-        px={1.1} fps={playing ? 9 : BUDDY_IDLE_FPS} loop={!playing}
+        px={big ? 2 : 1.1} fps={playing ? 9 : BUDDY_IDLE_FPS} loop={!playing}
         onEnd={playing ? () => setRep(0) : undefined} />
     </span>
   );
@@ -2859,6 +2187,7 @@ const STATION_BRANDS = ['Hammer Strength', 'Life Fitness', 'Technogym', 'Cybex',
 function StationSheet({ db, update, block, line, gym, onPick, onClose }) {
   const t = tdb(db);
   const [adding, setAdding] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const [searching, setSearching] = useState(false);
   const plan = Training.byId(Training.planMovement(line), t.custom);
   const planId = plan ? plan.id : line.exerciseId;
@@ -2897,6 +2226,7 @@ function StationSheet({ db, update, block, line, gym, onPick, onClose }) {
         </Section>
       )}
       <Section title="Add the one in front of you" className="!mb-0">
+        <Row icon={<Icon.cam width="24" />} title={'Photograph it' + tasteSuffix('machine_scan')} sub="Its maker and lift, named for you" onClick={() => setScanning(true)} />
         <Row title="New machine" sub="Its brand, and how its weight reads, so the numbers are honest" onClick={() => setAdding(true)} />
         {library.length > 0 && library.slice(0, 4).map(ex => (
           <Row key={ex.id} title={ex.name} sub={mark(ex.id) || 'A standard version'} onClick={() => onPick(ex.id)} />
@@ -2906,14 +2236,16 @@ function StationSheet({ db, update, block, line, gym, onPick, onClose }) {
       <button type="button" onClick={() => onPick(null)} className="w-full text-[13px] text-center" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>
         No particular machine: {plan ? plan.name.toLowerCase() : 'as written'}
       </button>
-      {adding && <CustomExercise db={db} update={update} basedOn={planId} brandChips onDone={(id) => { setAdding(false); onPick(id); }} onClose={() => setAdding(false)} />}
+      {scanning && <MachineScan db={db} update={update} gym={gym} planId={planId} onDone={(id) => { setScanning(false); onPick(id); }} onClose={() => setScanning(false)} />}
+      {adding && <CustomExercise db={db} update={update} basedOn={planId} brandChips noScan onDone={(id) => { setAdding(false); onPick(id); }} onClose={() => setAdding(false)} />}
       {searching && <ExercisePicker db={db} update={update} title={'Your ' + title} basedOn={planId} z={87}
         onPick={(id) => { setSearching(false); onPick(id); }} onClose={() => setSearching(false)} />}
     </Sheet>
   );
 }
 
-function CustomExercise({ db, update, initialName, basedOn, onDone, onClose, brandChips }) {
+function CustomExercise({ db, update, initialName, basedOn, onDone, onClose, brandChips, noScan }) {
+  const [scanning, setScanning] = useState(false);
   const t0 = tdb(db);
   const gym = currentGym(db);
   // What it is LIKE. A variation arrives with this answered; a brand-new movement can answer it now,
@@ -2955,10 +2287,12 @@ function CustomExercise({ db, update, initialName, basedOn, onDone, onClose, bra
   // A variation opens with its parent's name so you can add to it rather than retype it, which means
   // the one thing that must not happen is saving it unchanged and quietly minting a second exercise
   // with the same name as the first.
+  // Every machine is saved in the one style (maker, then the lift), whatever way round it was typed.
+  const styled = Training.styleName(name, brand);
   const unchanged = !!parent && norm2(name) === norm2(parent.name);
   function save(skipTwin) {
     if (!name.trim() || !primary.length || unchanged) return;
-    const cand = { name: name.trim(), variantOf: likeId || null, brand: brand.trim() || null };
+    const cand = { name: styled, variantOf: likeId || null, brand: brand.trim() || null };
     if (!skipTwin) {
       const dup = Training.findDuplicate(cand, t0.custom);
       if (dup) { setTwin(dup); return; }
@@ -2966,7 +2300,7 @@ function CustomExercise({ db, update, initialName, basedOn, onDone, onClose, bra
     const id = 'cu_' + trainUid();
     trainUpdate(update, (tr) => {
       const made = {
-        id: id, name: name.trim(), equipment: equipment,
+        id: id, name: styled, equipment: equipment,
         // A variation keeps its parent's movement pattern and resistance profile too. Those decide
         // warm-up ramps and which gaps it can fill, and a wide-grip row is still a horizontal pull.
         // One with no parent is worked out from what it trains, rather than assumed to be isolation.
@@ -2989,7 +2323,10 @@ function CustomExercise({ db, update, initialName, basedOn, onDone, onClose, bra
           Based on {parent.name}, so it already knows what it trains. Change anything that is not true of yours.
         </div>
       )}
-      <Field label="Name"><TextInput value={name} onChange={e => typeName(e.target.value)} placeholder="What do you call it?" /></Field>
+      {!noScan && <Row icon={<Icon.cam width="24" />} title={'Photograph it instead' + tasteSuffix('machine_scan')} sub="Reads the maker and the lift, and names it for you" onClick={() => setScanning(true)} />}
+      <Field label="Name"><TextInput value={name} onChange={e => typeName(e.target.value)} placeholder="What do you call it?" />
+        {name.trim() && !unchanged && styled !== name.trim() && <p className="text-[13px] mt-1" style={{ color: 'var(--muted)' }}>Saved as <b style={{ color: 'var(--text2)' }}>{styled}</b></p>}
+      </Field>
       <Field label="Brand" hint="If the machine has a maker, so the same one is not saved twice.">
         <TextInput value={brand} onChange={e => { setBrand(e.target.value); setBrandTouched(true); setTwin(null); }} placeholder="Hammer Strength, Hoist, Prime…" />
         {/* Standing in front of it, the maker is on the frame: one tap rather than typing it. */}
@@ -3053,6 +2390,7 @@ function CustomExercise({ db, update, initialName, basedOn, onDone, onClose, bra
           {unchanged ? 'Name it' : 'Save'}
         </Btn>
       </div>
+      {scanning && <MachineScan db={db} update={update} gym={gym} planId={basedOn || null} z={96} onDone={onDone} onClose={() => setScanning(false)} />}
       {likePicker && <ExercisePicker db={db} update={update} z={96} title="What is it most like?" onPick={chooseLike} onClose={() => setLikePicker(false)} />}
       {unitsOpen && (
         <MachineUnitsSheet z={96} name={name.trim() || 'This machine'} spec={loadSpec} where={null} guess={null}

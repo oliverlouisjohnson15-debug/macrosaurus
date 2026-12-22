@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { app, mount, accountWith } = require('./helpers/app.js');
+const S = require('./helpers/session.js');
 
 const A = app();
 const T = A.Training;
@@ -51,22 +52,29 @@ function upperDay(prefs) {
 test('the optional set is shown, and a movement is finished without it', () => {
   const { ui } = upperDay();
   try {
-    assert.ok(ui.has('2-3 x'), 'a closed 2-3 line reads as one: ' + ui.text.slice(0, 600));
-    const head = Array.from(ui.host.querySelectorAll('button')).find(b => /overhead machine triceps extension|machine overhead triceps extension/i.test(b.textContent) && /2-3 x/.test(b.textContent));
-    ui.clickEl(head);
-    assert.ok(ui.has('Optional: tick it if you have another set in you'), 'the optional row says what it is');
+    S.press(ui, 'Every lift in this session');
+    assert.ok(ui.has('2-3 ×') || ui.has('2–3 ×'), 'a 2-3 line reads as one in the list: ' + ui.text.slice(-700));
+    ui.click('Overhead Machine Triceps Extension');
+    if (ui.has('No particular one')) ui.click('No particular one');
+    assert.ok(S.slots(ui).some(b => /Optional/.test(b.textContent)), 'the optional set says what it is');
     assert.ok(ui.has('Set 1 of 2'), 'and is not counted as one of the sets to do');
-    ui.clickEl(ui.host.querySelector('[aria-label="Mark set 1 done"]'));
-    ui.clickEl(ui.host.querySelector('[aria-label="Mark set 2 done"]'));
-    assert.ok(ui.has('1 of 8 done'), 'two sets in and the movement is done: ' + ui.text.slice(0, 200));
+    S.log(ui, 10); S.log(ui, 10);
+    assert.ok(ui.has('Optional set 3') && ui.has('One more is optional'), 'offered once the two are in: ' + ui.text.slice(0, 400));
+    assert.ok(S.lifts(ui).some(b => /2 of 2 sets done/.test(S.aria(b))), 'and the movement already counts as done');
+    ui.click('Skip it');
+    assert.ok(!/overhead machine triceps/i.test(S.liftName(ui)), 'one tap moves on without it');
   } finally { ui.unmount(); }
 });
 
 test('your rest time replaces the plan\'s on every set', () => {
-  const plan = upperDay();
-  try { assert.ok(plan.ui.has('3m2 sets'), 'the plan\'s three minutes by default: ' + plan.ui.text.slice(0, 500)); }
-  finally { plan.ui.unmount(); }
-  const own = upperDay({ restSec: 150 });
-  try { assert.ok(own.ui.has('2m302 sets'), 'and yours when set: ' + own.ui.text.slice(0, 500)); }
-  finally { own.ui.unmount(); }
+  const rest = (prefs) => {
+    const u = upperDay(prefs);
+    try {
+      S.goLift(u.ui, S.lifts(u.ui).map(b => S.aria(b).split(',')[0]).find(n => /overhead machine triceps/i.test(n)));
+      S.log(u.ui, 10);
+      return u.live().training.restRun.seconds;
+    } finally { u.ui.unmount(); }
+  };
+  assert.equal(rest(), 180, 'the plan\'s three minutes by default');
+  assert.equal(rest({ restSec: 150 }), 150, 'and yours when set');
 });

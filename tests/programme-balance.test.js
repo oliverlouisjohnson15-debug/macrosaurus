@@ -12,9 +12,12 @@ const T = require('../app/training.js');
 const hash = (key) => crypto.createHash('sha256').update(JSON.stringify(T.PROGRAMMES.find(p => p.key === key).template)).digest('hex').slice(0, 16);
 
 test('the author programmes are exactly as they were written', () => {
-  assert.strictEqual(hash('mac4'), '1142a250e4d19b81');
-  assert.strictEqual(hash('mac5'), 'a87e4fa36fd2e9be');
-  assert.strictEqual(hash('bb5'), '42a3a13274d24c6d');
+  // Re-pinned in design 50. No line, set, rep, rest or note moved: the library had sixteen lifts in it
+  // twice, and these point at the one kept (Training.SAME_LIFT), so a swap list no longer offers the
+  // lift it is swapping from.
+  assert.strictEqual(hash('mac4'), 'e6d08fbd92db5932');
+  assert.strictEqual(hash('mac5'), '1ffc3930ef36f645');
+  assert.strictEqual(hash('bb5'), '796a552b6c91cdd9');
 });
 
 // Hard sets per muscle in the first week of a block built from a programme.

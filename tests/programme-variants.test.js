@@ -110,7 +110,7 @@ test('the gallery shows the family as one card that names its versions', () => {
   try {
     assert.ok(ui.has('Alberto Nuñez Upper/Lower') && ui.has('by Alberto Nuñez'), ui.text.slice(0, 400));
     assert.ok(ui.has('4 versions: arms, chest, quads, glutes'));
-    assert.ok(ui.has('48-53 sets/wk'), 'the range across versions');
+    assert.ok(ui.has('48–53 sets'), 'the range across versions');
     assert.ok(!ui.has('Universe Quads'), 'not four near-identical cards');
     ui.click('4 days');
     assert.ok(ui.has('Alberto Nuñez Upper/Lower'), 'the days filter finds it');
