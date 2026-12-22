@@ -1,5 +1,9 @@
 # Exact numbers in steps, not sliders
 
+> **Reverted (22 Dec 2026).** Built, shipped in #203 and looked at, and the owner said the sliders
+> are much better. All seven are sliders again. `Stepper`, `stepNum` and `Field group` stay as
+> shared pieces (Weekly shape's `ShapeStepper` uses `Stepper`). Don't re-propose this.
+
 Written against: b291983
 
 ## Evidence chain

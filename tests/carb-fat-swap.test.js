@@ -15,9 +15,7 @@ const account = () => S.migrate({
   targets: [{ id: 't1', user_id: 'u', effective_date: today, kcal: 2400, protein_g: 180, carbs_g: 250, fat_g: 70 }],
   profile: { sex: 'male', age: 32, heightCm: 178, weightKg: 84, activityLevel: 'moderate', goalType: 'cut' },
 });
-// A stepper since 49-cohesion (note 03): 50 kcal a press.
-const slider = r => r.doc.body.querySelector('[role="group"][aria-label^="Shift the day"]');
-const toFat = r => r.doc.body.querySelector('button[aria-label="50 kcal more to fat"]');
+const slider = r => r.doc.body.querySelector('input[type="range"][aria-label^="Shift the day"]');
 
 test('Food log: the swap opens for the day on screen and changes only that day', () => {
   const db = account();
@@ -26,15 +24,14 @@ test('Food log: the swap opens for the day on screen and changes only that day',
     r.clickEl(r.host.querySelector('button[aria-label="Next day"]'));
     const before = A.effectiveTarget(db, tomorrow).eff;
     r.tap(r.findEl('Swap carbs and fat'));
-    assert.ok(slider(r), 'the stepper should be open');
-    // One press: this harness's update() doesn't re-render, so a second press would start from 0 again.
-    r.clickEl(toFat(r));
+    assert.ok(slider(r), 'the slider should be open');
+    r.type(slider(r), 180);
     assert.deepEqual(Object.keys(db.day_overrides), [tomorrow]);
-    assert.equal(db.day_overrides[tomorrow].shiftKcal, 50);
+    assert.equal(db.day_overrides[tomorrow].shiftKcal, 180);
     const after = A.effectiveTarget(db, tomorrow).eff;
     assert.equal(after.kcal, before.kcal);
     assert.equal(after.protein_g, before.protein_g);
-    assert.equal(after.fat_g, before.fat_g + Math.round(50 / 9));
+    assert.equal(after.fat_g, before.fat_g + 20);
     assert.ok(after.carbs_g < before.carbs_g);
   } finally { r.unmount(); }
 });

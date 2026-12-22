@@ -203,7 +203,8 @@ detail or forecast as one row that opens it → secondary features as one row ea
 | The person is choosing… | Use |
 |---|---|
 | 2–5 named options | `Seg`, each option showing the number it would give |
-| An exact number in fixed steps | `Stepper` (− value +, ends grey out at the limits; `ShapeStepper` is the row form). Never a slider. In a `Field`, pass `group` so a tap on the words doesn't press − |
+| A few exact steps, each one priced (Weekly shape) | `ShapeStepper` (− value +, ends grey out at the limits). In a `Field`, pass `group` so a tap on the words doesn't press − |
+| A value along a range (pace, protein g/kg, carb/fat split, cycle length) | Slider, with the value in the label. The owner preferred sliders here over steppers (design-plans/49 note 03) |
 | On or off | `RowToggle` |
 | A starting point | `Row` with an icon of its result and a tick |
 | One item of a set (a day, a set, a meal) | Tap it in the hero; its editor opens in place, under it |
