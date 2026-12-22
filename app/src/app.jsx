@@ -16938,8 +16938,8 @@ function LogSheet({ db, update, meals, target, onAdd, onAddMeal, onAddItems, onC
           {aiTab === 'menu' && <MenuTab db={db} day={day} mealName={meal.name} planned={planned} onPick={i => onAdd(mealId, i)} onAddItems={(its, replaceIds) => onAddItems(mealId, its, replaceIds)} onScan={() => setAiTab('describe')} onSettle={onSettle} />}
         </>}
         {mode === 'label' && <PhotoTab db={db} autoLabel={labelNow} onExit={() => setMode('food')} onPick={i => onAdd(mealId, i)} onAddItems={its => onAddItems(mealId, its)} onAskAI={() => setMode('describe')} day={day} />}
-        {mode === 'snap' && <PhotoTab db={db} autoSnap onExit={onClose} onSearch={() => setMode('food')} aiLeft={isPremium ? null : Math.max(0, FREE_AI_MONTHLY - (aiCalls || 0)) + (window.MBONUSAI || 0)} tip={tip} onPick={i => onAdd(mealId, i)} onAddItems={its => onAddItems(mealId, its)} onAskAI={() => setMode('describe')} day={day} />}
-        {mode === 'scan' && <PhotoTab db={db} autoScan={scanNow} onPick={i => onAdd(mealId, i)} onAddItems={its => onAddItems(mealId, its)} onAskAI={() => setMode('describe')} day={day} />}
+        {mode === 'snap' && <PhotoTab db={db} autoSnap onExit={onClose} onSearch={() => setMode('food')} tip={tip} onPick={i => onAdd(mealId, i)} onAddItems={its => onAddItems(mealId, its)} onAskAI={() => setMode('describe')} day={day} />}
+        {mode === 'scan' && <PhotoTab db={db} onSearch={() => setMode('food')} autoScan={scanNow} onPick={i => onAdd(mealId, i)} onAddItems={its => onAddItems(mealId, its)} onAskAI={() => setMode('describe')} day={day} />}
         {mode === 'drink' && <>
           <div className="mb-3"><Seg value={drinkTab} onChange={setDrinkTab} options={[{ v: 'recent', l: 'Your drinks' }, { v: 'manual', l: 'New drink' }, { v: 'photo', l: 'Scan' }]} /></div>
           {drinkTab === 'recent' && <RecentTab db={db} update={update} isAlc mealName={meal.name} onPick={i => onAdd(mealId, i)} day={day} />}
@@ -17560,7 +17560,7 @@ function DescribeTab({ db, onPick, onAddItems, onScan, onBack, initialFiles, ini
     setBusy(false);
   }
   if (result) return (<div className="fade-in"><AiConfirm key={ver} est={result} photos={imgs} db={db} busy={busy} refineCount={refineCount} answered={answered} onRefine={refine} onAdd={onPick} onAddItems={onAddItems} onCancel={() => setResult(null)} dayRest={day && day.rest} dayTarget={day && day.target} />{err && <div className="text-[12px] text-[#F5C542] mt-3">{err}</div>}</div>);
-  if (cam) return <MealCamera onFiles={fs => { addImgs(fs); setCam(false); }} onClose={() => setCam(false)} />;
+  if (cam) return <MealCamera buddy={db.buddy} onFiles={fs => { addImgs(fs); setCam(false); }} onClose={() => setCam(false)} />;
   if (busy) return <DinoLoader label="Working out your meal" buddy={db.buddy} buddyName={db.buddy && db.buddy.name} />;
   return (<div>
     {onBack && <button onClick={onBack} className="hit text-[13px] text-[var(--muted)] mb-2 flex items-center"><Icon.arrow_left width="16" /> Back</button>}
@@ -18244,9 +18244,9 @@ function PhotoUpdateSheet({ db, entry, onSave, onClose, autoCam }) {
     } catch (e) { setErr(aiErrorText(e, 'The re-estimate didn’t come back. Try again.')); }
     setBusy(false);
   }
-  if (cam) return <MealCamera onFiles={fs => { addImgs(fs); setCam(false); }} onClose={() => setCam(false)}
-    title={fromMenu ? 'Photograph it as it arrived' : 'Photograph what you actually had'} subtitle="It replaces the estimate already in your diary"
-    frameHint={fromMenu ? 'Get the whole plate and your knife and fork in. For a bowl, add a second shot from the side.' : 'Fit the whole plate in the frame, then tap to capture.'} />;
+  if (cam) return <MealCamera buddy={db.buddy} onFiles={fs => { addImgs(fs); setCam(false); }} onClose={() => setCam(false)} title="Update from a photo"
+    line={fromMenu ? 'It\u2019s here! Fit the whole plate in, with your knife and fork.' : 'Show me what you had. Fit the whole plate in.'}
+    foot={freeSettle && window.MISPREMIUM !== true ? 'This one doesn\u2019t use an AI log.' : undefined} />;
   return (
     <Sheet title="Update with a photo" onClose={onClose} wide z={60}>
       <div>
@@ -18312,76 +18312,6 @@ async function ensureBarcodeDetector() {
   const mod = await importESM(BARCODE_POLYFILL_ESM);
   if (!window.BarcodeDetector && mod && mod.BarcodeDetectorPolyfill) window.BarcodeDetector = mod.BarcodeDetectorPolyfill;
 }
-function LiveScanner({ onFound, onClose }) {
-  useBackClose(onClose); // back dismisses the camera, not the whole sheet
-  const [err, setErr] = useState(''); const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
-  const videoRef = useRef(null);
-  const stoppedRef = useRef(false); const streamRef = useRef(null); const detectorRef = useRef(null); const timerRef = useRef(null);
-  useEffect(() => {
-    stoppedRef.current = false;
-    (async () => {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setErr('This browser cannot open the camera. Scan the label with a photo, or search for the food instead.'); return;
-      }
-      try {
-        await ensureBarcodeDetector();
-        if (stoppedRef.current) return;
-        if (!window.BarcodeDetector) throw new Error('no barcode detector');
-        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-        streamRef.current = stream;
-        if (stoppedRef.current) { stream.getTracks().forEach(t => t.stop()); return; }
-        videoRef.current.srcObject = stream; await videoRef.current.play();
-        detectorRef.current = new window.BarcodeDetector({ formats: BARCODE_FORMATS });
-        let inFlight = false;
-        const tick = async () => {
-          if (stoppedRef.current) return;
-          const v = videoRef.current;
-          if (!inFlight && v && v.readyState >= 2 && v.videoWidth) {
-            inFlight = true;
-            try { const codes = await detectorRef.current.detect(v); if (codes && codes.length && !stoppedRef.current) { stoppedRef.current = true; onFound(codes[0].rawValue); return; } } catch (e) {}
-            inFlight = false;
-          }
-          timerRef.current = setTimeout(tick, 180);
-        };
-        tick();
-      } catch (e) {
-        setErr('Could not start the camera. Allow camera access, or scan the label with a photo, or search instead.');
-      }
-    })();
-    return () => {
-      stoppedRef.current = true;
-      if (timerRef.current) clearTimeout(timerRef.current);
-      const st = streamRef.current; if (st) { try { st.getTracks().forEach(t => t.stop()); } catch (e) {} }
-    };
-  }, []);
-  // Manual trigger: decode the current frame on demand, for when the continuous loop has not caught it.
-  async function captureAndDecode() {
-    if (busy || stoppedRef.current || !detectorRef.current) return;
-    const v = videoRef.current; if (!v || !v.videoWidth) { setMsg('Camera is still starting, give it a second.'); return; }
-    setBusy(true); setMsg('Reading the barcode…');
-    try {
-      const codes = await detectorRef.current.detect(v);
-      if (codes && codes.length && !stoppedRef.current) { stoppedRef.current = true; onFound(codes[0].rawValue); return; }
-      setMsg('Did not catch it. Fill the box with the barcode, hold steady, and tap again.');
-    } catch (e) { setMsg('Did not catch it. Get a bit closer and tap again.'); }
-    setBusy(false);
-  }
-  return (
-    <div className="fixed inset-0 z-[70] bg-black flex flex-col">
-      <div className="flex justify-between items-center px-4 pb-3 text-[#ffffff]" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 0.9rem)' }}><span className="font-semibold">Scan barcode</span><button onClick={onClose} aria-label="Close" className="w-9 h-9 flex items-center justify-center text-2xl leading-none" style={{ background: 'rgba(255,255,255,0.18)' }}><Icon.close width="16" /></button></div>
-      <div className="flex-1 relative flex items-center justify-center overflow-hidden">
-        <video ref={videoRef} playsInline muted className="w-full h-full object-contain" />
-        {!err && <div className="absolute" style={{ width: '78%', maxWidth: '340px', height: '150px', border: '3px solid rgba(255,255,255,0.75)' }} />}
-        {err && <div className="absolute inset-x-6 text-center text-[#F5C542] text-sm">{err}</div>}
-      </div>
-      <div className="px-4 pt-3 flex flex-col items-center gap-2" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 1rem)' }}>
-        {!err && <button onClick={captureAndDecode} disabled={busy} className="w-16 h-16 bg-white active:scale-95 disabled:opacity-50" style={{ boxShadow: '0 0 0 4px rgba(255,255,255,0.35)' }} aria-label="Scan now" />}
-        <div className="text-white/70 text-[12px] text-center leading-snug">{err ? '' : (msg || "Line up the barcode. It scans on its own, or tap the button to grab it.")}</div>
-        <button onClick={onClose} className="text-white/90 text-[13px] mt-1 px-4 py-2 " style={{ background: 'rgba(255,255,255,0.14)' }}>Cancel</button>
-      </div>
-    </div>
-  );
-}
 // Downscaled mean-absolute-Laplacian of a captured frame: higher = sharper. Lets us catch a blurry
 // (out-of-focus / motion) shot BEFORE spending an AI call and prompt a retake. Device-relative, so
 // used only as a soft warning below a conservative floor, never a hard block. Errors -> treat as sharp.
@@ -18398,7 +18328,7 @@ function frameSharpness(canvas) {
   } catch (_) { return 999; }
 }
 const BLUR_FLOOR = 3.2; // below this a frame reads as soft (conservative, to avoid false alarms in dim light)
-// Shared rear-camera setup for the still-capture cameras (label + meal + fridge). Asks for continuous
+// The rear camera behind every camera screen (camera.jsx). Asks for continuous
 // autofocus so macro shots of labels actually focus, and surfaces a torch toggle where the device
 // supports it (the fix for poor lighting). Returns state + a torch toggle; the component owns capture.
 function useCaptureCamera(videoRef) {
@@ -18425,89 +18355,6 @@ function useCaptureCamera(videoRef) {
   }, []);
   const toggleTorch = async () => { const t = trackRef.current; if (!t) return; const on = !torch; try { await t.applyConstraints({ advanced: [{ torch: on }] }); setTorch(on); } catch (_) {} };
   return { err, ready, hasTorch, torch, toggleTorch };
-}
-// A round torch (flash) button for the capture cameras, shown only where the device exposes it.
-function TorchButton({ hasTorch, torch, toggleTorch }) {
-  if (!hasTorch) return null;
-  return <button onClick={toggleTorch} aria-label={torch ? 'Turn flash off' : 'Turn flash on'} aria-pressed={torch} className="w-9 h-9 flex items-center justify-center text-lg leading-none" style={{ background: torch ? '#fff' : 'rgba(255,255,255,0.18)', color: torch ? '#111' : '#fff' }}><PixelGlyph kind={torch ? 'flashlight' : 'bolt'} size={16} /></button>;
-}
-// Soft "looks blurry" prompt shown after a capture whose sharpness is below the floor. Never blocks -
-// the user can always use the shot anyway; it just saves a wasted AI call on an unreadable photo.
-function BlurPrompt({ what, onRetake, onUse }) {
-  return (<div className="absolute inset-0 z-10 bg-black/80 flex flex-col items-center justify-center px-8 text-center">
-    <div className="text-[#ffffff] font-semibold text-[15px] mb-1">That photo looks blurry</div>
-    <div className="text-white/70 text-[13px] leading-snug mb-5">A sharp, well-lit shot reads the {what} far more accurately. Hold steady (or turn on the flash) and try again.</div>
-    <button onClick={onRetake} className="w-full max-w-xs pixel-btn py-3 text-[13px] font-bold mb-2" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}>Retake</button>
-    <button onClick={onUse} className="hit text-white/80 text-[13px] underline">Use this photo anyway</button>
-  </div>);
-}
-// Live in-app camera capture for nutrition labels, mirrors the barcode scanner, but grabs a still
-// frame on tap and hands it to the AI. Falls back to an upload for desktop / no-camera.
-function LabelScanner({ onCapture, onClose }) {
-  useBackClose(onClose); // back dismisses the camera, not the whole sheet
-  const videoRef = useRef(null);
-  const { err, ready, hasTorch, torch, toggleTorch } = useCaptureCamera(videoRef);
-  const [capturing, setCapturing] = useState(false);
-  const [blur, setBlur] = useState(null); // a soft-focus capture awaiting retake / use-anyway
-  function grab() {
-    const v = videoRef.current; if (!v || !v.videoWidth) return;
-    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
-    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-    const sharp = frameSharpness(c);
-    c.toBlob(b => { if (!b) return; const file = new File([b], 'label.jpg', { type: 'image/jpeg' }); if (sharp < BLUR_FLOOR) setBlur({ file }); else onCapture(file); }, 'image/jpeg', 0.9);
-  }
-  const shoot = () => { setCapturing(true); setTimeout(() => { setCapturing(false); grab(); }, 350); }; // let autofocus settle
-  return (
-    <div className="fixed inset-0 z-[70] bg-black flex flex-col">
-      <div className="flex justify-between items-center px-4 pb-3 text-[#ffffff]" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 0.9rem)' }}><div><div className="font-semibold leading-tight">Scan nutrition label</div><div className="text-[11px] text-white/60">We'll read the exact numbers off the pack</div></div><div className="flex items-center gap-2"><TorchButton hasTorch={hasTorch} torch={torch} toggleTorch={toggleTorch} /><button onClick={onClose} aria-label="Close" className="w-9 h-9 flex items-center justify-center text-2xl leading-none" style={{ background: 'rgba(255,255,255,0.18)' }}><Icon.close width="16" /></button></div></div>
-      <div className="flex-1 relative flex items-center justify-center overflow-hidden">
-        <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
-        {ready && !err && <div className="absolute inset-x-8 h-56 border-2 border-white/70 " />}
-        {err && <div className="absolute inset-x-8 text-center text-white/90 text-sm">Camera unavailable here, upload a photo of the label instead.</div>}
-        {blur && <BlurPrompt what="label" onRetake={() => setBlur(null)} onUse={() => { const f = blur.file; setBlur(null); onCapture(f); }} />}
-      </div>
-      <div className="p-5 flex flex-col items-center gap-3">
-        {!err && <button onClick={shoot} disabled={!ready || capturing} className="w-16 h-16 bg-white active:scale-95 disabled:opacity-40" style={{ boxShadow: '0 0 0 4px rgba(255,255,255,0.35)' }} aria-label="Capture" />}
-        {!err && <div className="text-white/60 text-[12px]">{capturing ? 'Focusing…' : 'Line up the nutrition label, then tap to capture. It reads the exact figures.'}</div>}
-        <label className="text-white/80 text-[13px] underline cursor-pointer">Upload a photo instead<input type="file" accept="image/*" className="hidden" onChange={e => { if (e.target.files[0]) onCapture(e.target.files[0]); }} /></label>
-        <button onClick={onClose} className="text-white/90 text-[13px] mt-1 px-4 py-2 " style={{ background: 'rgba(255,255,255,0.14)' }}>Cancel</button>
-      </div>
-    </div>
-  );
-}
-// Custom in-app camera for the Estimate tab: a live viewfinder to snap a plated meal, with an
-// on-screen "upload instead" option, matching the nutrition-label scanner. Returns File(s) via onFiles.
-function MealCamera({ onFiles, onClose, title = 'Photograph your meal', subtitle = "Great for a plate a barcode can't capture", frameHint = 'Fit your whole meal in the frame, then tap to capture.', unavailable = 'Camera unavailable here, upload a photo of your meal instead.', fileName = 'meal.jpg' }) {
-  useBackClose(onClose); // back dismisses the camera, not the whole sheet
-  const videoRef = useRef(null);
-  const { err, ready, hasTorch, torch, toggleTorch } = useCaptureCamera(videoRef);
-  const [capturing, setCapturing] = useState(false);
-  const [blur, setBlur] = useState(null);
-  function grab() {
-    const v = videoRef.current; if (!v || !v.videoWidth) return;
-    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
-    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-    const sharp = frameSharpness(c);
-    c.toBlob(b => { if (!b) return; const file = new File([b], fileName, { type: 'image/jpeg' }); if (sharp < BLUR_FLOOR) setBlur({ file }); else onFiles([file]); }, 'image/jpeg', 0.9);
-  }
-  const shoot = () => { setCapturing(true); setTimeout(() => { setCapturing(false); grab(); }, 350); }; // let autofocus settle
-  return (
-    <div className="fixed inset-0 z-[70] bg-black flex flex-col">
-      <div className="flex justify-between items-center px-4 pb-3 text-[#ffffff]" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 0.9rem)' }}><div><div className="font-semibold leading-tight">{title}</div><div className="text-[11px] text-white/60">{subtitle}</div></div><div className="flex items-center gap-2"><TorchButton hasTorch={hasTorch} torch={torch} toggleTorch={toggleTorch} /><button onClick={onClose} aria-label="Close" className="w-9 h-9 flex items-center justify-center text-2xl leading-none" style={{ background: 'rgba(255,255,255,0.18)' }}><Icon.close width="16" /></button></div></div>
-      <div className="flex-1 relative flex items-center justify-center overflow-hidden">
-        <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
-        {ready && !err && <div className="absolute " style={{ inset: '1.75rem', border: '2px solid rgba(255,255,255,0.5)' }} />}
-        {err && <div className="absolute inset-x-8 text-center text-white/90 text-sm">{unavailable}</div>}
-        {blur && <BlurPrompt what="photo" onRetake={() => setBlur(null)} onUse={() => { const f = blur.file; setBlur(null); onFiles([f]); }} />}
-      </div>
-      <div className="p-5 flex flex-col items-center gap-3">
-        {!err && <button onClick={shoot} disabled={!ready || capturing} className="w-16 h-16 bg-white active:scale-95 disabled:opacity-40" style={{ boxShadow: '0 0 0 4px rgba(255,255,255,0.35)' }} aria-label="Capture" />}
-        {!err && <div className="text-white/60 text-[12px]">{capturing ? 'Focusing…' : frameHint}</div>}
-        <label className="text-white/80 text-[13px] underline cursor-pointer">Upload a photo instead<input type="file" accept="image/*" multiple className="hidden" onChange={e => { const fs = Array.from(e.target.files || []); if (fs.length) onFiles(fs); }} /></label>
-        <button onClick={onClose} className="text-white/90 text-[13px] mt-1 px-4 py-2 " style={{ background: 'rgba(255,255,255,0.14)' }}>Cancel</button>
-      </div>
-    </div>
-  );
 }
 // Is a label OCR result reliable enough to trust the cheap fast model, or should we escalate to the
 // strong model? We escalate when the AI estimated a macro, when numbers are missing, or when the
@@ -18553,87 +18400,8 @@ function parsedFromLabel(est, srcNote) {
 }
 // Did the smart camera's one call come back as a label rather than a meal?
 function isLabelRead(est) { return !!est && (est.kind === 'label' || (!Array.isArray(est.items) && !!(est.per_100g || est.per_serving))); }
-/* THE SMART CAMERA (design-plans/52), behind the middle button. One viewfinder for everything you can
-   point it at: a barcode reads itself and is free, and the shutter takes the picture for the AI, which
-   works out whether it is looking at food or a nutrition label. The barcode reader is loaded beside
-   the camera and never in front of it: if it cannot load, the shutter still works.
-   `aiLeft` is the free AI logs left, or null when there is no limit. */
-const SNAP_STEADY = 2; // the same code this many reads running, so a can in the background isn't "scanned"
-function snapAllowance(aiLeft) {
-  if (aiLeft == null) return null;
-  if (aiLeft <= 0) return 'No free AI logs left this month. Barcodes are still free.';
-  return 'A photo uses 1 of your ' + aiLeft + ' free AI ' + (aiLeft === 1 ? 'log' : 'logs') + '. Barcodes are free.';
-}
-function SmartCamera({ onBarcode, onPhoto, onSearch, onClose, aiLeft, tip }) {
-  useBackClose(onClose);
-  const videoRef = useRef(null);
-  const { err, ready, hasTorch, torch, toggleTorch } = useCaptureCamera(videoRef);
-  const [capturing, setCapturing] = useState(false);
-  const [blur, setBlur] = useState(null);
-  const busy = useRef(false); busy.current = capturing || !!blur;
-  const found = useRef(onBarcode); found.current = onBarcode;
-  useEffect(() => {
-    if (!ready) return;
-    let dead = false, timer = null, last = '', n = 0;
-    (async () => {
-      let det;
-      try { await ensureBarcodeDetector(); det = new window.BarcodeDetector({ formats: BARCODE_FORMATS }); } catch (_) { return; }
-      const tick = async () => {
-        if (dead) return;
-        const v = videoRef.current;
-        if (!busy.current && v && v.readyState >= 2 && v.videoWidth) {
-          try {
-            const codes = await det.detect(v);
-            if (dead) return;
-            const code = codes && codes.length ? codes[0].rawValue : '';
-            n = code && code === last ? n + 1 : code ? 1 : 0; last = code;
-            if (n >= SNAP_STEADY && !busy.current) { dead = true; found.current(code); return; }
-          } catch (_) { /* a frame it couldn't read: try the next */ }
-        }
-        timer = setTimeout(tick, 180);
-      };
-      tick();
-    })();
-    return () => { dead = true; clearTimeout(timer); };
-  }, [ready]);
-  const none = aiLeft != null && aiLeft <= 0;
-  const upsell = () => { try { window.MPAYWALL && window.MPAYWALL({ type: 'free_limit' }); } catch (_) {} };
-  function grab() {
-    const v = videoRef.current; if (!v || !v.videoWidth) return;
-    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
-    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-    const sharp = frameSharpness(c);
-    c.toBlob(b => { if (!b) return; const file = new File([b], 'snap.jpg', { type: 'image/jpeg' }); if (sharp < BLUR_FLOOR) setBlur({ file }); else onPhoto(file); }, 'image/jpeg', 0.9);
-  }
-  const shoot = () => { if (none) { upsell(); return; } setCapturing(true); setTimeout(() => { setCapturing(false); grab(); }, 350); }; // let autofocus settle
-  const side = 'text-[#ffffff] text-[14px] flex flex-col items-center justify-center gap-1';
-  const sideStyle = { minHeight: 56, fontWeight: 600 };
-  return (
-    <div className="fixed inset-0 z-[70] bg-black flex flex-col" role="dialog" aria-modal="true" aria-label="Camera">
-      <div className="flex justify-between items-center gap-3 px-4 pb-3 text-[#ffffff]" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 0.75rem)' }}>
-        <div className="text-[16px]" style={{ fontWeight: 600 }}>Food, label or barcode</div>
-        <div className="flex items-center gap-2"><TorchButton hasTorch={hasTorch} torch={torch} toggleTorch={toggleTorch} /><button onClick={onClose} aria-label="Close camera" className="w-11 h-11 flex items-center justify-center" style={{ background: 'rgba(255,255,255,0.18)' }}><Icon.close width="16" /></button></div>
-      </div>
-      <div className="flex-1 min-h-0 relative flex items-center justify-center overflow-hidden">
-        <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
-        {err && <div className="absolute inset-x-8 text-center text-[#ffffff] text-[15px] leading-snug" role="alert">{err === 'blocked' ? 'Macrosaurus can\u2019t use the camera. Allow it in your browser settings, or upload a photo.' : 'There\u2019s no camera here. Upload a photo or search instead.'}</div>}
-        {blur && <BlurPrompt what="photo" onRetake={() => setBlur(null)} onUse={() => { const f = blur.file; setBlur(null); onPhoto(f); }} />}
-      </div>
-      <div className="px-4 pt-4 text-center" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 1rem)' }}>
-        <div className="text-[#ffffff] text-[14px] leading-snug" role="status">{capturing ? 'Hold still\u2026' : err ? '' : 'Barcodes scan on their own. Tap for food or a label.'}</div>
-        <div className="grid items-center my-4" style={{ gridTemplateColumns: '1fr 84px 1fr' }}>
-          {none ? <button onClick={upsell} className={side} style={sideStyle}><Icon.plus width="24" height="24" />Go unlimited</button>
-            : <label className={side + ' cursor-pointer'} style={sideStyle}><Icon.cam width="24" height="24" />Upload<input type="file" accept="image/*" className="sr-only" aria-label="Upload a photo" onChange={e => { const f = e.target.files && e.target.files[0]; if (f) onPhoto(f); }} /></label>}
-          <button onClick={shoot} disabled={!!err || !ready || capturing} aria-label={none ? 'Take photo. No free AI logs left' : 'Take photo'} className="w-16 h-16 justify-self-center bg-white active:scale-95 disabled:opacity-40" style={{ boxShadow: '0 0 0 4px rgba(255,255,255,0.35)', opacity: none ? 0.4 : undefined }} />
-          <button onClick={onSearch} className={side} style={sideStyle}><Icon.search width="24" height="24" />Search</button>
-        </div>
-        {snapAllowance(aiLeft) && <div className="text-[13px] leading-snug" style={{ color: 'rgba(255,255,255,0.75)' }}>{snapAllowance(aiLeft)}</div>}
-        {tip && <div className="text-[13px] leading-snug mt-1" style={{ color: '#F0B429' }}>Tip: hold the camera button to say what you ate.</div>}
-      </div>
-    </div>
-  );
-}
-function PhotoTab({ db, onPick, onAddItems, onAskAI, asAlcohol, autoScan, autoLabel, autoSnap, onExit, onSearch, aiLeft, tip, day }) {
+function PhotoTab({ db, onPick, onAddItems, onAskAI, asAlcohol, autoScan, autoLabel, autoSnap, onExit, onSearch, tip, day }) {
+  const run = useRef(0);                      // the read in hand; cancelling moves it on, so a late answer is dropped
   const home = autoSnap ? 'snap' : null;      // where a cancelled read goes back to
   const [meal, setMeal] = useState(null);     // the smart camera's meal: { files, est, err }
   const [busy, setBusy] = useState(''); const [err, setErr] = useState(''); const [parsed, setParsed] = useState(null); const [mode, setMode] = useState(autoSnap ? 'snap' : autoScan ? 'scan' : autoLabel ? 'label' : null); const [notFound, setNotFound] = useState(false); const [rescan, setRescan] = useState(false);
@@ -18643,29 +18411,34 @@ function PhotoTab({ db, onPick, onAddItems, onAskAI, asAlcohol, autoScan, autoLa
   useEffect(() => { if (autoLabel) { setNotFound(false); setMode('label'); } }, [autoLabel]);
   // One photo from the smart camera. Whatever goes wrong, the photo is kept and can be tried again.
   async function onSnapPhoto(file) {
-    setMode(null); setErr(''); setNotFound(false); setBusy('Looking at your photo\u2026');
+    const id = ++run.current;
+    setErr(''); setNotFound(false); setBusy('Let me have a look\u2026');
     try {
       const est = await claudeVision([file], 'Context: food or drink consumed in England. A photo is attached.' + personalFoodHint(db) + '\n\n' + SNAP_LABEL_RULE,
         { model: AI_MODEL, maxTokens: 3000, maxImg: 1568, cacheText: AI_PROMPT });
+      if (id !== run.current) return;
       if (isLabelRead(est)) setParsed(parsedFromLabel(est, 'Read straight from your nutrition label.'));
       else if ((+est.kcal || 0) > 0) { setMeal({ files: [file], est }); setMode('meal'); }
       else { setMeal({ files: [file], err: 'I couldn\u2019t see any food or a label in that. Say what it is, or take another.' }); setMode('meal'); }
-    } catch (e) { setMeal({ files: [file], err: aiErrorText(e, 'The estimate didn\u2019t come back. Try again.') }); setMode('meal'); }
+    } catch (e) { if (id !== run.current) return; setMeal({ files: [file], err: aiErrorText(e, 'The estimate didn\u2019t come back. Try again.') }); setMode('meal'); }
     setBusy('');
   }
-  async function onLabel(file) { if (!file) return; const wasRescan = rescan; setRescan(false); const srcNote = wasRescan ? 'Read from your nutrition label, replacing the database numbers.' : 'Read straight from your nutrition label.'; setBusy('Reading the label…'); setErr('');
+  async function onLabel(file) { if (!file) return; const id = ++run.current; const wasRescan = rescan; setRescan(false); const srcNote = wasRescan ? 'Read from your nutrition label, replacing the database numbers.' : 'Read straight from your nutrition label.'; setBusy('Reading the label…'); setErr('');
     try {
       // Cost-smart OCR at high resolution: read with the cheap fast model first, and only escalate to
       // the strong model when that read looks unreliable (calories not matching macros, values missing,
       // or estimated). Easy labels stay cheap; harder ones automatically get the stronger reader.
       const read = (model, mt) => claudeVision([file], '', { model, maxTokens: mt, maxImg: 1568, cacheText: LABEL_PROMPT });
       let est = await read(AI_MODEL_FAST, 1200);
+      if (id !== run.current) return;
       if (!labelReadReliable(est)) { setBusy('Double-checking the label…'); est = await read(AI_MODEL, 2000); }
+      if (id !== run.current) return;
       setParsed(parsedFromLabel(est, srcNote));
-    } catch (e) { setErr(aiErrorText(e, 'Could not read that label. Try a sharper photo.')); } setBusy(''); }
-  async function lookupBarcode(code) { setMode(null); setBusy('Looking up product…'); setErr(''); setNotFound(false);
+    } catch (e) { if (id !== run.current) return; setErr(aiErrorText(e, 'Could not read that label. Try a sharper photo.')); } setMode(null); setBusy(''); }
+  async function lookupBarcode(code) { const id = ++run.current; setBusy('Got the barcode! Looking it up\u2026'); setErr(''); setNotFound(false);
     try {
       const j = await (await fetch('https://world.openfoodfacts.org/api/v2/product/' + code + '.json')).json();
+      if (id !== run.current) return;
       const pname = j.product ? (j.product.product_name || 'Product') : '';
       // Smart foods: if you've corrected this exact product before (by barcode, or by name), start from
       // your saved figures instead of the database's.
@@ -18674,19 +18447,21 @@ function PhotoTab({ db, onPick, onAddItems, onAskAI, asAlcohol, autoScan, autoLa
       // Community consensus: if two or more people have scanned and corrected this exact barcode, trust
       // their agreed figures over the database (and even when the database has no record of it).
       if (supa) {
-        try { const r = await supa.rpc('get_community_food', { p_barcode: code }); const row = r && r.data && r.data[0]; if (row && row.votes >= 2) { setParsed(parsedFromCommunity(row, code)); setBusy(''); return; } } catch (e) {}
+        try { const r = await supa.rpc('get_community_food', { p_barcode: code }); if (id !== run.current) return; const row = r && r.data && r.data[0]; if (row && row.votes >= 2) { setParsed(parsedFromCommunity(row, code)); setBusy(''); return; } } catch (e) {}
       }
-      if (!j.product) { setNotFound(true); setBusy(''); return; }
+      if (!j.product) { setNotFound(true); setMode(null); setBusy(''); return; }
       const n = j.product.nutriments || {};
       setParsed({ per100: true, source: 'off', branded: true, barcode: code, note: 'From the Open Food Facts database. Check it looks right before logging.', servingG: +j.product.serving_quantity || null, servingLabel: j.product.serving_size || null, fiberUnknown: n.fiber_100g == null, initial: { name: pname, kcal: Math.round(n['energy-kcal_100g'] || 0), protein: n.proteins_100g, carbs: n.carbohydrates_100g, fat: n.fat_100g, fiber: n.fiber_100g } });
-    } catch (e) { setErr('Lookup failed. Please try again.'); }
-    setBusy('');
+    } catch (e) { if (id !== run.current) return; setErr('Lookup failed. Please try again.'); }
+    setMode(null); setBusy('');
   }
+  const cancelRead = () => { run.current++; setBusy(''); };
+  useEffect(() => () => { run.current++; }, []);
   if (parsed) return <ConfirmFood {...parsed} asAlcohol={asAlcohol} onAdd={onPick} onCancel={() => { setParsed(null); setMode(home); }} onRescan={(parsed.source === 'off' || parsed.source === 'community') ? () => { setRescan(true); setParsed(null); setMode('label'); } : undefined} onAskAI={onAskAI} dayRest={day && day.rest} dayTarget={day && day.target} />;
   if (mode === 'meal') return <DescribeTab db={db} onPick={onPick} onAddItems={onAddItems} initialFiles={meal && meal.files} initialEst={meal && meal.est} initialErr={meal && meal.err} onBack={() => { setMeal(null); setMode(home); }} day={day} />;
-  if (mode === 'snap') return <SmartCamera onBarcode={lookupBarcode} onPhoto={onSnapPhoto} onSearch={onSearch} onClose={onExit} aiLeft={aiLeft} tip={tip} />;
-  if (mode === 'scan') return <LiveScanner onFound={lookupBarcode} onClose={() => setMode(null)} />;
-  if (mode === 'label') return <LabelScanner onCapture={f => { setMode(null); onLabel(f); }} onClose={() => (autoLabel && onExit) ? onExit() : setMode(null)} />;
+  if (mode === 'snap') return <SmartCamera buddy={db.buddy} onBarcode={lookupBarcode} onPhoto={onSnapPhoto} onSearch={onSearch} onClose={onExit} tip={tip} reading={busy} onCancelRead={cancelRead} />;
+  if (mode === 'scan') return <LiveScanner buddy={db.buddy} onFound={lookupBarcode} onLabel={() => setMode('label')} onSearch={onSearch} onClose={() => setMode(null)} reading={busy} onCancelRead={cancelRead} />;
+  if (mode === 'label') return <LabelScanner buddy={db.buddy} onCapture={onLabel} reading={busy} onCancelRead={cancelRead} onClose={() => (autoLabel && onExit) ? onExit() : setMode(home)} />;
   if (busy) return <DinoLoader label={busy} />;
   return (<div>
     <div className="text-[12px] text-[var(--muted)] mb-4">The quickest, most accurate way to log packaged food. No barcode, or not found? Scan the label instead.</div>
@@ -22644,7 +22419,7 @@ function Toast({ toast, onClose, lifted }) {
        always readable - including an Undo raised from inside a sheet, which used to be hidden
        behind that sheet and could not be pressed at all - and, being transparent, it costs the
        screen underneath nothing. */
-    <div className="fixed left-0 right-0 z-[97] flex justify-center px-4 pointer-events-none" style={toastPlacement(lifted)}>
+    <div data-lane="toast" className="fixed left-0 right-0 z-[97] flex justify-center px-4 pointer-events-none" style={toastPlacement(lifted)}>
       <div className="pixel-box px-4 py-3 flex items-center gap-3 fade-in" style={{ background: 'var(--surface2)' }}>
         <span className="text-sm">{toast.msg}</span>
         {toast.action2Label && <button onClick={toast.onAction2} className="hit text-sm font-semibold text-[var(--link)] shrink-0 pointer-events-auto">{toast.action2Label}</button>}
@@ -24111,7 +23886,7 @@ function FridgeScan({ db, update, showToast, onBack, onOpenRecipe, isPremium, on
     });
     showToast(added ? ('Added ' + added + ' to your shopping list') : 'Already on your list or in your pantry');
   }
-  if (cam) return <MealCamera onFiles={fs => { addImgs(fs); setCam(false); }} onClose={() => setCam(false)} title="Photograph your fridge" subtitle="Snap a shelf or two of what you've got" frameHint="Fit a shelf in the frame, then tap to capture. Add more after." unavailable="Camera unavailable here, upload a photo of your fridge instead." fileName="fridge.jpg" />;
+  if (cam) return <MealCamera onFiles={fs => { addImgs(fs); setCam(false); }} onClose={() => setCam(false)} buddy={db.buddy} title="Your fridge" line="Open wide! A shelf or two is plenty." fileName="fridge.jpg" />;
   if (busy) return <DinoLoader label={busy} />;
   return (<div className="fade-in">
     {/* Every screen you go into from Cook takes the purple sub-screen bar, as Recipe already did, not
@@ -24938,6 +24713,7 @@ function App() {
   window.MPREMWEEK = week;           // the paywall reads the offer price and countdown from here
   window.MTASTES = tastes;           // features whose free taste is used (see tasteLeft)
   window.MTASTEUSED = (f) => setTastes(t => (t.indexOf(f) >= 0 ? t : t.concat([f])));
+  window.MAICALLS = aiCalls;
   window.MBONUSAI = (rewards && rewards.bonus_ai_remaining) || 0;
   // Stamp the day Premium started, so quality scoring only ever reaches back to the day someone
   // actually subscribed and never spends AI calls filling in food they logged as a free user.

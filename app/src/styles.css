@@ -1062,3 +1062,44 @@ body:has(.ms-a:not(.ms-side *), button[style*="background: var(--accent)"]:not(:
 .lb-homefoot { padding: 0 16px 20px; position: sticky; bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 10; background: linear-gradient(transparent, var(--bg) 8px); padding-top: 8px; }
 .lb-home .lb-row { min-height: 44px; }
 @media (min-width: 1024px) { .lb-home { margin: 0; } .lb-homefoot { position: static; } }
+
+/* ============ 52 THE CAMERA · one screen for every camera (app/src/camera.jsx) ============ */
+.cam { background: var(--bg); color: var(--text); }
+.cam-bar { flex: none; display: flex; align-items: center; padding: env(safe-area-inset-top) 6px 0; min-height: calc(56px + env(safe-area-inset-top)); background: var(--header); color: #ffffff; border-bottom: 3px solid var(--border); }
+.cam-ic { width: 44px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; color: #ffffff; }
+.cam-view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #17131f; display: flex; align-items: center; justify-content: center; }
+.cam-deck { flex: none; border-top: 3px solid var(--border); padding: 18px 18px calc(18px + env(safe-area-inset-bottom)); }
+.cam-deck-in { max-width: 420px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+.cam-say { display: flex; align-items: center; gap: 12px; min-height: 76px; padding: 10px 14px; background: var(--card); box-shadow: 0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border); }
+.cam-say p { font-size: 16px; line-height: 1.35; font-weight: 500; }
+.cam-bud { flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; line-height: 0; }
+.cam-ctl { display: flex; align-items: center; gap: 14px; min-height: 78px; }
+.cam-trio { flex: 1; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; }
+.cam-side { min-width: 88px; min-height: 60px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; color: var(--link); font-size: 14px; font-weight: 600; cursor: pointer; }
+.cam-shutter { width: 72px; height: 72px; display: flex; align-items: center; justify-content: center; background: var(--accent); color: var(--on-accent); box-shadow: 0 -3px 0 0 var(--border), 0 3px 0 0 var(--border), -3px 0 0 0 var(--border), 3px 0 0 0 var(--border); }
+.cam-shutter:active { transform: translateY(2px); }
+.cam-shutter.off, .cam-shutter:disabled { background: var(--sunk); color: var(--muted); }
+.cam-btn { flex: 1; min-height: 56px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 16px; font-weight: 700; cursor: pointer; background: var(--card); color: var(--text); box-shadow: 0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border); }
+.cam-btn.gold { background: var(--accent); color: var(--on-accent); }
+.cam-side:focus-within, .cam-btn:focus-within { outline: 3px solid var(--link); outline-offset: 3px; }
+.cam-cost { min-height: 20px; }
+.cam-foot { font-size: 13px; line-height: 1.35; color: var(--muted); text-align: center; }
+/* The frame: four pixel corners, white while it looks and gold round what it has read. */
+.cam-frame { position: absolute; pointer-events: none; inset: 28px; }
+.cam-frame.tall { inset: 9% 14%; }
+.cam-frame.wide { inset: auto 10%; height: 170px; top: calc(50% - 85px); }
+.cam-frame.on { inset: auto; }
+.cam-frame i { position: absolute; width: 28px; height: 28px; border: 0 solid #ffffff; filter: drop-shadow(0 0 0 #17131f) drop-shadow(1px 1px 0 rgba(20,16,28,.6)) drop-shadow(-1px -1px 0 rgba(20,16,28,.6)); }
+.cam-frame.on i { border-color: #FFD05E; }
+.cam-frame i:nth-child(1) { left: 0; top: 0; border-width: 4px 0 0 4px; }
+.cam-frame i:nth-child(2) { right: 0; top: 0; border-width: 4px 4px 0 0; }
+.cam-frame i:nth-child(3) { left: 0; bottom: 0; border-width: 0 0 4px 4px; }
+.cam-frame i:nth-child(4) { right: 0; bottom: 0; border-width: 0 4px 4px 0; }
+.cam-pips { position: absolute; left: 0; right: 0; bottom: 22px; display: flex; justify-content: center; gap: 5px; }
+.cam-pips i { width: 18px; height: 12px; background: #ffffff; box-shadow: 0 0 0 2px #17131f; animation: cam-pip 1.12s steps(1) infinite; }
+@keyframes cam-pip { 0%, 50% { opacity: 1; } 51%, 100% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .cam-pips i { animation: none; } }
+/* A short phone keeps its picture: the deck gives up air first. */
+@media (max-height: 640px) { .cam-deck { padding-top: 12px; padding-bottom: calc(10px + env(safe-area-inset-bottom)); } .cam-deck-in { gap: 10px; } .cam-say { min-height: 64px; padding: 6px 12px; } }
+/* A toast waits under the camera's bar, never over its close button. */
+body:has(.cam) [data-lane="toast"] { top: calc(68px + env(safe-area-inset-top)) !important; bottom: auto !important; }

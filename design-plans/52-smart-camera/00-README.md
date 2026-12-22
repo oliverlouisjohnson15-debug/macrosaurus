@@ -15,6 +15,23 @@
 6. Search and Upload are one tap away.
 7. Hold to talk stays. Letting go having said nothing opens the camera. A tip says so, once.
 
+8. The buddy says what is going on in one line, and that line is the only instruction.
+9. While it reads, the picture holds still and you can cancel. A late answer is dropped. A cancelled
+   photo has still been sent, so it may still use a log.
+
+## One screen for every camera
+
+Canvas: "Macrosaurus camera" (private to the owner). `CameraScreen` replaces four separate black screens:
+
+| Camera | Frame | Left | Right |
+|---|---|---|---|
+| Smart (middle button) | full | Upload | Search |
+| Barcode | wide | Scan label | Search |
+| Label | tall | Upload | |
+| Meal, plate arrived, fridge | full | Upload | |
+
+Not covered: the gym machine photo and the talk box's photo button use the phone's own camera.
+
 Rejected: a menu of scan, photo, search and talk. It adds a tap to every log.
 
 The app shortcut and the search field's barcode button still open the plain barcode scanner.

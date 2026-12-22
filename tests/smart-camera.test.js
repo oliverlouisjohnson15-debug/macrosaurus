@@ -15,13 +15,13 @@ const MEAL = { name: 'Chilli and rice', kcal: 655, protein_g: 38, carbs_g: 78, f
 test('one screen offers all three, and says what a photo costs', () => {
   const base = { onBarcode() {}, onPhoto() {}, onSearch() {}, onClose() {} };
   const r = render(A.SmartCamera, Object.assign({ aiLeft: 7 }, base));
-  assert.ok(r.has('Food, label or barcode') && r.has('Search') && r.has('Upload'));
-  assert.ok(r.has('A photo uses 1 of your 7 free AI logs. Barcodes are free.'));
+  assert.ok(r.has('Show me your food, a label or a barcode.') && r.has('Search') && r.has('Upload'));
+  assert.ok(r.has('7 free AI logs left. Barcodes are free.'));
   assert.ok(!r.has('Tip:'));
   assert.ok(!render(A.SmartCamera, Object.assign({ aiLeft: null }, base)).has('free AI'), 'no limit, no meter');
   const none = render(A.SmartCamera, Object.assign({ aiLeft: 0 }, base));
-  assert.ok(none.has('No free AI logs left this month. Barcodes are still free.') && none.has('Go unlimited'));
-  assert.strictEqual(A.snapAllowance(1), 'A photo uses 1 of your 1 free AI log. Barcodes are free.');
+  assert.ok(none.has('Barcodes are still free. Photos come back on the 1st.') && none.has('Go unlimited'));
+  assert.ok(render(A.SmartCamera, Object.assign({ aiLeft: 1 }, base)).has('1 free AI log left.'));
 });
 
 test('a label is told from a meal by the one reply', () => {
@@ -92,4 +92,47 @@ test('holding and saying nothing opens the camera once, whether or not a click f
       } finally { r.unmount(); }
     }
   } finally { delete A.SpeechRecognition; }
+});
+
+test('every camera is the one screen, saying its own line', () => {
+  const f = () => {};
+  const cams = [
+    [A.LiveScanner, { onFound: f, onLabel: f, onSearch: f }, 'Scan a barcode', 'Fill the frame with the barcode.', 'Read the barcode now'],
+    [A.LabelScanner, { onCapture: f, aiLeft: 3 }, 'Scan a label', 'Fit the whole table in.', 'Take photo'],
+    [A.MealCamera, { onFiles: f, aiLeft: 3 }, 'Your meal', 'Fit the whole plate in.', 'Take photo'],
+    [A.MealCamera, { onFiles: f, aiLeft: 3, title: 'Your fridge', line: 'Open wide! A shelf or two is plenty.' }, 'Your fridge', 'Open wide!', 'Take photo'],
+  ];
+  for (const [C, props, title, line, shutter] of cams) {
+    const r = render(C, Object.assign({ onClose: f }, props));
+    assert.ok(r.html.includes('role="dialog"') && r.html.includes('aria-label="' + title + '"'), title);
+    assert.ok(r.has(line), line);
+    assert.ok(r.html.includes('aria-label="' + shutter + '"') && r.html.includes('aria-label="Close camera"'));
+  }
+  assert.ok(render(A.LiveScanner, cams[0][1]).has('Scan label'));
+  assert.ok(!render(A.LabelScanner, cams[1][1]).has('Barcodes are free'), 'only a camera that reads barcodes says so');
+});
+
+test('while it reads, the only control is Cancel, and cancelling drops the late answer', async () => {
+  const r = render(A.SmartCamera, { onBarcode() {}, onPhoto() {}, onSearch() {}, onClose() {}, aiLeft: 5, reading: 'Let me have a look\u2026', onCancelRead() {} });
+  assert.ok(r.has('Let me have a look') && r.has('Cancel') && !r.has('Search') && !r.html.includes('Take photo'));
+  const real = A.claudeVision, cam = A.SmartCamera; let cur, done;
+  A.claudeVision = () => new Promise(res => { done = res; });
+  A.SmartCamera = (p) => { cur = p; return React.createElement('div', null, p.reading ? 'READING' : 'LIVE'); };
+  let m;
+  try {
+    m = mount(A.PhotoTab, { db: A.Store.migrate({ foods: [], log_entries: [], profile: {} }), autoSnap: true, onPick() {}, onAddItems() {}, onExit() {}, onSearch() {} });
+    await React.act(async () => { cur.onPhoto({ name: 'snap.jpg' }); });
+    assert.ok(m.has('READING'));
+    await React.act(async () => { cur.onCancelRead(); });
+    assert.ok(m.has('LIVE'));
+    await React.act(async () => { done(MEAL); });
+    await settle();
+    assert.ok(m.has('LIVE') && !m.has('Add 655 kcal'));
+  } finally { if (m) m.unmount(); A.claudeVision = real; A.SmartCamera = cam; }
+});
+
+test('the gold corners land on the barcode, however the video is cropped', () => {
+  // A 1000x1000 frame in a 400x500 view: scaled by half, 50 px cut from each side.
+  assert.deepStrictEqual(Object.assign({}, A.codeBox({ x: 400, y: 400, width: 200, height: 100 }, 1000, 1000, 400, 500)), { left: 136, top: 186, width: 128, height: 78 });
+  assert.strictEqual(A.codeBox(null, 1000, 1000, 400, 500), null);
 });

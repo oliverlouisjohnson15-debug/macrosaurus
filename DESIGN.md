@@ -104,6 +104,7 @@ Rules:
 | `Row` (plain) | A list item, see Shape | diary entry cards |
 | `Sheet` | Rises from the bottom: a 3px ink top edge, a grab handle, a 20px title, a close button, and a sticky footer for the one primary action | `Sheet` (kept, restyled) |
 | `Seg` | A window with segments; the active one is filled ink (paper) or neon (dark) | `Pill`, `Seg`, the LEFT/EATEN switch, log-sheet tabs |
+| `CameraScreen` | Every camera in the app (`app/src/camera.jsx`, design-plans/52): the bar, the picture with four pixel corners, the buddy's one line, then the gold shutter with a way out each side and the cost under it. The corners go gold round a barcode. While it reads, the picture holds still and the only control is Cancel | the black camera screens |
 | `Chip` | A 44px soft-ring button with an icon, for log routes and filters | — |
 | `Btn` | **A**: gold fill with an ink ring, once per screen. **B**: cream with an ink ring. **Text**: `--link`, 44px target | `pixel-btn` variants |
 | `Field` | A cream window, 52px tall, focused with a 3px `--cursor` ring. It can hold buttons inside (barcode, mic, camera, import) | the input styles |
@@ -175,9 +176,9 @@ Added 2026-12-21 with design-plans/48 (notes 04–08).
   only the talk box gets the 2 px window. Train has no box: Chompers' note is a line inside the
   session card with its answers as text buttons, and "Ask Chompers" is a row in More. The bar's
   Premium pill shows only while something is time-limited.
-- **The tab bar's gold button is snap and talk.** A tap opens the photo log. Holding it listens
-  ("Chompers is listening", the words as they come); letting go sends them to the box on screen, and
-  sliding off cancels.
+- **The tab bar's gold button is snap and talk.** A tap opens the smart camera. Holding it listens
+  ("Chompers is listening", the words as they come); letting go sends them to the box on screen,
+  letting go having said nothing opens the camera, and sliding off cancels.
 - **Home (R7Home).** kcal left sits in the valley's sky with "eaten of" under it, the macros are a
   strip under the band, then the box, then one card with the valley, Next and Recovery.
 
