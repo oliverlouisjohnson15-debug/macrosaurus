@@ -2468,25 +2468,21 @@ function signOffLine(praise, facts, who, units) {
   if (k === 'short') return { head: 'In and out', body: praise.sets + (praise.sets === 1 ? ' set' : ' sets') + ' and gone. A short session you actually did beats the perfect one you skipped, every time.' };
   return { head: 'Logged', body: praise.sessionsLast7 >= 3 ? praise.sets + ' sets down, and that is ' + praise.sessionsLast7 + ' sessions this week. You are in a proper rhythm.' : praise.sets + ' sets down and all of it recorded. Get some protein in while you are still warm.' };
 }
-/* THE SEND-OFF. The session you just did, drawn the way it was drawn all along, with one number on it:
-   how many lifts beat last time. That is the only figure that says whether training is working, so it
-   is the one that gets the size. What each of them went from and to is under it; every set is one tap
-   further down, and so is the way back in if you pressed Finish by accident. */
-function SessionSignOff({ db, facts, units, onDone, onBack }) {
+/* THE FINISH PAGE. The page you just filled in, with one number on it: how many sets beat last time.
+   That is the only figure that says whether training is working, so it is the one that gets the size.
+   Under it what you wrote, then what it does to next week, by the same rule that writes next week. */
+function SessionSignOff({ db, facts, units, onDone, onBack, next, stuck, ask }) {
   useBackClose(onDone);
-  const [all, setAll] = useState(false);
   const praise = Game.sessionPraise(facts);
   const line = signOffLine(praise, facts, buddyName(db), units);
   const party = praise && (praise.kind === 'block_done' || praise.kind === 'first' || praise.kind === 'pr');
-  const lifts = facts.lifts || [], ups = lifts.filter(l => l.up), compared = lifts.filter(l => l.was).length;
-  const n = compared ? ups.length : facts.sets;
-  const buddy = db.buddy || {};
-  const next = facts.next ? 'Next is ' + facts.next.name + (facts.next.when ? ' ' + facts.next.when : '') + '.' : null;
-  const said = facts.blockFinished || facts.first || !compared ? (line ? line.body : 'Session saved.')
-    : ups.length ? (ups.length * 2 >= compared ? 'That is how it grows.' : 'Some up, some level. That still counts.')
-    : 'Level or under today. One day is just one day.';
+  const lifts = facts.lifts || [], seen = facts.seen || 0, n = seen ? facts.ups || 0 : facts.sets;
+  const after = facts.next ? 'Next is ' + facts.next.name + (facts.next.when ? ' ' + facts.next.when : '') + '.' : null;
+  // Rare news is said; an ordinary day is left to the number.
+  const said = facts.blockFinished || facts.first ? (line ? line.body : null) : null;
+  const up = next || [], flat = stuck || [];
   return (
-    <div className="tl fade-in" role="dialog" aria-modal="true" aria-label="Session finished">
+    <div className="tl lb fade-in" role="dialog" aria-modal="true" aria-label="Session finished">
       {party && (
         <div className="confetti" aria-hidden="true">
           {Array.from({ length: 22 }).map((_, i) => (
@@ -2494,39 +2490,29 @@ function SessionSignOff({ db, facts, units, onDone, onBack }) {
           ))}
         </div>
       )}
-      <div className="pt-6">
-        <h1 className="tl-name">{facts.name}, done</h1>
-        <p className="text-[14px]" style={{ color: 'var(--muted)' }}>
-          {facts.sets} {facts.sets === 1 ? 'set' : 'sets'} in {facts.minutes} min{facts.weekOf ? ' · ' + facts.weekDone + ' of ' + facts.weekOf + ' this week' : ''}
-        </p>
-      </div>
-      <div className="mt-6"><SetStack cols={facts.cols || []} area={140} block={26} still /></div>
-      <div className="flex items-center gap-4 mt-6">
-        <span className="num" style={{ fontSize: 56, lineHeight: 1, color: compared && ups.length ? 'var(--good-ink)' : 'var(--text)' }}>{n}</span>
-        <span className="text-[17px] leading-snug" style={{ fontWeight: 600 }}>
-          {compared ? (n === 1 ? 'lift' : 'lifts') + ' beat last time' : (n === 1 ? 'set' : 'sets') + ' logged'}
-          {compared > 0 && <span className="block text-[13px]" style={{ color: 'var(--muted)', fontWeight: 400 }}>out of {compared} you have done before{facts.prs ? ', ' + facts.prs + (facts.prs === 1 ? ' new best' : ' new bests') : ''}</span>}
-        </span>
-      </div>
-      <div className="mt-4">
-        {(all ? lifts : ups.slice(0, 4)).map((l, i) => (
-          <div key={i} className="py-2.5 flex items-start justify-between gap-3" style={{ borderTop: '1px solid var(--hairline)' }}>
-            <span className="text-[15px] min-w-0">{l.name}{l.best && <span className="text-[13px]" style={{ color: 'var(--good-ink)' }}> · new best</span>}</span>
-            <span className="text-[15px] tnum text-right shrink-0" style={{ maxWidth: '58%' }}>
-              {all ? <span style={{ color: l.up ? 'var(--good-ink)' : 'var(--text2)' }}>{l.detail}</span>
-                : <><span style={{ color: 'var(--muted)' }}>{l.was} → </span><b style={{ color: 'var(--good-ink)' }}>{l.now}</b></>}
-            </span>
+      <div className="lb-top plain"><h1 className="truncate">{facts.name} done</h1><span>{facts.minutes} min{facts.weekOf ? ' · ' + facts.weekDone + ' of ' + facts.weekOf + ' this week' : ''}</span></div>
+      <LogStage buddy={db.buddy} kind="done" done={{ n: n, text: seen ? 'of ' + lbMany(seen, 'set') + ' beat last time' : (n === 1 ? 'set' : 'sets') + ' in the book' }} />
+      <div className="lb-page">
+        {(said || facts.prs > 0) && <p className="px-4 pt-3 text-[16px]" style={{ lineHeight: '23px' }}>{said || (facts.prs === 1 ? 'And a new best: ' : facts.prs + ' new bests: ') + (facts.prList || []).map(p => p.name).join(', ') + '.'}</p>}
+        <div>{lifts.map((l, i) => (
+          <React.Fragment key={i}>
+            <LogRow no={i + 1} name={l.name} plan={l.kg + ' ×'} reps={l.reps} />
+            {l.note && <p className="lb-said">{l.note}</p>}
+          </React.Fragment>
+        ))}</div>
+        {(up.length > 0 || flat.length > 0) && (
+          <div className="px-4 pt-4 pb-3">
+            <h2 className="text-[17px]" style={{ fontWeight: 700 }}>Next time</h2>
+            {up.map(u => <div key={u.k} className="lb-next"><span className="min-w-0 truncate">{u.name}</span><b style={{ color: 'var(--good-ink)' }}>up to {u.to}</b></div>)}
+            {flat.map(u => <button key={u.k} type="button" className="lb-next" onClick={u.onSwap}><span className="min-w-0 truncate">{u.name}</span><b style={{ color: u.to ? 'var(--text)' : 'var(--link)' }}>{u.to || 'Level 3 times. Swap it?'}</b></button>)}
           </div>
-        ))}
-        {lifts.length > 0 && <button type="button" className="tl-link" style={{ paddingLeft: 0 }} aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Just what went up' : 'See every set'}</button>}
+        )}
       </div>
-      <div className="flex items-center gap-3 mt-2 mb-4 p-3" style={{ background: 'var(--sunk)' }}>
-        <span className="shrink-0" style={{ lineHeight: 0 }}><BuddyAvatar buddy={buddy} px={2} /></span>
-        <p className="text-[15px] leading-snug">{said}{next ? ' ' + next : ''}</p>
-      </div>
-      <div className="tl-foot flex flex-col gap-1">
-        <Btn style={{ minHeight: 56 }} onClick={onDone}>Back to Train</Btn>
-        {onBack && <button type="button" className="tl-link quiet self-center" onClick={onBack}>Not finished? Back to the session</button>}
+      <div className="lb-foot">
+        {ask && <><div className="lb-aim"><b>{ask.name}: any more in you?</b></div><EffortAsk onPick={ask.onPick} /></>}
+        {after && !ask && <div className="lb-aim"><span>{after}</span></div>}
+        <Btn className="lb-go" style={{ minHeight: 64 }} onClick={onDone}>Close the book</Btn>
+        <div className="lb-acts">{onBack && <button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={onBack}>Not finished? Go back</button>}</div>
       </div>
     </div>
   );

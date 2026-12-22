@@ -12,10 +12,13 @@
  * these draw it. Same scope as everything else (see app/src/manifest.json).
  * ------------------------------------------------------------------------------------- */
 
-// The state of one set, as the picture draws it.
-function setState(s) {
+/* The state of one set, as the picture draws it. `lo` is the bottom of the range it was asked for: more
+   weight for fewer reps than the plan wants is not a better set, so it is never drawn as one, and the
+   page cannot say "short, so go lighter" beside a green arrow. */
+function setState(s, lo) {
   if (!s.done) return s.optional ? 'opt' : 'todo';
   const c = vsLastTime(s, String);
+  if (lo > 0 && s.lastTime && (+s.weightKg || 0) > (+s.lastTime.weightKg || 0) + 0.01 && (+s.reps || 0) < lo) return 'done';
   return (s.pr && s.lastTime) || (c && c.tone === 'ahead') ? 'up' : 'done';
 }
 const SET_FILL = { done: 'var(--set-done)', up: 'var(--set-up)', todo: 'transparent', opt: 'transparent', now: 'var(--card)' };

@@ -177,7 +177,7 @@ test('ticking a bodyweight set writes your weight on the day onto it', () => {
   assert.ok(A.Training.byId(first) && A.Training.byId(first).equipment === 'bodyweight', first + ' should be a bodyweight movement');
   const ui = mount(A.SessionPlayer, { db, update(fn) { fn(db); }, showToast() {}, sessionId: session.id, blockId: block.id, onExit() {} });
   try {
-    assert.ok(/bodyweight/i.test(ui.text), 'the weight says it is yours: ' + ui.text.slice(0, 400));
+    assert.ok(/kg added/.test(ui.text) && /BW/.test(S.weight(ui)), 'the weight says it is yours: ' + ui.text.slice(0, 400));
     S.log(ui, 8);
     const done = db.training.logs[0].sets.filter(s => s.exerciseId === first && s.done);
     assert.ok(done.length, 'a set was logged');

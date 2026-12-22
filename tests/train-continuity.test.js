@@ -113,7 +113,7 @@ test('carrying on after midnight writes to the same log, on the night it started
   });
   try {
     assert.ok(!ui.has('Editing'), 'this is a session being run, not one being corrected afterwards');
-    ui.click('Add a set');
+    ui.click('Do one more set');
   } finally { ui.unmount(); }
   assert.equal(db.training.logs.length, 1, 'no second log for the far side of midnight');
   assert.equal(db.training.logs[0].dateISO, yesterday, 'and the work stays on the night it was done');
@@ -122,7 +122,7 @@ test('carrying on after midnight writes to the same log, on the night it started
 // ---- B. the tab keeps your place ----------------------------------------------------------------
 
 /* "Am I in the session?", asked of the screen: only it has the lift's own options in its header. */
-const IN_SESSION = { test: (ui) => !!ui.host.querySelector('[aria-label^="Options for this lift"]') };
+const IN_SESSION = { test: (ui) => !!ui.host.querySelector('.lb-foot') };
 
 test('the Train tab opens on the session that is still open', () => {
   // `{view === 'train' && <TrainTab/>}` unmounts this whole tab whenever you look at your macros,
@@ -148,7 +148,7 @@ test('a pointer at something that is no longer there opens nothing', () => {
     db, update(fn) { fn(db); }, showToast() {}, isPremium: true, onUpgrade() {}, onFocusMode() {},
   });
   try {
-    assert.ok(ui.has('Empty session'), 'it lands at home (its row of links) rather than on a screen it cannot draw');
+    assert.ok(ui.has('Programme') && ui.has('Start '), 'it lands at home rather than on a screen it cannot draw');
     assert.ok(!IN_SESSION.test(ui), 'and not in a session: ' + ui.text.slice(0, 200));
   } finally { ui.unmount(); }
   assert.ok(!db.training.open, 'the dead pointer is cleared on the way past');
@@ -302,7 +302,7 @@ test('finishing clears the pointer there and then, not when the send-off is dism
   });
   try {
     assert.ok(IN_SESSION.test(ui), 'starts in the session');
-    ui.click('That is every set');
+    S.go(ui);
     assert.ok(db.training.logs[0].endedAt, 'the session is over');
     assert.ok(!db.training.open, 'and nothing is left saying you are still in one');
   } finally { ui.unmount(); }
@@ -407,9 +407,9 @@ test('finishing a session keeps the sets you did not tick', () => {
     sessionId: session.id, blockId: block.id, onExit() {},
   });
   try {
-    S.menu(ui);
+    S.all(ui);
     assert.ok(ui.has('1 set saved'), 'the row says what is kept: ' + ui.text.slice(-300));
-    ui.click('Finish here');
+    ui.click('Finish now');
   } finally { ui.unmount(); }
   const log = db.training.logs[0];
   assert.ok(log && log.endedAt, 'the session is finished');
@@ -429,9 +429,9 @@ test('a finished session with nothing ticked is still thrown away', () => {
     db, update(fn) { fn(db); }, showToast() {}, sessionId: session.id, blockId: block.id, onExit() {},
   });
   try {
-    S.menu(ui);
+    S.all(ui);
     assert.ok(ui.has('Nothing logged, so nothing saved'), 'said before you tap it');
-    ui.click('Finish here');
+    ui.click('Finish now');
   } finally { ui.unmount(); }
   assert.equal(db.training.logs.length, 0, 'nothing ticked, nothing kept');
   assert.ok(Object.keys(db.deleted || {}).length, 'and tombstoned, so a sync cannot hand it back');

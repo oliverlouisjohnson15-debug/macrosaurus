@@ -2599,7 +2599,9 @@
     var topWeight = Math.max.apply(null, done.map(function (s) { return +s.weightKg || 0; }));
     var atTop = done.filter(function (s) { return (+s.weightKg || 0) >= topWeight; });
     var minReps = Math.min.apply(null, atTop.map(function (s) { return +s.reps || 0; }));
-    var avgRir = atTop.reduce(function (a, s) { return a + (s.rir == null ? t.rir : +s.rir); }, 0) / atTop.length;
+    // Only the sets somebody rated: the question is asked once a lift, about the last one.
+    var rated = atTop.filter(function (s) { return s.rir != null; });
+    var avgRir = rated.length ? rated.reduce(function (a, s) { return a + +s.rir; }, 0) / rated.length : t.rir;
     next.weightKg = topWeight;
 
     // Every working set cleared the top of the range: add load and drop back to the bottom. Where the

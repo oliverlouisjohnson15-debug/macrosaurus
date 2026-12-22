@@ -134,11 +134,15 @@ function nextSession(block, session, logs, dateISO) {
   return { name: left.name.split(' - ')[0], when: when };
 }
 
-function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, openLogId, onExit, onFinish, onFocusMode, gym, short }) {
+function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, openLogId, onExit, onFinish, onFocusMode, gym, short, lift }) {
   const t = tdb(db);
   // How long to rest after a set: your own standard when you have set one in Train settings, and
   // otherwise what the plan wrote on the line.
-  const restFor = (tg) => (+t.prefs.restSec > 0 ? +t.prefs.restSec : ((tg && tg.restSec) || 120));
+  // The rest you set on a lift's own page beats both; nought there means no clock for that lift.
+  const restFor = (tg, exId) => {
+    const own = exId && (t.prefs.liftRest || {})[exId];
+    return own != null ? +own : +t.prefs.restSec > 0 ? +t.prefs.restSec : ((tg && tg.restSec) || 120);
+  };
   const today = Store.todayISO();
   const units = t.prefs.units;
   const block = blockId ? t.blocks.filter(b => b.id === blockId)[0] : null;
@@ -317,13 +321,23 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     });
   })()));
   // Back where you were: the first lift with work left. Correcting a finished session starts at the top.
-  const [focus, setFocus] = useState(() => (past ? 0 : Math.max(0, items.findIndex(it => it.sets.some(s => !s.done && isWorkRow(s))))));
+  const [focus, setFocus] = useState(() => {
+    const at = lift == null ? -1 : items.findIndex(it => it.id === lift || it.itemId === lift || it.exerciseId === lift);
+    return at >= 0 ? at : past ? 0 : Math.max(0, items.findIndex(it => it.sets.some(s => !s.done && isWorkRow(s))));
+  });
   const [sel, setSel] = useState(null);          // { k, si }: a set tapped by hand, over the one that is next
-  const [undo, setUndo] = useState(null);        // the set just logged, and what was there before
-  const [shift, setShift] = useState(0);         // how far the rep pad has been moved with Fewer and More
+  const [undos, setUndos] = useState([]);        // what the page was before each change, newest last
   const [noWeight, setNoWeight] = useState({});  // lifts you have said use no weight
-  const [listOpen, setListOpen] = useState(false);
-  const [menuMore, setMenuMore] = useState(false);
+  const [sheet, setSheet] = useState(null);      // 'weight' | 'about' | 'more' | 'cant' | 'all'
+  const [reps, setReps] = useState(null);        // the reps on the line, once you have moved them
+  const [draft, setDraft] = useState(null);      // the weight on a set being corrected, before it is kept
+  const [strip, setStrip] = useState(false);     // the long row of reps
+  const [ago, setAgo] = useState(0);             // how many times ago the pencil column is showing
+  const [asking, setAsking] = useState({});      // lifts that just ended, waiting on "any more reps in you?"
+  const [warmed, setWarmed] = useState(() => (existing && existing.warmed) || {});   // easy ones done, by lift
+  const [nextSwap, setNextSwap] = useState({});  // swaps chosen on the finish page, from next week
+  const [noSetup, setNoSetup] = useState({});    // notes that are just notes
+  const lastTap = useRef(0), swipe = useRef(null);
   const [shortOpen, setShortOpen] = useState(!!short);
   const [picking, setPicking] = useState(false);
   const [slotFor, setSlotFor] = useState(null);   // index of the movement whose kit is being changed
@@ -339,13 +353,8 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   }
   const [swapping, setSwapping] = useState(null);
   const [swapScope, setSwapScope] = useState(null);   // a swap that could apply to the rest of the block
-  const [menuOpen, setMenuOpen] = useState(null);  // index of the exercise whose options are open
-  const [unitsFor, setUnitsFor] = useState(null);   // index of the movement whose machine units are open
-  const [setupFor, setSetupFor] = useState(null);   // index of the movement whose setup note is open
   const [help, setHelp] = useState(null);          // which "?" explainer is open
   const [pastFor, setPastFor] = useState(null);    // exercise id whose history sheet is open
-  const [noteOpen, setNoteOpen] = useState(null);  // exercise id whose note field is open
-  const [lift, setLift] = useState({ ii: -1, n: 0 });  // bumped on each tick, so the buddy does the rep too
   // The rest clock. Held in component state because it ticks, and mirrored into the store because
   // the player gets unmounted by things that are none of its business - a tab switch, a reload, an
   // update landing - and a countdown you cannot see is not a countdown. Only picked back up if it
@@ -353,7 +362,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   const [rest, setRestState] = useState(() => {
     const saved = t.restRun;
     if (!saved || saved.logId !== logId || !(saved.endsAt > Date.now())) return null;
-    return { endsAt: saved.endsAt, seconds: saved.seconds, from: saved.from || null, goIi: saved.goIi == null ? null : saved.goIi, alerted: false };
+    return { endsAt: saved.endsAt, seconds: saved.seconds, from: saved.from || null, goIi: saved.goIi == null ? null : saved.goIi, said: saved.said || null, tone: saved.tone || null, alerted: false };
   });
   function setRest(next) {
     setRestState(prev => {
@@ -364,7 +373,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
         trainUpdate(update, (tr) => {
           // `goIi` rides along: it is what makes the next-up line a button, and a rest that
           // survived a reload came back with a dead line instead of a live one.
-          if (val) tr.restRun = { endsAt: val.endsAt, seconds: val.seconds, from: val.from || null, goIi: val.goIi == null ? null : val.goIi, logId: logId };
+          if (val) tr.restRun = { endsAt: val.endsAt, seconds: val.seconds, from: val.from || null, goIi: val.goIi == null ? null : val.goIi, said: val.said || null, tone: val.tone || null, logId: logId };
           else delete tr.restRun;
         });
       }
@@ -417,12 +426,25 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   // re-render during the zero second would buzz again.
   useEffect(() => {
     if (!rest || restLeft > 0 || rest.alerted) return;
+    // Long over by the time the app is looked at again: there is nothing left to announce.
+    if (Date.now() - rest.endsAt > 90000) { setRest(null); return; }
     setRest(r => (r ? Object.assign({}, r, { alerted: true }) : r));
     restAlert(t.prefs);
-    const h = setTimeout(() => setRest(null), 2500);
-    return () => clearTimeout(h);
   }, [restLeft, rest]);
+  // GO stays up for ten seconds, long enough to look down and see it.
+  useEffect(() => {
+    if (!rest || !rest.alerted) return;
+    const h = setTimeout(() => setRest(null), 10000);
+    return () => clearTimeout(h);
+  }, [rest && rest.alerted, rest && rest.endsAt]);
 
+  const warmedRef = useRef(warmed);
+  // The set you are on is never under the button: a long lift scrolls itself to it, a new page starts at its top.
+  const pageRef = useRef(null);
+  useEffect(() => {
+    const el = pageRef.current && pageRef.current.querySelector('[data-line="now"]');
+    if (el && el.scrollIntoView && pageRef.current.scrollHeight > window.innerHeight) { try { el.scrollIntoView({ block: 'nearest' }); } catch (_) {} }
+  }, [focus, items, sel]);
   function persist(nextItems, nextNotes, nextExNotes) {
     const flat = [];
     (nextItems || items).forEach(it => {
@@ -455,7 +477,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
         startedAt: (i >= 0 && tr.logs[i].startedAt) || new Date(startedAt).toISOString(),
         notes: nextNotes == null ? notes : nextNotes,
         exerciseNotes: nextExNotes || exNotes,
-        itemTargets: itemTargets,
+        itemTargets: itemTargets, warmed: warmedRef.current,
         sets: flat,
       };
       if (i >= 0) tr.logs[i] = Object.assign({}, tr.logs[i], row); else tr.logs.push(row);
@@ -473,10 +495,30 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       return next;
     });
   }
-  function goTo(ii) {
-    setFocus(ii); setSel(null); setShift(0);
-    setMenuOpen(null);
+  // The line under your thumb goes back to what it was: nothing half-changed follows you about.
+  function clean() { setSel(null); setReps(null); setDraft(null); setStrip(false); }
+  // Turning to another lift changes the page you are looking at and nothing else.
+  function goTo(ii) { if (ii !== focus) setAgo(0); setFocus(ii); clean(); setSheet(null); }
+  const isOpen = (it) => it.sets.some(s => !s.done && isWorkRow(s));
+  // Back to the first lift with work left, so going ahead never loses the one you left behind.
+  const firstOpen = (list) => list.findIndex(isOpen);
+  /* EVERY CHANGE CAN BE TAKEN BACK, newest first: the page as it was, and which lift you were on.
+     `mutate` never edits a row in place, so the list it was is still what it was. */
+  function keep(label) { setUndos(u => u.concat({ items: items, focus: focus, label: label }).slice(-40)); }
+  function undoLast() {
+    const u = undos[undos.length - 1];
+    if (!u) return;
+    // A set keeps its name through an undo, or two devices would each hold one of them.
+    const ids = {};
+    items.forEach(it => it.sets.forEach((s, i) => { ids[it._k + ':' + i] = s.id; }));
+    const back = u.items.map(it => Object.assign({}, it, { sets: it.sets.map((s, i) => (s.id ? s : Object.assign({}, s, { id: ids[it._k + ':' + i] || s.id }))) }));
+    mutate(n => { n.splice(0, n.length, ...back); });
+    setUndos(undos.slice(0, -1));
+    setFocus(Math.min(u.focus, Math.max(0, back.length - 1))); clean(); setSheet(null); setAsking({});
+    if (u.label === 'set') setRest(null);
+    if (u.warm) saveWarm(u.warm);
   }
+  function saveWarm(next) { warmedRef.current = next; setWarmed(next); }
 
   /* A back-off set is 15% under the top set you ACTUALLY lifted, not under the one the plan guessed.
      It used to be fixed when the session opened, so typing 45 into set one left set two at 35 - 22%
@@ -528,7 +570,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       if (clean) m[exId] = clean; else delete m[exId];
       tr.prefs = Object.assign({}, tr.prefs, { machineSetup: m });
     });
-    showToast && showToast(clean ? 'Setup saved.' : 'Setup cleared.');
+    showToast && showToast(clean ? 'Set-up saved.' : 'Set-up cleared.');
   }
   // Change what this movement's machine shows. The numbers already typed keep reading the same on
   // screen, so the stored weight is re-expressed rather than left to jump; the choice is remembered
@@ -555,7 +597,6 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       if (c) { c.load = keep; return; }
       tr.prefs = Object.assign({}, tr.prefs, { machineLoads: Object.assign({}, tr.prefs.machineLoads, { [exId]: keep }) });
     });
-    showToast && showToast('Saved. ' + Training.specLabel(spec) + '.');
   }
   function cycleType(ii, si) {
     mutate(n => {
@@ -619,14 +660,15 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     return -1;
   }
 
-  /* TAPPING THE REPS IS THE LOG. One write: the weight that was on screen, the reps you tapped, and
-     whether it is a record, all worked out before `mutate`, because React runs that updater later and
-     anything read back straight after is the old value. */
-  function logSet(reps) {
+  /* WRITING A SET IN. One write: the weight and the reps on the line, and whether it is a record, all
+     worked out before `mutate`, because React runs that updater later and anything read back straight
+     after is the old value. */
+  function logSet(reps, kgNew) {
     const ii = focus, si = si0;
     if (!row0) return;
-    const kg = shownKg(it0, si), wasDone = !!row0.done, type = row0.type || 'work';
-    const bwKg = isBodyweightLift(it0.exerciseId, t.custom) ? bodyWeightOn(db, dateISO) : 0;
+    const kg = kgNew != null ? kgNew : shownKg(it0, si), wasDone = !!row0.done, type = row0.type || 'work';
+    const body = isBodyweightLift(it0.exerciseId, t.custom), bwKg = body ? bodyWeightOn(db, dateISO) : 0;
+    const ex = Training.byId(it0.exerciseId, t.custom), spec = specOf(it0.exerciseId);
     let hit = null;
     if (type === 'work' && reps > 0 && (kg > 0 || bwKg > 0)) {
       const best = Training.bestBefore(t.logs, it0.exerciseId, dateISO, logId);
@@ -636,49 +678,83 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     const next = Object.assign({}, row0, { weightKg: kg, reps: reps, done: true });
     if (bwKg > 0) next.bwKg = bwKg;
     if (hit) next.pr = hit.label || 'New best'; else delete next.pr;
-    const after = items.map((x, i) => (i === ii ? Object.assign({}, x, { sets: x.sets.map((s, k) => (k === si ? next : s)) }) : x));
-    mutate(n => {
-      n[ii].sets[si] = Object.assign({}, next, { id: n[ii].sets[si].id });
-      if (type === 'work' && !next.backOff) syncBackOff(n[ii]);
+    // The next set of the same lift, moved only when this one fell outside the range.
+    const follows = it0.sets.findIndex((x, k) => k > si && !x.done && isWorkRow(x));
+    const fit = wasDone || type !== 'work' || body || follows < 0 || it0.sets[follows].backOff || (it0.sets[follows].type || 'work') !== 'work' ? null
+      : Training.nextSetWeight(kg, reps, it0.target, ex, spec, usedKg(it0));
+    const planned = fit ? shownKg(Object.assign({}, it0, { sets: it0.sets.map((s, k) => (k === si ? next : s)) }), follows) : 0;
+    const moved = !!fit && fit.kg !== kg && (fit.why === 'down' ? planned > fit.kg + 0.01 : fit.why === 'up' && planned < fit.kg - 0.01);
+    const change = (row, made) => {
+      const was = +row.sets[si].weightKg || 0;
+      row.sets[si] = made;
+      if (moved) row.sets[follows].weightKg = fit.kg;
+      // Putting a weight right takes the sets still planned at the old one with it.
+      else if (wasDone && was && was !== kg) row.sets.forEach((x, k) => { if (k > si && !x.done && !x.backOff && (x.type || 'work') === 'work' && +x.weightKg === was) x.weightKg = kg; });
+      if (type === 'work' && !next.backOff) syncBackOff(row);
+    };
+    const after = items.map((x, i) => {
+      if (i !== ii) return x;
+      const row = Object.assign({}, x, { sets: x.sets.map(s => Object.assign({}, s)) });
+      change(row, next);
+      return row;
     });
-    setSel(null); setShift(0);
+    keep('set');
+    mutate(n => { change(n[ii], Object.assign({}, next, { id: n[ii].sets[si].id })); });
+    clean(); setAgo(0);
     if (kg > 0 && !t.prefs.sawWarmupHint) trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { sawWarmupHint: true }); });
     if (wasDone) return;   // putting a set right is not a new set: no rest, no fanfare
 
-    setUndo({ k: it0._k, si: si, prev: row0, ii: ii });
     // Two buzzes for a lift finished, one for a set: through a pocket they should not feel the same.
     const optional = after[ii].sets.some(s => !s.done && s.optional);
-    const liftOver = !after[ii].sets.some(s => !s.done && isWorkRow(s));
+    const liftOver = !isOpen(after[ii]);
     try { if (navigator.vibrate) navigator.vibrate(hit ? [30, 50, 30, 50, 90] : liftOver ? [14, 60, 22] : 15); } catch (_) {}
     if (hit) prFanfare(t.prefs);
-    setLift(l => ({ ii, n: (l.ii === ii ? l.n : 0) + 1 }));
 
-    // Where you go. Round a superset first; then the same lift; then the next one with work left,
-    // which is not always the next one along.
+    // Where you go. Round a superset first; then the same lift; then the first one with work left.
     const mate = mateDue(after, ii);
+    const ask = liftOver && !optional && !past && type === 'work' && planLeft(it0, si) > 0 && mate < 0;
     let to = ii;
     if (mate >= 0) to = mate;
-    else if (it0.superset) {
-      const back = after.findIndex(x => x.superset === it0.superset && x.sets.some(s => !s.done && isWorkRow(s)));
-      to = back >= 0 ? back : nextUnfinished(after, ii);
-    } else if (liftOver && !optional) to = nextUnfinished(after, ii);
-    if (to >= 0 && to !== ii) setFocus(to);
+    else if (it0.superset && after.some(x => x.superset === it0.superset && isOpen(x))) to = after.findIndex(x => x.superset === it0.superset && isOpen(x));
+    else if (liftOver && !optional) to = firstOpen(after);
+    // One question before the page turns, about the lift it is about.
+    if (ask) setAsking(m => Object.assign({}, m, { [it0._k]: true }));
+    if (to >= 0 && to !== ii && !ask) setFocus(to);
 
+    const lo = (it0.target && +it0.target.repLow) || 8, hi = (it0.target && +it0.target.repHigh) || Math.max(lo, 12);
+    const c = vsLastTime(next, String), up = setState(next, lo) === 'up';
+    const tone = moved && fit.why === 'down' ? 'short' : hit || up ? 'up' : null;
+    const said = type === 'warmup' ? 'Nice and loose.'
+      : moved ? (fit.why === 'down' ? 'Short of ' + lo : 'Past ' + hi) + ', so ' + wStr(fit.kg, it0.exerciseId) + ' next.'
+      : hit ? 'New best!' : up ? 'Beats last time!' : c && c.tone === 'level' ? 'Level with last time.' : lbMany(reps, 'rep') + ', in the book.';
     // A drop set and the next leg of a superset are defined by NOT resting into them.
     const follow = after[ii].sets[si + 1];
-    const none = mate >= 0 || (follow && follow.type === 'drop' && !follow.done) || (to < 0 && !optional);
-    if (t.prefs.restTimer && !none && !past) {
-      const secs = restFor(it0.target);
-      const goIi = to >= 0 ? to : ii;
-      setRest({ endsAt: Date.now() + secs * 1000, seconds: secs, alerted: false, goIi: goIi,
-        from: titleOf(after[goIi]) });
-    } else setRest(null);
+    const none = mate >= 0 || (follow && follow.type === 'drop' && !follow.done) || (to < 0 && !optional && !ask);
+    startRest(type === 'warmup' ? Math.min(45, restFor(it0.target, it0.exerciseId)) : restFor(it0.target, it0.exerciseId), to >= 0 ? to : ii, after, said, tone, none);
+  }
+  function startRest(secs, goIi, list, said, tone, none) {
+    if (!t.prefs.restTimer || none || past || !(secs > 0)) { setRest(null); return; }
+    setRest({ endsAt: Date.now() + secs * 1000, seconds: secs, alerted: false, goIi: goIi, from: titleOf(list[goIi]), said: said, tone: tone });
+  }
+  // An easy one before the first set. A tick and a short breather: it is not work, so it is not logged.
+  function warmStep(all) {
+    const key = it0.id || it0._k, n = all ? 9 : (warmed[key] || 0) + 1;
+    setUndos(u => u.concat({ items: items, focus: focus, label: 'set', warm: warmed }).slice(-40));
+    saveWarm(Object.assign({}, warmed, { [key]: n })); persist();
+    if (!all) startRest(Math.min(45, restFor(it0.target, it0.exerciseId)), focus, items, 'Nice and loose.', null, false);
+    clean();
+  }
+  // Weights this machine has shown before, so the next one up can be one of them.
+  function usedKg(it) {
+    const out = {};
+    t.logs.forEach(l => (l.sets || []).forEach(s => { if (s.exerciseId === it.exerciseId && s.done && +s.weightKg > 0) out[+s.weightKg] = 1; }));
+    return Object.keys(out).map(Number);
   }
   // What is left, as lines the engine can fit into the minutes you have.
-  const leftLines = () => items.map(it => ({ key: it._k, exerciseId: it.exerciseId, rest: restFor(it.target), superset: it.superset || null,
+  const leftLines = () => items.map(it => ({ key: it._k, exerciseId: it.exerciseId, rest: restFor(it.target, it.exerciseId), superset: it.superset || null,
     sets: it.sets.filter(s => !s.done && isWorkRow(s)).length, started: it.sets.some(s => s.done) })).filter(l => l.sets > 0);
   function applyFit(fit) {
-    const was = items.slice(), at = focus;
+    keep('cut');
     const by = k => fit.lines.filter(l => l.key === k)[0];
     const gone = fit.ops.filter(o => o.type === 'drop').map(o => o.key);
     const next = items.filter(it => gone.indexOf(it._k) < 0).map(it => {
@@ -689,61 +765,48 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     });
     mutate(n => { n.splice(0, n.length, ...next); });
     const i = next.findIndex(it => it.sets.some(s => !s.done && isWorkRow(s)));
-    setFocus(Math.max(0, i)); setSel(null); setShift(0);
-    showToast && showToast('Session cut to about ' + fit.after + ' min.', 'Undo', () => { mutate(n => { n.splice(0, n.length, ...was); }); setFocus(at); });
-  }
-  function undoLog() {
-    if (!undo) return;
-    const i = items.findIndex(x => x._k === undo.k);
-    if (i >= 0 && items[i].sets[undo.si]) {
-      mutate(n => {
-        n[i].sets[undo.si] = Object.assign({}, undo.prev, { id: n[i].sets[undo.si].id });
-        if (undo.bumpSi != null && n[i].sets[undo.bumpSi] && !n[i].sets[undo.bumpSi].done) n[i].sets[undo.bumpSi].weightKg = undo.bumpWas;
-        syncBackOff(n[i]);
-      });
-      setFocus(i);
-    }
-    setUndo(null); setSel(null); setShift(0); setRest(null);
+    setFocus(Math.max(0, i)); clean(); setSheet(null);
+    showToast && showToast('Session cut to about ' + fit.after + ' min.');
   }
   function untick(ii, si) {
+    keep('set');
     mutate(n => { n[ii].sets[si].done = false; delete n[ii].sets[si].pr; });
-    if (undo && undo.k === items[ii]._k && undo.si === si) { setUndo(null); setRest(null); }
-    setSel(null);
+    clean();
   }
-  /* How much was left on the set just logged. It answers itself: well over what the plan wanted and
-     the next set goes up one step, with the new weight said in the same breath. */
-  function rate(left) {
-    const i = undo ? items.findIndex(x => x._k === undo.k) : -1;
-    if (i < 0 || !items[i].sets[undo.si]) return;
-    const it = items[i], s = it.sets[undo.si], planned = planLeft(it, undo.si) || 0;
-    const nextSi = it.sets.findIndex((x, k) => k > undo.si && !x.done && isWorkRow(x) && !x.backOff);
-    const easy = left >= planned + 2;
-    const up = easy && nextSi >= 0 && +s.weightKg > 0;
-    const kg = up ? Training.round(+s.weightKg + Training.loadUnit(Training.byId(it.exerciseId, t.custom), specOf(it.exerciseId), +s.weightKg), 2) : null;
-    mutate(n => {
-      n[i].sets[undo.si].rir = left;
-      if (up) n[i].sets[nextSi].weightKg = kg;
-      else if (undo.bumpSi != null && n[i].sets[undo.bumpSi] && !n[i].sets[undo.bumpSi].done) n[i].sets[undo.bumpSi].weightKg = undo.bumpWas;
-    });
-    setUndo(u => u && Object.assign({}, u, { easy: easy, bump: kg },
-      up ? { bumpSi: nextSi, bumpWas: u.bumpSi === nextSi ? u.bumpWas : it.sets[nextSi].weightKg } : { bumpSi: null }));
+  // "Any more reps in you?" goes on the lift's last set, where next time's weight reads it. Then the page turns.
+  function answer(it, left) {
+    const i = items.findIndex(x => x._k === it._k);
+    setAsking(m => Object.assign({}, m, { [it._k]: false }));
+    if (left != null && i >= 0) {
+      const k = items[i].sets.map((s, si) => (s.done && isWorkRow(s) ? si : -1)).filter(x => x >= 0).pop();
+      if (k != null) mutate(n => { n[i].sets[k].rir = left; });
+    }
+    const to = firstOpen(items);
+    if (!signOff && to >= 0) goTo(to);
+  }
+  // Someone is on it. It goes behind everything still to do, with its partner if it has one.
+  function comeBack(ii) {
+    keep('order');
+    const g = items[ii].superset, mine = items.filter((x, i) => i === ii || (g && x.superset === g)), rest2 = items.filter(x => mine.indexOf(x) < 0);
+    const list = rest2.concat(mine);
+    mutate(n => { const by = {}; n.forEach(x => { by[x._k] = x; }); n.splice(0, n.length, ...list.map(x => by[x._k])); });
+    setFocus(Math.max(0, firstOpen(list))); clean(); setSheet(null); setAgo(0);
   }
   // Out of today, never out of the plan. What you have already logged on it stays; Undo puts it back.
   function skipLift(ii) {
     const it = items[ii], done = it.sets.filter(s => s.done);
-    const was = items.slice();
+    keep('skip');
     if (done.length) mutate(n => { n[ii].sets = n[ii].sets.filter(s => s.done); });
     else mutate(n => { n.splice(ii, 1); Training.dropBrokenGroups(n, 'superset'); });
     const rest2 = done.length ? items.map((x, i) => (i === ii ? Object.assign({}, x, { sets: done }) : x)) : items.filter((x, i) => i !== ii);
-    const at = nextUnfinished(rest2, done.length ? ii : ii - 1);
+    const at = firstOpen(rest2);
     setFocus(at >= 0 ? at : Math.max(0, Math.min(ii, rest2.length - 1)));
-    setSel(null); setShift(0);
-    showToast && showToast((done.length ? 'The rest of ' : '') + titleOf(it) + ' skipped this session.', 'Undo', () => {
-      mutate(n => { n.splice(0, n.length, ...was); }); setFocus(ii);
-    });
+    clean(); setSheet(null); setAgo(0);
+    showToast && showToast((done.length ? 'The rest of ' : '') + titleOf(it) + ' skipped this session.');
   }
 
   function addSet(ii) {
+    keep('sets');
     mutate(n => {
       const list = n[ii].sets;
       const last = list.filter(s => (s.type || 'work') === 'work').slice(-1)[0] || list[list.length - 1];
@@ -752,18 +815,19 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       list.push(Object.assign({}, last || { type: 'work' }, { id: 's' + trainUid(), done: false, reps: null, type: 'work', setIndex: list.length }));
     });
   }
-  function removeSet(ii, si) { mutate(n => { n[ii].sets.splice(si, 1); }); }
+  function removeSet(ii, si) { keep('sets'); clean(); mutate(n => { n[ii].sets.splice(si, 1); }); }
   function addWarmups(ii) {
+    keep('sets');
     mutate(n => {
       const it = n[ii];
       const work = it.sets.filter(s => (s.type || 'work') === 'work')[0];
-      const ups = Training.warmupSets((work && work.weightKg) || 0, Training.byId(it.exerciseId, t.custom), { count: it.warmups });
+      const ups = Training.warmupSets((work && work.weightKg) || 0, Training.byId(it.exerciseId, t.custom), { count: it.warmups, spec: specOf(it.exerciseId) });
       const rows = ups.map((u, i) => ({ setIndex: i, exerciseId: it.exerciseId, type: 'warmup', weightKg: u.weightKg, reps: null, targetReps: String(u.reps), rir: null, done: false, lastTime: null }));
       it.sets = rows.concat(it.sets.filter(s => (s.type || 'work') !== 'warmup'));
     });
   }
   function addExercise(exId) {
-    setPicking(false);
+    setPicking(false); keep('lift'); clean();
     mutate(n => {
       const fresh = Training.newItemFor(exId, { style: block && block.style, week: (session && session.week) || 1, custom: t.custom });
       const pre = Training.prefillSets({ exerciseId: exId, target: fresh.target }, t.logs, t.custom, preFor(exId));
@@ -774,6 +838,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     setFocus(items.length);
   }
   function removeExercise(ii) {
+    keep('lift'); clean();
     mutate(n => { n.splice(ii, 1); });
     setFocus(f => Math.max(0, Math.min(f, items.length - 2)));
   }
@@ -810,6 +875,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     const row = items[ii];
     if (!row || !row.choice || row.exerciseId === exId) return;
     if ((row.sets || []).some(x => x.done)) return;
+    keep('swap'); clean();
     mutate(n => { n[ii] = replacedRow(n[ii], exId); });
     if (past || !block || !session) return;
     trainUpdate(update, (tr) => {
@@ -835,7 +901,19 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   }
   function swapExercise(ii, exId) {
     const wasId = items[ii] && items[ii].exerciseId;
-    mutate(n => { n[ii] = replacedRow(n[ii], exId); });
+    keep('swap'); clean(); setSheet(null); setAgo(0);
+    // Part-way through, the sets you did stay where you did them and the new lift takes what is left.
+    const did = items[ii] ? items[ii].sets.filter(s => s.done && isWorkRow(s)).length : 0, left = items[ii] ? items[ii].sets.filter(s => !s.done && isWorkRow(s)).length : 0;
+    if (did && left && !past) {
+      mutate(n => {
+        const row = replacedRow(n[ii], exId);
+        row._k = trainUid(); row.id = 'swap_' + trainUid(); row.sets = row.sets.slice(0, left);
+        while (row.sets.length < left) row.sets.push(Object.assign({}, row.sets[row.sets.length - 1] || { type: 'work' }, { id: 's' + trainUid(), done: false, reps: null }));
+        n[ii].sets = n[ii].sets.filter(s => s.done); n[ii].superset = null;
+        n.splice(ii + 1, 0, row);
+      });
+      setFocus(ii + 1);
+    } else mutate(n => { n[ii] = replacedRow(n[ii], exId); });
     // Today is changed. Whether the BLOCK should change is a different question, and only the person
     // knows the answer: a machine being busy is today, a grip that suits you better is the rest of
     // the block. Asked only when there is something to ask about, which is when the movement we just
@@ -895,7 +973,6 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
      about order. */
   function applyOrder(keys) {
     const openKey = items[focus] && items[focus]._k;
-    const menuKey = typeof menuOpen === 'number' && items[menuOpen] ? items[menuOpen]._k : null;
     mutate(n => {
       const by = {};
       n.forEach(x => { by[x._k] = x; });
@@ -903,7 +980,6 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       Training.dropBrokenGroups(n, 'superset');
     });
     if (openKey != null && keys.indexOf(openKey) >= 0) setFocus(keys.indexOf(openKey));
-    if (menuKey != null && keys.indexOf(menuKey) >= 0) setMenuOpen(keys.indexOf(menuKey));
   }
   // The fine adjustment, from the movement's menu: one step, a row at a time.
   function move(ii, delta) {
@@ -911,11 +987,13 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     if (to < 0 || to >= items.length) return;
     const keys = items.map(x => x._k);
     keys.splice(to, 0, keys.splice(ii, 1)[0]);
+    keep('order');
     applyOrder(keys);
   }
   // Pair with the next movement. Supersets are almost always adjacent, so "make a superset" needing
   // a multi-select picker would be ceremony for nothing.
   function toggleSuperset(ii) {
+    keep('pair');
     mutate(n => {
       if (n[ii].superset) {
         const g = n[ii].superset;
@@ -935,6 +1013,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   // Everything the sign-off needs about the session that has just ended, gathered BEFORE the write
   // so it reads the same list the screen was showing. Facts only; Game.sessionPraise decides which
   // of them is worth leading with.
+  const lowOf = (it) => (it.target && +it.target.repLow) || 0;
   function signOffFacts() {
     const work = it => it.sets.filter(s => s.done && (s.type || 'work') !== 'warmup');
     const doneSets = items.reduce((a, it) => a + work(it).length, 0);
@@ -972,13 +1051,16 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       // no record of what just happened: you closed it and the only way to see what you had actually
       // lifted was to go and find the session in History.
       // The picture the session was drawn as, and what each lift did against last time.
-      cols: items.map(it => ({ key: it._k, name: titleOf(it), sets: it.sets.filter(x => (x.type || 'work') !== 'warmup' && (x.done || !x.optional)).map(setState) })).filter(c => c.sets.length),
+      cols: items.map(it => ({ key: it._k, name: titleOf(it), sets: it.sets.filter(x => (x.type || 'work') !== 'warmup' && (x.done || !x.optional)).map(x => setState(x, lowOf(it))) })).filter(c => c.sets.length),
+      ups: items.reduce((a, it) => a + work(it).filter(x => (x.type || 'work') === 'work' && x.lastTime && +x.lastTime.reps > 0 && setState(x, lowOf(it)) === 'up').length, 0),
+      seen: items.reduce((a, it) => a + work(it).filter(x => x.lastTime && +x.lastTime.reps > 0).length, 0),
       lifts: items.map(it => {
         const did = work(it), str = x => num(x.weightKg, it.exerciseId) + ' × ' + (x.reps == null ? '–' : x.reps);
         if (!did.length) return null;
-        const up = did.filter(x => setState(x) === 'up')[0], old = did.filter(x => x.lastTime && +x.lastTime.reps > 0)[0];
+        const up = did.filter(x => setState(x, lowOf(it)) === 'up')[0], old = did.filter(x => x.lastTime && +x.lastTime.reps > 0)[0];
         const vs = up && up.lastTime && +up.lastTime.reps > 0 ? up : old;
-        return { name: titleOf(it), up: !!up && !!old, best: did.some(x => x.pr), was: vs ? str(vs.lastTime) : null, now: str(up || vs || did[0]),
+        return { k: it._k, name: titleOf(it), kg: num(did[0].weightKg, it.exerciseId), note: (exNotes[it.exerciseId] || '').trim() || null,
+          reps: did.map(x => ({ n: x.reps == null ? '–' : x.reps, up: setState(x, lowOf(it)) === 'up', kg: num(x.weightKg, it.exerciseId) })), up: !!up && !!old, best: did.some(x => x.pr), was: vs ? str(vs.lastTime) : null, now: str(up || vs || did[0]),
           detail: setsSummary(did, kg => wStr(kg, it.exerciseId)) };
       }).filter(Boolean),
       next: past ? null : nextSession(block, session, t.logs.concat([{ sessionId: sessionId, blockId: blockId, dateISO: dateISO, endedAt: 'now', sets: log.sets }]), dateISO),
@@ -1013,6 +1095,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   }
   function finish() {
     openWas.current = t.open || null;
+    setRestState(null); clean(); setSheet(null);
     const facts = signOffFacts();
     trainUpdate(update, (tr, d) => {
       if (!past && block) noteStationSkips(tr);
@@ -1064,78 +1147,8 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
      how you should be spending your evening, and this app does not hold opinions about that. */
   const minsLeft = Math.round(items.reduce((a, it) => {
     const left = it.sets.filter(sx => !sx.done && isWorkRow(sx)).length;
-    return a + left * ((restFor(it.target) + 40) / 60);
+    return a + left * ((restFor(it.target, it.exerciseId) + 40) / 60);
   }, 0));
-  /* ---- the options ---------------------------------------------------------------------------
-     One sheet for this lift and the session. The things done mid-session are on it; the ones done once
-     a month are a tap further in. */
-  function renderMenu() {
-    const ii = menuOpen === 'session' ? -1 : menuOpen, it = items[ii];
-    const close = () => { setMenuOpen(null); setMenuMore(false); };
-    const after = it && items[ii + 1];
-    const ex = it && Training.byId(it.exerciseId, t.custom);
-    const started = it && it.sets.some(s => s.done);
-    const saves = after ? Math.round(Math.min(it.sets.filter(isWorkRow).length, after.sets.filter(isWorkRow).length) * restFor(it.target) / 60) : 0;
-    const work = it ? it.sets.filter(isWorkRow) : [];
-    const canStation = it && !past && block && !it.slot;
-    if (it && menuMore) {
-      return (
-        <Sheet title={titleOf(it)} onClose={close}>
-          <OptionRows onClose={close} rows={[
-            { label: 'Sets and reps', sub: it.target ? Training.setsLabel(it.target) + ' × ' + Training.repLabel(it.target).replace('-', '–') + ', today or for the rest of the programme' : 'No target on this one', disabled: !it.target, onClick: () => openTarget(ii) },
-            { label: exNotes[it.exerciseId] ? 'Edit note' : 'Add a note', sub: exNotes[it.exerciseId] || 'How it felt, what to change', onClick: () => setNoteOpen(it.exerciseId) },
-            { label: 'Machine setup', sub: setupOf(it.exerciseId) || 'Seat height, pad position, handles. Shown before your first set.', onClick: () => setSetupFor(ii) },
-            { label: 'Machine units', sub: specOf(it.exerciseId).explicit ? Training.specLabel(specOf(it.exerciseId)) : 'Follows your settings (' + unitLabel(units) + '). Tap if this one reads in pounds, pins or plates', onClick: () => setUnitsFor(ii) },
-            { label: 'Log warm-up sets', sub: 'Adds them above the working sets', disabled: started || specOf(it.exerciseId).unit === 'pin' || !(shownKg(it, 0) > 0), onClick: () => addWarmups(ii) },
-            row0 && ii === focus && row0.type !== 'warmup' && { label: 'This set is ' + (row0.type === 'drop' ? 'a drop set' : row0.type === 'failure' ? 'to failure' : 'a normal set'), sub: 'Tap to change it: normal, drop set, to failure', keepOpen: true, onClick: () => cycleType(ii, si0) },
-            row0 && ii === focus && it.sets.length > 1 && { label: row0.done ? 'Delete this set' : 'One set fewer', sub: row0.done ? 'Takes the logged set out' : 'Today only', onClick: () => removeSet(ii, si0) },
-            { label: 'Move earlier', disabled: ii === 0, keepOpen: true, onClick: () => move(ii, -1) },
-            { label: 'Move later', disabled: ii >= items.length - 1, keepOpen: true, onClick: () => move(ii, 1) },
-            started && { label: 'Take it out of the session', sub: 'Its logged sets go too', danger: true, onClick: () => removeExercise(ii) },
-          ]} />
-        </Sheet>
-      );
-    }
-    return (
-      <Sheet title={it ? titleOf(it) : name} onClose={close}>
-        {it && <OptionRows onClose={close} rows={[
-          { label: 'Swap this lift', sub: (it.alts && it.alts.length ? it.alts.length + (it.alts.length === 1 ? ' swap' : ' swaps') + ' from the plan first. ' : '') + 'Same sets and reps', onClick: () => (it.slot ? setSlotFor(ii) : setSwapping(ii)) },
-          it.superset ? { label: 'Stop pairing', sub: 'Back to normal rests', onClick: () => toggleSuperset(ii) }
-            : after && !after.superset && { label: 'Pair with ' + titleOf(after), sub: 'Go back and forth with no rest between. Saves about ' + saves + ' min', onClick: () => toggleSuperset(ii) },
-          ex && { label: 'How to do it', sub: Training.cueFor(it.exerciseId, t.custom) ? 'The one thing to get right, and why it is here' : 'Why it is here', onClick: () => setHelp('why:' + it.exerciseId) },
-          Training.exerciseHistory(t.logs, it.exerciseId).length > 0 && { label: 'History', sub: 'Every time you have done it', onClick: () => setPastFor(it.exerciseId) },
-          canStation && { label: 'Which machine here?', sub: it.gymMapped && ex ? ex.name : 'Pick or photograph the one you use', onClick: () => setStationFor(ii) },
-          { label: 'Add a set', sub: 'Makes it ' + (work.length + 1), onClick: () => addSet(ii) },
-          { label: started ? 'Skip the rest of it' : 'Skip this lift', sub: 'Today only. It stays in the plan', disabled: work.length > 0 && work.every(s => s.done), onClick: () => skipLift(ii) },
-          { label: 'More for this lift', sub: 'Sets and reps, notes, setup, units, order', keepOpen: true, onClick: () => setMenuMore(true) },
-        ]} />}
-        <div>
-          <SheetLabel>{past ? 'This session' : 'The session, ' + Math.max(1, Math.round(elapsed / 60)) + ' min in'}</SheetLabel>
-          <OptionRows onClose={close} rows={[
-            { label: 'Add a lift', sub: 'Something that is not in the plan', onClick: () => setPicking(true) },
-            !past && block && { label: 'Short on time', sub: 'About ' + minsLeft + ' min left. Cut it to fit', disabled: allWorkDone, onClick: () => setShortOpen(true) },
-            { label: 'Session notes', sub: notes ? notes.slice(0, 60) : 'How it felt, what to change next week', onClick: () => setNotesOpen(true) },
-            !past && { label: t.prefs.restTimer === false ? 'Turn the rest timer on' : 'Turn the rest timer off', sub: t.prefs.restTimer === false ? 'A countdown starts when you log a set' : 'No countdown after a set',
-              onClick: () => {
-                const on = t.prefs.restTimer === false;
-                trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { restTimer: on }); });
-                if (!on) setRest(null);
-              } },
-            { label: past ? 'Save and close' : 'Finish here', sub: doneSets ? doneSets + (doneSets === 1 ? ' set' : ' sets') + ' saved' : 'Nothing logged, so nothing saved', onClick: finish },
-          ]} />
-        </div>
-      </Sheet>
-    );
-  }
-
-  /* ---- the screen ------------------------------------------------------------------------------
-     Design 50. One lift at a time, and everything about it in reach of one thumb: the session drawn
-     as its sets, the set you are on, the weight, one strip that says the one thing worth saying, and
-     the reps to tap. There is no page to scroll and no table to keep level with. */
-  if (signOff) {
-    return <SessionSignOff db={db} facts={signOff} units={units} onDone={onFinish} onBack={reopen} />;
-  }
-
   const exNow = it0 ? Training.byId(it0.exerciseId, t.custom) : null;
   const specNowOf = it0 ? specOf(it0.exerciseId) : null;
   const unit = specNowOf ? machineSuffix(specNowOf, units).trim() : unitLabel(units);
@@ -1147,325 +1160,473 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     return isBodyweightLift(exId, t.custom) ? (v > 0 ? 'BW+' + v : v < 0 ? 'BW−' + (-v) : 'BW') : v > 0 ? String(v) : 'BW';
   };
   const say = (kg, exId) => (isBodyweightLift(exId, t.custom) || !(kg > 0) ? num(kg, exId) : wStr(kg, exId));
+  const name = (session && session.name) || (existing && existing.name) || 'Empty session';
+  const firstSentence = (s) => { const c = String(s || '').split(/(?<=[.!?])\s/)[0]; return c.length > 110 ? c.slice(0, 107).replace(/\s+\S*$/, '') + '…' : c; };
+
+  /* What next time looks like, by the rule that will actually write next time's page
+     (Training.progressExercise), so the finish page cannot promise a weight the plan does not give. */
+  const nextTime = (it) => {
+    const did = it.sets.filter(s => s.done && (s.type || 'work') === 'work');
+    if (!block || !it.target || !did.length || isBodyweightLift(it.exerciseId, t.custom)) return null;
+    const p = Training.progressExercise(it.target, did, Training.byId(it.exerciseId, t.custom), { style: block.style, spec: specOf(it.exerciseId) });
+    return p.action === 'load' && +p.weightKg > 0 ? { k: it._k, name: titleOf(it), to: wStr(p.weightKg, it.exerciseId) } : null;
+  };
+  // Level three times running, by the check the plan already uses, on a line there are weeks left to change.
+  const stuck = (it) => {
+    if (!block || !session || !it.id || !it.sets.some(s => s.done && isWorkRow(s))) return false;
+    if (Training.slotReach(block, session.id, it.id, (session.week || 1) + 1) < 1) return false;
+    const pre = Training.prefillSets({ exerciseId: it.exerciseId, target: it.target || {} }, t.logs, t.custom, preFor(it.exerciseId));
+    return !!pre.stalled;
+  };
+  const picker = swapping != null && (
+    <ExercisePicker db={db} update={update} title={signOff ? 'Swap from next week' : 'Replace movement'}
+      basedOn={items[swapping] && items[swapping].exerciseId}
+      offer={Training.replacementsFor(items[swapping] || {}, {
+        style: block && block.style, custom: t.custom,
+        equipment: gym ? Training.gymEquipment(gym).equipment : t.prefs.equipment,
+        dislikes: t.prefs.dislikes,
+        currentExerciseIds: items.map(x => x.exerciseId),
+      })}
+      onPick={(id) => { if (signOff) swapFromNextWeek(swapping, id); else swapExercise(swapping, id); setSwapping(null); }}
+      onClose={() => setSwapping(null)} />
+  );
+  // Chosen on the finish page: today stays as it was lifted, and the plan changes from next week.
+  function swapFromNextWeek(ii, exId) {
+    const it = items[ii], to = Training.byId(exId, t.custom), was = JSON.parse(JSON.stringify(block.sessions));
+    trainUpdate(update, (tr) => { const b = tr.blocks.filter(x => x.id === block.id)[0]; if (b) Training.swapSlotInBlock(b, session.id, it.id, exId, (session.week || 1) + 1); });
+    setNextSwap(m => Object.assign({}, m, { [it._k]: to ? to.name : exId }));
+    showToast && showToast((to ? to.name : 'Changed') + ' from next week.', 'Undo', () => {
+      trainUpdate(update, (tr) => { const b = tr.blocks.filter(x => x.id === block.id)[0]; if (b) b.sessions = was; });
+      setNextSwap(m => { const o = Object.assign({}, m); delete o[it._k]; return o; });
+    });
+  }
+
+  if (signOff) {
+    const askIt = items.filter(it => asking[it._k]).pop();
+    return (
+      <>
+        <SessionSignOff db={db} facts={signOff} units={units} onDone={onFinish} onBack={reopen}
+          next={items.map(nextTime).filter(Boolean)}
+          stuck={items.map((it, i) => ({ it, i })).filter(x => stuck(x.it)).map(x => ({ k: x.it._k, name: titleOf(x.it), to: nextSwap[x.it._k] || null, onSwap: () => setSwapping(x.i) }))}
+          ask={askIt ? { name: titleOf(askIt), onPick: (v) => answer(askIt, v) } : null} />
+        {picker}
+      </>
+    );
+  }
+
   const lo = (tgt0 && +tgt0.repLow) || 8, hi = (tgt0 && +tgt0.repHigh) || Math.max(lo, 12);
-  const kgNow = row0 ? shownKg(it0, si0) : 0;
-  const last0 = row0 && row0.lastTime && +row0.lastTime.reps > 0 ? row0.lastTime : null;
-  const lastKg = last0 ? +last0.weightKg || 0 : null;
-  const gold = last0 ? padGold(lo, { reps: last0.reps, weightKg: lastKg }, kgNow) : null;
-  const from = Math.max(1, padWindow(lo, hi, row0 && row0.done ? +row0.reps : gold || (last0 && +last0.reps) || 0) + shift);
-  const jump = hi > 20 ? 10 : 5;
+  const sel0 = !!(sel && it0 && sel.k === it0._k), fixing = sel0 && row0 && row0.done;
+  const kgNow = row0 ? (fixing && draft != null ? draft : shownKg(it0, si0)) : 0;
   const needsWeight = !!row0 && !body && !(kgNow > 0) && !noWeight[it0._k];
   const work0 = it0 ? it0.sets.filter(isWorkRow) : [];
   const liftDone = !!it0 && work0.length > 0 && work0.every(s => s.done);
   const leave0 = row0 ? planLeft(it0, si0) : null;
-  const nextIi = it0 ? nextUnfinished(items, focus) : -1;
   const partner = it0 && it0.superset ? items.filter(x => x !== it0 && x.superset === it0.superset)[0] : null;
-  const nth = row0 ? it0.sets.slice(0, si0 + 1).filter(s => (s.type || 'work') !== 'warmup').length : 0;
-  const typeName = row0 && (SET_TYPES.filter(x => x.v === (row0.type || 'work'))[0] || SET_TYPES[0]);
-  const name = (session && session.name) || (existing && existing.name) || 'Empty session';
-  const sel0 = sel && it0 && sel.k === it0._k;
-  const mapped = it0 && it0.gymMapped && exNow && exNow.name !== titleOf(it0) ? 'On ' + exNow.name : null;
-  const under = askKit ? null : mapped
-    || (it0 && it0.slot && it0.slot.answered && Training.slotOf(it0.slot.key) ? Training.slotOf(it0.slot.key).name + ' in the plan' : null)
-    || (it0 && it0.baseExerciseId && it0.baseExerciseId !== it0.exerciseId ? 'Instead of ' + ((Training.byId(it0.baseExerciseId, t.custom) || {}).name || 'the plan’s lift').toLowerCase() : null)
-    || (it0 && it0.id && session && (session.exercises || []).some(x => x.id === it0.id && x.addedBy) ? 'Added by Macrosaurus' : null);
+  const freshLift = !!row0 && !it0.sets.some(s => s.done);
+  const openIi = firstOpen(items);
+  const asks = !!it0 && !!asking[it0._k] && !sel0;
 
-  // Shorter phones get a shorter picture, so the reps stay on the first screen.
-  const tall = typeof window !== 'undefined' ? window.innerHeight || 800 : 800;
-  const room = tall < 700 ? 42 : tall < 790 ? 60 : 80;
-  const cols = items.map((it, i) => {
-    const rows = it.sets.map((s, si) => ({ s, si })).filter(x => (x.s.type || 'work') !== 'warmup');
-    const mateAfter = !!it.superset && !!items[i + 1] && items[i + 1].superset === it.superset;
-    return { key: it._k, name: titleOf(it), word: liftWord(it.exerciseId, t.custom), sets: rows.map(x => setState(x.s)), on: i === focus,
-      now: i === focus && si0 >= 0 ? rows.findIndex(x => x.si === si0) : -1, join: mateAfter, joined: !!it.superset };
-  });
+  /* The pencil column: this lift the last few times it was done, by the day it was done. */
+  const pages = it0 ? lbPages(t.logs, it0.exerciseId, it0.id, dateISO, logId, 3) : [];
+  const page = pages[Math.min(ago, Math.max(0, pages.length - 1))] || null;
+  const nthOf = (si) => it0.sets.slice(0, si + 1).filter(s => (s.type || 'work') !== 'warmup').length - 1;
+  const wasAt = (si, pg) => { const x = pg && pg.sets[nthOf(si)]; return x && +x.reps > 0 ? x : null; };
+  const was0 = row0 && row0.type !== 'warmup' ? (pages[0] ? wasAt(si0, pages[0]) : row0.lastTime && +row0.lastTime.reps > 0 ? row0.lastTime : null) : null;
 
-  // The warm-up, as weights, for the first set of a lift. Nothing to tick: a suggestion you act on.
-  const ups = row0 && !work0.some(s => s.done) && !it0.sets.some(s => s.type === 'warmup') && kgNow > 0 && !body && specNowOf.unit !== 'pin'
-    ? Training.warmupSets(kgNow, exNow, { count: it0.warmups }) : [];
+  /* The easy ones, up to the first set. Asked for when the plan asks for them, or when this is the
+     first lift to touch the muscle; after that you are warm. */
+  const muscle0 = exNow && (exNow.primary || [])[0];
+  const cold = !!it0 && (it0.warmups != null || !items.slice(0, focus).some(x => ((Training.byId(x.exerciseId, t.custom) || {}).primary || [])[0] === muscle0));
+  const ups = row0 && freshLift && !past && !it0.sets.some(s => s.type === 'warmup') && kgNow > 0 && !body && specNowOf.unit !== 'pin'
+    ? Training.warmupSets(kgNow, exNow, { count: it0.warmups, spec: specNowOf }) : [];
+  const upAt = it0 ? warmed[it0.id || it0._k] || 0 : 0;
+  const warm = cold && !sel0 && ups[upAt] ? ups[upAt] : null;
   const warmLine = ups.length ? 'Warm up ' + ups.map(u => Training.toMachine(u.weightKg, specNowOf) + ' × ' + u.reps).join(', ') : null;
-  const barLine = row0 && t.prefs.plateCalc !== false && exNow && Training.usesBar(exNow) && kgNow > 0 && specNowOf.unit !== 'pin' ? plateBarLine(kgNow, units) : null;
-  const firstSentence = (s) => { const c = String(s || '').split(/(?<=[.!?])\s/)[0]; return c.length > 110 ? c.slice(0, 107).replace(/\s+\S*$/, '') + '…' : c; };
-  const freshLift = !!row0 && !work0.some(s => s.done);
-  const effort = leave0 == null ? null : leave0 > 0 ? 'leave ' + leave0 + ' in the tank' : 'to failure';
+  const barKg = warm ? warm.weightKg : kgNow;
+  const barLine = row0 && t.prefs.plateCalc !== false && exNow && Training.usesBar(exNow) && barKg > 0 && specNowOf.unit !== 'pin' ? plateBarLine(barKg, units) : null;
 
-  /* THE STRIP. One thing at a time, most urgent first, so there is never a column of notices to read
-     past: the rest you are in, a question about today, a question about this lift, what to know before
-     the first set, and otherwise what you are up against. */
-  const strip = (() => {
-    if (!it0) return null;
-    if (rest) {
-      const u = undo && items.filter(x => x._k === undo.k)[0];
-      const us = u && u.sets[undo.si];
-      const planned = us ? planLeft(u, undo.si) : null;
-      const over = restLeft <= 0;
-      const asks = us && us.done && planned > 0;
-      return (
-        <>
-          <div aria-hidden="true" className="absolute left-0 top-0" style={{ height: 4, background: 'var(--set-done)', transition: 'width 1s linear', width: (rest.seconds > 0 ? Math.max(0, Math.min(100, restLeft / rest.seconds * 100)) : 0) + '%' }} />
-          <div className="flex items-center">
-            <span className="num tl-clock" role="timer">{over ? 'Go' : fmtClock(restLeft)}</span>
-            <span className="sr-only" aria-live="assertive">{over ? 'Rest over, next set' : ''}</span>
-            <button type="button" className="tl-link" aria-label="Thirty seconds more rest" onClick={() => setRest(r => r && Object.assign({}, r, { endsAt: Math.max(Date.now(), r.endsAt) + 30000, seconds: r.seconds + 30, alerted: false }))}>+30 s</button>
-            <button type="button" className="tl-link" style={{ paddingRight: 0 }} onClick={() => setRest(null)}>Skip rest</button>
-          </div>
-          {asks ? (
-            <div className="flex items-center gap-2.5">
-              <span className="flex-1 text-[13px]" style={{ lineHeight: '17px' }}>
-                {undo.bump ? 'Too easy. Next set is ' + say(undo.bump, u.exerciseId) + '.'
-                  : us.rir == null ? 'Reps you had left?' : us.rir < planned ? 'Closer than planned. Hold the weight.' : 'Right on plan.'}
-              </span>
-              <LeftScale value={us.rir == null ? null : Math.min(4, us.rir)} onPick={rate} />
-            </div>
-          ) : (
-            <div>
-              <p style={{ fontWeight: 600 }}>{undo && undo.k !== it0._k ? (partner && undo.k === partner._k ? 'Back to ' : 'Next: ') + titleOf(it0) : !row0 ? 'That was the last one.' : row0.optional ? 'One more is optional.' : row0.backOff ? 'Back-off set, 15% under your top set' : 'Same again' + (effort ? ', ' + effort : '') + '.'}</p>
-              <small>{freshLift && warmLine ? warmLine : last0 ? 'Last time ' + say(lastKg, it0.exerciseId) + ' × ' + last0.reps : minsLeft > 0 ? 'About ' + minsLeft + ' min left' : ''}</small>
-            </div>
-          )}
-        </>
-      );
+  const prevDone = row0 ? it0.sets.slice(0, si0).filter(s => s.done && (s.type || 'work') === 'work' && !s.backOff).pop() : null;
+  const guess = !row0 ? 0 : fixing ? +row0.reps || lo : row0.type === 'warmup' ? parseInt(row0.targetReps, 10) || 8 : lbLikely(prevDone, was0, body ? 0 : kgNow, tgt0);
+  const repsNow = reps != null ? reps : guess;
+  const effort = row0 && row0.backOff ? '15% under your top set' : leave0 == null ? '' : row0.type === 'drop' ? 'Drop set' : leave0 > 0 ? 'Stop ' + leave0 + ' short' : 'All you have';
+  const lastRow = !!row0 && si0 === it0.sets.length - 1;
+
+  // The one thing to do next, the way a page of a logbook sets it: a rep more, or the new weight.
+  const goal = () => {
+    if (!it0) return 'Nothing in it yet. Add what you are about to do.';
+    if (askKit) return 'What are you using today?';
+    if (fixing) return 'Put it right, then keep it.';
+    if (!row0 || asks) return liftDone ? 'All done here.' : 'Nothing left on this one.';
+    if (warm) return 'Warm-up. ' + warm.reps + ' easy ' + (warm.reps === 1 ? 'one' : 'ones') + '.';
+    if (row0.type === 'warmup') return 'Warm-up. Keep it easy.';
+    if (needsWeight) {
+      const ref = !pages.length && Training.lastReference(t.logs, it0.exerciseId, today, t.custom);
+      return ref && ref.borrowed ? 'New to you. You did ' + wStr(ref.best.weightKg, it0.exerciseId) + ' × ' + ref.best.repsAtBest + ' on ' + ((Training.byId(ref.fromId, t.custom) || {}).name || 'the plain version').toLowerCase() + '.' : 'New to you. Pick a weight you know you can do.';
     }
-    const ask = (text, yes, onYes, no, onNo) => (
-      <>
-        <p>{text}</p>
-        <div className="flex justify-end" style={{ marginBottom: -8 }}>
-          <button type="button" className="tl-link quiet" onClick={onNo}>{no}</button>
-          <button type="button" className="tl-link" style={{ paddingRight: 0 }} onClick={onYes}>{yes}</button>
-        </div>
-      </>
-    );
-    if (adjust) {
-      return ask(<><b>Readiness {readiness}.</b> {adjust.text}</>, adjust.action === 'trim' ? 'Trim it' : 'Ease off', () => {
-        mutate(n => {
-          (adjust.drop || []).slice().sort((a, b) => b.index - a.index).forEach(d => { n.splice(d.index, 1); });
-          if (adjust.rirDelta) n.forEach(it => {
-            if (it.target) it.target = Object.assign({}, it.target, { rir: Math.min(5, (it.target.rir || 2) + adjust.rirDelta) });
-            it.sets.forEach(s => { if (s.targetRir != null) s.targetRir = Math.min(5, s.targetRir + adjust.rirDelta); });
-          });
-        });
-        showToast && showToast(adjust.action === 'trim' ? 'Session trimmed for today.' : 'Session eased off for today.');
-        setAdjust(null);
-      }, 'Run as written', () => setAdjust(null));
-    }
-    if (unavailable.length > 0) {
-      return ask(<><b>Not at {gym ? gym.name : 'this gym'}:</b> {unavailable.map(u => (Training.byId(u.exerciseId, t.custom) || {}).name).filter(Boolean).join(', ')}.</>, 'Swap them', () => {
-        mutate(n => { unavailable.forEach(u => { if (u.alt && n[u.index]) n[u.index] = replacedRow(n[u.index], u.alt); }); });
-        showToast && showToast('Swapped for what is here.');
-        setUnavailable([]);
-      }, 'Leave them', () => setUnavailable([]));
-    }
-    if (askKit) return null;
+    if (it0.technique && lastRow && it0.technique.length < 60) return 'Last set: ' + it0.technique.replace(/\.$/, '') + '.';
+    if (row0.backOff) return 'Lighter set, 15% under your top one.';
+    if (row0.optional) return 'Optional. Got another one in you?';
+    if (session && session.deload && freshLift) return 'Easy week. Same weight, plenty left.';
+    const range = lo === hi ? lo : lo + ' to ' + hi;
+    if (!was0) return pages.length ? 'Extra set. Get ' + lo + ' or more.' : 'First time in the book. Get ' + range + '.';
+    const w = +was0.weightKg || 0, r = +was0.reps;
+    if (kgNow > w + 0.01 && !body) return (prevDone && +prevDone.weightKg < kgNow - 0.01 ? 'Up a notch. Get ' : 'Up from ' + wStr(w, it0.exerciseId) + '. Get ') + lo + ' or more.';
+    if (kgNow < w - 0.01) return (prevDone && +prevDone.weightKg > kgNow + 0.01 ? 'Lighter now. Get ' : 'Lighter today. Get ') + range + '.';
+    return r + ' last time. Get ' + (r + 1) + '.';
+  };
+  const restOn = rest ? items[rest.goIi != null && items[rest.goIi] ? rest.goIi : focus] : null;
+  const restNext = () => {
+    if (!restOn) return 'Rest is up';
+    const i = items.indexOf(restOn), si = restOn.sets.findIndex(s => !s.done && isWorkRow(s));
+    if (si < 0) return openIi >= 0 ? 'Next: ' + titleOf(items[openIi]) : 'That was the last one';
+    const rl = restOn.target ? Training.repLabel(restOn.target).replace('-', ' to ') : '';
+    return (i !== focus ? titleOf(restOn) + ', ' : '') + say(shownKg(restOn, si), restOn.exerciseId) + (rl ? ', ' + rl : '');
+  };
+  const restAge = rest ? rest.seconds - restLeft : 0;
+  const stageRest = rest && !past ? { left: restLeft, total: rest.seconds, tone: rest.tone, next: restNext(),
+    said: restAge < 6 && rest.said ? rest.said : asks && openIi >= 0 ? 'Next: ' + titleOf(items[openIi]) : restOn && restOn !== it0 ? 'Next: ' + titleOf(restOn) : goal() } : null;
+
+  // Under the name: how the machine is set for you, or whose it is, and what to load.
+  const setup0 = it0 ? setupOf(it0.exerciseId) : '';
+  const mapped = it0 && it0.gymMapped && exNow && exNow.name !== titleOf(it0) ? 'On ' + exNow.name : null;
+  const under = askKit || !it0 ? null : mapped
+    || (it0.slot && it0.slot.answered && Training.slotOf(it0.slot.key) ? Training.slotOf(it0.slot.key).name + ' in the plan' : null)
+    || (it0.baseExerciseId && it0.baseExerciseId !== it0.exerciseId ? 'Instead of ' + ((Training.byId(it0.baseExerciseId, t.custom) || {}).name || 'the plan’s lift').toLowerCase() : null)
+    || (it0.id && session && (session.exercises || []).some(x => x.id === it0.id && x.addedBy) ? 'Added by Macrosaurus' : null)
+    || (partner ? 'Paired with ' + titleOf(partner) : null);
+  const sub = [under, setup0, barLine ? barLine.charAt(0).toUpperCase() + barLine.slice(1) : null].filter(Boolean).join(' · ') || (it0 && it0.planNote && firstSentence(it0.planNote).length <= 90 ? firstSentence(it0.planNote) : 'How to do it, and your best');
+
+  const note0 = it0 ? exNotes[it0.exerciseId] || '' : '';
+  const oldNote = pages.filter(p => p.note)[0];
+  // A note that says where the seat goes is a set-up, and a set-up is shown before the first set for good.
+  const setupish = !!note0 && /\b(seat|pad|pin|handle|notch|hole|bench|height|peg|setting|slot|back ?rest)\b/i.test(note0) && note0.trim() !== setup0;
+
+  // Two taps in the same second are one set. A thumb on a bench bounces.
+  const once = (fn) => () => { const now = Date.now(); if (now - lastTap.current < 700) return; lastTap.current = now; fn(); };
+  const write = once(() => logSet(repsNow, fixing ? kgNow : null));
+  const setKg = (kg) => { if (fixing) setDraft(kg); else { setField(focus, si0, 'weightKg', kg); if (kg === 0) setNoWeight(m => Object.assign({}, m, { [it0._k]: true })); } setReps(fixing ? reps : null); };
+  const stepReps = (d) => setReps(Math.max(1, Math.min(60, repsNow + d)));
+  const flipLift = (d) => { const to = focus + d; if (to >= 0 && to < items.length) goTo(to); };
+
+  /* One question at a time, on a strip above the button and never in place of it: about today, then
+     about this lift. Nothing here stops you logging the set. */
+  const ask = (text, yes, onYes, no, onNo) => (
+    <div className="lb-ask">
+      <p>{text}</p>
+      <div className="flex"><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={onYes}>{yes}</button><button type="button" className="tl-link quiet" onClick={onNo}>{no}</button></div>
+    </div>
+  );
+  const question = !it0 || askKit || asks || sel0 ? null : adjust ? ask(<><b>Readiness {readiness}.</b> {adjust.text}</>, adjust.action === 'trim' ? 'Trim it' : 'Ease off', () => {
+    keep('ease');
+    mutate(n => {
+      (adjust.drop || []).slice().sort((a, b) => b.index - a.index).forEach(d => { n.splice(d.index, 1); });
+      if (adjust.rirDelta) n.forEach(it => {
+        if (it.target) it.target = Object.assign({}, it.target, { rir: Math.min(5, (it.target.rir || 2) + adjust.rirDelta) });
+        it.sets.forEach(s => { if (s.targetRir != null) s.targetRir = Math.min(5, s.targetRir + adjust.rirDelta); });
+      });
+    });
+    showToast && showToast(adjust.action === 'trim' ? 'Session trimmed for today.' : 'Session eased off for today.');
+    setAdjust(null);
+  }, 'Run as written', () => setAdjust(null))
+    : unavailable.length > 0 ? ask(<><b>Not at {gym ? gym.name : 'this gym'}:</b> {unavailable.map(u => (Training.byId(u.exerciseId, t.custom) || {}).name).filter(Boolean).join(', ')}.</>, 'Swap them', () => {
+      keep('swap');
+      mutate(n => { unavailable.forEach(u => { if (u.alt && n[u.index]) n[u.index] = replacedRow(n[u.index], u.alt); }); });
+      showToast && showToast('Swapped for what is here.');
+      setUnavailable([]);
+    }, 'Leave them', () => setUnavailable([]))
     // Which lift, then which machine for it.
-    if (it0.choice && !it0.slot && freshLift) {
-      return <><p>The plan gives you a choice.</p><ChoiceToggle item={it0} custom={t.custom} onPick={(id) => pickChoice(focus, id)} locked={false} /></>;
-    }
-    if (!past && row0 && !row0.done && block && !stationDone[it0._k] && !setupOf(it0.exerciseId) && Training.stationAsks(block, it0, gym, t.custom, t.prefs.stationSkips)) {
-      return ask(<><b>Which machine here?</b> Pick the exact one, so your numbers stay on the same machine. Asked once.</>, 'Pick my machine', () => setStationFor(focus), 'No particular one', () => pickStation(focus, null));
-    }
-    if (it0.note && it0.swap) return ask(it0.note, 'Change it', () => setSwapping(focus), 'Keep it', () => mutate(n => { n[focus].swap = null; }));
-    if (liftDone && !sel0) {
-      const line = soFarLine(work0, kg => wStr(kg, it0.exerciseId));
-      return <><p>{line ? line.text.replace(' so far', '').replace(' so far', '') : work0.length > 1 ? 'All ' + work0.length + ' sets logged.' : 'Set logged.'}</p><small>Tap a set above to change it.</small></>;
-    }
-    const rows = [];
-    let head = null;
-    if (freshLift) {
-      const setup = setupOf(it0.exerciseId);
-      const intro = style.toFailure && tgt0 && (tgt0.rirLast == null ? tgt0.rir : tgt0.rirLast) > 0;
-      head = partner && undo && undo.k === partner._k ? 'Straight in, no rest. You rest after this one.'
-        : session && session.deload ? 'Deload week. Same weight, half the work, plenty left in the tank.'
-        : it0.note || (it0.planNote ? firstSentence(it0.planNote) : null)
-        || (exNow && Training.cueFor(it0.exerciseId, t.custom) ? firstSentence(Training.cueFor(it0.exerciseId, t.custom)) : null)
-        || (intro ? 'Intro week. Leave a little on the last set.' : null);
-      if (setup) rows.push('Setup: ' + setup);
-      if (warmLine) rows.push(warmLine);
-      if (!last0) {
-        const ref = Training.lastReference(t.logs, it0.exerciseId, today, t.custom);
-        if (ref && ref.borrowed) rows.push('New to this one. On ' + ((Training.byId(ref.fromId, t.custom) || {}).name || 'the plain version').toLowerCase() + ' you did ' + wStr(ref.best.weightKg, it0.exerciseId) + ' × ' + ref.best.repsAtBest);
-      }
-    } else if (it0.technique && si0 === it0.sets.length - 1 && !row0.done) {
-      head = 'Last set: ' + it0.technique;
-    } else if (row0.backOff && !row0.done) {
-      head = 'Back-off set, 15% under your top set.';
-    } else if (row0.optional) {
-      head = 'Optional. Do it if you have another one in you.';
-    } else {
-      head = sel0 && row0.done ? 'Put the weight right, then tap the reps.' : partner ? 'Paired with ' + titleOf(partner) + '.' : 'Ready when you are.';
-    }
-    if (barLine) rows.push(barLine.charAt(0).toUpperCase() + barLine.slice(1));
-    if (!head && !rows.length) head = 'Pick a weight you know you can do.';
-    return (
-      <div className="flex items-center gap-3">
-        <SessionBuddy db={db} pattern={exNow && exNow.pattern} trigger={lift.n} big />
-        <div className="min-w-0 flex-1 flex flex-col gap-1">
-          {head && <p className="line-clamp-3">{head}</p>}
-          {rows.slice(0, 2).map((r, i) => <small key={i}>{r}</small>)}
-        </div>
-      </div>
-    );
-  })();
+    : it0.choice && !it0.slot && freshLift ? <div className="lb-ask"><p className="mb-2">The plan gives you a choice.</p><ChoiceToggle item={it0} custom={t.custom} onPick={(id) => pickChoice(focus, id)} locked={false} /></div>
+    : !past && row0 && block && !stationDone[it0._k] && !setup0 && Training.stationAsks(block, it0, gym, t.custom, t.prefs.stationSkips)
+      ? ask(<><b>Which machine here?</b> Pick the exact one and your numbers stay on it. Asked once.</>, 'Pick my machine', () => setStationFor(focus), 'No particular one', () => pickStation(focus, null))
+    : it0.swap && freshLift ? ask('Level 3 times running. A change of lift usually moves it.', 'Change it', () => setSwapping(focus), 'Keep it', () => mutate(n => { n[focus].swap = null; }))
+    : setupish && !past ? ask('Is that how you set the machine up?', 'Save as set-up', () => saveSetup(focus, note0), 'Just a note', () => setNoSetup(m => Object.assign({}, m, { [note0]: true })))
+    : null;
+  const showQuestion = question && !(setupish && noSetup[note0]) ? question : null;
 
-  const logged = undo && !sel0 && items.filter(x => x._k === undo.k)[0];
-  const loggedRow = logged && logged.sets[undo.si];
-  const padTitle = sel0 && row0 ? (row0.done ? 'Change set ' + nth : 'Set ' + nth)
-    : needsWeight ? 'Set the weight first'
-    : loggedRow && loggedRow.done && rest ? (loggedRow.pr ? 'New best · ' : 'Logged ') + num(loggedRow.weightKg, logged.exerciseId) + ' × ' + loggedRow.reps
-    : 'Tap the reps you got';
-  // What the colours on the pad mean, said where they are.
-  const padHint = needsWeight ? null : sel0 && row0 && row0.done ? 'Gold is what you logged' : gold ? (kgNow > (lastKg || 0) + 0.01 && lastKg > 0 ? 'Gold is as good as last time' : 'Gold matches last time') : 'Outlined is what the plan asks';
-  const gone = it0 && items[focus];
+  const tabs = items.map((it, i) => {
+    const w = it.sets.filter(isWorkRow), did = w.filter(s => s.done).length;
+    return { key: it._k, name: titleOf(it), did: did, of: w.length, on: i === focus, full: w.length > 0 && did === w.length, pair: !!it.superset, join: !!it.superset && !!items[i + 1] && items[i + 1].superset === it.superset };
+  });
+  const wrote = (it) => it.sets.filter(s => s.done && (s.type || 'work') !== 'warmup');
+  const undoBtn = undos.length > 0 && <button type="button" className="tl-link" onClick={undoLast} aria-label={'Undo the last ' + ({ set: 'set', swap: 'swap', skip: 'skip', pair: 'pairing', order: 'move' }[undos[undos.length - 1].label] || 'change')}>Undo</button>;
+  const effortBox = (it) => <EffortAsk onPick={(v) => answer(it, v)} />;
+
+  const unitWord = body ? 'kg added' : unit;
+  const lines = !it0 || askKit ? [] : it0.sets.map((s, si) => ({ s, si })).filter(x => !(x.s.type === 'warmup' && x.s.done && x.si !== si0));
 
   return (
-    <div className="tl fade-in">
-      <div className="tl-head">
-        <button type="button" onClick={onExit} aria-label={past ? 'Back. Changes are saved' : 'Back to Train. The session keeps running'}><Icon.arrow_left width="24" /><span>Train</span></button>
-        <button type="button" onClick={() => setListOpen(true)} disabled={!items.length} aria-label={'Every lift in this session. ' + doneSets + ' of ' + totalSets + ' sets done'}
-          className="flex-1 min-w-0 text-[13px]" style={{ color: 'var(--muted)' }}>
-          <span className="block truncate text-[15px]" style={{ color: 'var(--text)', fontWeight: 600, lineHeight: '18px' }}>{past ? 'Editing ' + relativeDay(dateISO, today).toLowerCase() : name}</span>
-          <span className="block tnum" style={{ lineHeight: '16px' }}>{doneSets} of {totalSets} sets done</span>
-        </button>
-        <button type="button" onClick={() => setMenuOpen(it0 ? focus : 'session')} aria-label="Options for this lift and the session"><span>Options</span></button>
+    <div className="tl lb fade-in" ref={pageRef}
+      onTouchStart={e => { const p = e.touches[0]; swipe.current = e.target.closest && e.target.closest('input,.lb-tabs,.lb-strip,[role=dialog],.fixed') ? null : { x: p.clientX, y: p.clientY }; }}
+      onTouchEnd={e => { const a = swipe.current, p = e.changedTouches[0]; swipe.current = null; if (!a || sheet) return; const dx = p.clientX - a.x; if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(p.clientY - a.y)) flipLift(dx < 0 ? 1 : -1); }}>
+      <div className="lb-top">
+        <button type="button" onClick={onExit} aria-label={past ? 'Back. Changes are saved' : 'Back to Train. The session keeps running'}><Icon.arrow_left width="24" /></button>
+        <span className="truncate">{past ? 'Editing ' + relativeDay(dateISO, today).toLowerCase() : name}</span>
+        <button type="button" onClick={() => setSheet('all')} aria-label={'All lifts in this session. ' + doneSets + ' of ' + totalSets + ' sets done'}>All lifts</button>
       </div>
+      {!past && <LogStage buddy={db.buddy} kind="play" says={stageRest ? null : goal()} rest={stageRest} />}
+      {items.length > 0 && <LiftTabs tabs={tabs} onPick={goTo} />}
 
-      {items.length === 0 && (
-        <div className="flex-1 flex flex-col justify-center gap-4 text-center">
-          <div>
-            <h1 className="tl-name" style={{ display: 'block' }}>Nothing in it yet</h1>
-            <p className="text-[15px] mt-1" style={{ color: 'var(--muted)' }}>Add what you are about to do. Next time it comes back with your weights in.</p>
-          </div>
-          <Btn onClick={() => setPicking(true)}>Add the first lift</Btn>
-        </div>
-      )}
+      <div className="lb-page">
+        {it0 && (
+          <h1 className="lb-h"><button type="button" onClick={() => setSheet('about')} aria-label={titleOf(it0) + '. How to do it, history and set-up'}>
+            <span className="tl-name">{titleOf(it0)}</span><span className="lb-sub">{sub}</span>
+          </button></h1>
+        )}
 
-      {it0 && (
-        <>
-          <SetStack cols={cols} onPick={goTo} area={room} />
-          <div style={{ marginTop: 'var(--tl-gap)' }}>
-            <div className="tl-where"><span>Lift {focus + 1} of {items.length}</span><button type="button" className="hit" onClick={() => setListOpen(true)}>See all lifts</button></div>
-            <h1 className="tl-name">{titleOf(it0)}</h1>
-            {askKit ? <div className="tl-aim">Pick your kit first</div> : (
-              <button type="button" className="tl-aim hit" disabled={!tgt0} onClick={() => openTarget(focus)}
-                aria-label={'Change sets and reps, now ' + work0.length + ' sets of ' + (tgt0 ? Training.repLabel(tgt0).replace('-', ' to ') : '') + ' reps'}>
-                {liftDone && !row0 ? (work0.length > 1 ? 'All ' + work0.length + ' sets' : 'One set') + ' logged'
-                  : typeName && typeName.v !== 'work' ? <><b>{typeName.full}</b>{row0.targetReps && row0.type === 'warmup' ? ' · ' + row0.targetReps + ' reps' : ''}</>
-                  : <>{row0 && row0.optional ? 'Optional set ' + nth : 'Set ' + nth + ' of ' + work0.length} · aim for {tgt0 ? Training.repLabel(tgt0).replace('-', '–') : lo + '–' + hi} reps{exNow && exNow.unilateral ? ' each side' : ''}{effort && <>, <b>{effort}</b></>}</>}
-              </button>
+        {askKit && (() => {
+          const sl = Training.slotOf(it0.slot.key);
+          const eq = gym ? Training.gymEquipment(gym).equipment : null;
+          return (
+            <div className="px-4 pt-3">
+              <p className="text-[15px] mb-3">The plan says {sl.name.toLowerCase()}. What are you using? It stays for the rest of {(block && block.name) || 'the programme'}.</p>
+              <div className="grid grid-cols-2 gap-2.5" role="group" aria-label={'Kit for ' + sl.name}>
+                {sl.options.filter(o => Training.byId(o.id, t.custom)).map(o => {
+                  const ex2 = Training.byId(o.id, t.custom), away = eq && eq.indexOf(ex2.equipment) === -1;
+                  return (
+                    <button key={o.id} type="button" onClick={() => pickSlot(focus, o.id, true)} className="pixel-box text-left px-3 py-2" style={{ minHeight: 64, background: 'var(--card)', opacity: away ? 0.55 : 1 }}>
+                      <span className="block text-[16px]" style={{ fontWeight: 600 }}>{o.kit}</span>
+                      <span className="block text-[12px] truncate" style={{ color: 'var(--muted)' }}>{away ? 'Not at ' + gym.name : ex2.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <button type="button" onClick={() => setSlotFor(focus)} className="tl-link" style={{ paddingLeft: 0 }}>Something else</button>
+            </div>
+          );
+        })()}
+
+        {showQuestion}
+        {lines.length > 0 && (
+          <div className="lb-table">
+            <div className="lb-heads">
+              <span />
+              {pages.length > 1
+                ? <button type="button" onClick={() => setAgo(a => (a + 1) % pages.length)} aria-label={lbWhen(page.dateISO, dateISO) + '. Turn back another page'}>{lbWhen(page.dateISO, dateISO)}</button>
+                : <span>{page ? lbWhen(page.dateISO, dateISO) : 'Before'}</span>}
+              <span>{past ? 'That day' : 'Today'}{unitWord ? ', ' + unitWord : ''}</span>
+            </div>
+            {warm && (
+              <div className="lb-line now" data-line="warm">
+                <span className="lb-no" /><span className="lb-was">Warm-up</span>
+                <span className="lb-today"><span className="lb-big">{num(warm.weightKg, it0.exerciseId)}</span><i>×</i><span className="lb-big">{warm.reps}</span></span>
+              </div>
             )}
-            {under && <div className="tl-under text-[13px]" style={{ color: 'var(--muted)' }}>{under}</div>}
-          </div>
-
-          {!askKit && (
-            <div className="tl-slots">
-              {it0.sets.map((s, si) => {
-                const st = setState(s), wn = it0.sets.slice(0, si + 1).filter(x => (x.type || 'work') !== 'warmup').length;
-                const warm = s.type === 'warmup';
-                const lt = s.lastTime && +s.lastTime.reps > 0 ? s.lastTime : null;
-                const top = s.done ? (s.pr ? 'New best' : warm ? 'Warm-up' : 'Set ' + wn) : warm ? 'Warm-up' : s.optional ? 'Optional' : 'Set ' + wn;
-                const val = s.done ? num(s.weightKg, it0.exerciseId) + ' × ' + (s.reps == null ? '–' : s.reps)
-                  : warm ? num(s.weightKg, it0.exerciseId) + ' × ' + (s.targetReps || '') : lt ? num(lt.weightKg, it0.exerciseId) + ' × ' + lt.reps : tgt0 ? Training.repLabel(tgt0).replace('-', '–') : '–';
+            {lines.map(({ s, si }) => {
+              const w = wasAt(si, page), isWarm = s.type === 'warmup', tag = isWarm ? 'W' : nthOf(si) + 1, now = si === si0 && !warm && !asks;
+              const old = <span className="lb-was">{isWarm ? 'Warm-up' : w ? num(w.weightKg, it0.exerciseId) + ' × ' + w.reps : s.optional ? 'Optional' : pages.length ? '' : s.lastTime && +s.lastTime.reps > 0 ? num(s.lastTime.weightKg, it0.exerciseId) + ' × ' + s.lastTime.reps : 'New'}</span>;
+              if (now) {
+                const v = needsWeight ? 'Set' : num(kgNow, it0.exerciseId);
                 return (
-                  <button key={s.id || si} type="button" className={si === si0 ? 'on' : ''} aria-pressed={si === si0}
-                    onClick={() => { setShift(0); setSel(si === si0 && sel0 ? null : { k: it0._k, si }); }}
-                    aria-label={'Set ' + (si + 1) + (s.done ? ', ' + val + '. Change it' : lt ? ', last time ' + val : '')}>
-                    <small>{top}</small>
-                    <span style={s.done ? { color: st === 'up' ? 'var(--good-ink)' : 'var(--text)', fontWeight: 700 } : lt && !warm ? { fontSize: 13 } : null}>{!s.done && lt && !warm ? 'last ' : ''}{val}</span>
+                  <div key={s.id || si} className="lb-line now" data-line="now" aria-current="true">
+                    <span className="lb-no">{tag}</span>{old}
+                    <span className="lb-today">
+                      <button type="button" className="lb-kg" onClick={() => setSheet('weight')} aria-label={needsWeight ? 'Set the weight' : 'Weight, ' + say(kgNow, it0.exerciseId) + '. Change it'}><span className="lb-big" style={v.length > 4 ? { fontSize: 24 } : null}>{v}</span></button>
+                      <i>×</i>
+                      <button type="button" className="lb-pm" disabled={repsNow <= 1} onClick={() => stepReps(-1)} aria-label="One rep fewer"><LbSign /></button>
+                      <button type="button" className="lb-reps lb-big" onClick={() => setStrip(!strip)} aria-expanded={strip} aria-label={lbMany(repsNow, 'rep') + '. Pick another number'}>{repsNow}</button>
+                      <button type="button" className="lb-pm" onClick={() => stepReps(1)} aria-label="One rep more"><LbSign plus /></button>
+                    </span>
+                  </div>
+                );
+              }
+              if (s.done) {
+                const up = setState(s, lo) === 'up';
+                return (
+                  <button key={s.id || si} type="button" className="lb-line" data-line="done" onClick={() => { clean(); setSel({ k: it0._k, si }); }}
+                    aria-label={'Set ' + tag + ', ' + say(s.weightKg, it0.exerciseId) + ' for ' + lbMany(s.reps, 'rep') + (s.pr ? ', new best' : up ? ', beat last time' : '') + '. Correct it'}>
+                    <span className="lb-no">{tag}</span>{old}
+                    <span className="lb-today lb-ink" style={{ color: up ? 'var(--good-ink)' : 'var(--lb-ink)' }}>{num(s.weightKg, it0.exerciseId)} × {s.reps == null ? '–' : s.reps}
+                      {up && <svg width="14" height="14" viewBox="0 0 7 7" shapeRendering="crispEdges" aria-hidden="true"><path d="M3 0h1v1h1v1h1v1h1v1h-2v3h-3v-3h-2v-1h1v-1h1v-1h1z" fill="currentColor" /></svg>}
+                      {s.pr && <em>New best</em>}</span>
                   </button>
                 );
-              })}
-            </div>
-          )}
+              }
+              return (
+                <button key={s.id || si} type="button" className="lb-line" data-line="todo" onClick={() => { clean(); setSel(sel0 && si === si0 ? null : { k: it0._k, si }); }} aria-label={'Set ' + tag + (s.optional ? ', optional' : '') + ', still to do. Go to it'}>
+                  <span className="lb-no">{tag}</span>{old}<span className="lb-today lb-todo">{s.backOff ? 'Lighter, ' + num(shownKg(it0, si), it0.exerciseId) : s.type === 'drop' ? 'Drop set' : ''}</span>
+                </button>
+              );
+            })}
+            {strip && row0 && !warm && <RepStrip key={si0} at={repsNow} lo={lo} hi={hi} onPick={(n) => { setReps(n); setStrip(false); }} />}
+            <label className="lb-note"><span className="sr-only">Note for {titleOf(it0)}</span>
+              <KeepInput key={it0._k} value={note0} onSave={(v) => setExNote(it0.exerciseId, v)} placeholder={oldNote ? lbWhen(oldNote.dateISO, dateISO) + ': ' + oldNote.note : 'Write a note'} maxLength={240} />
+            </label>
+          </div>
+        )}
+        {!it0 && <p className="px-4 pt-6 text-[17px]" style={{ color: 'var(--muted)' }}>Next time it comes back with your weights in.</p>}
+      </div>
 
-          {askKit && gone && (() => {
-            const sl = Training.slotOf(it0.slot.key);
-            const eq = gym ? Training.gymEquipment(gym).equipment : null;
-            return (
-              <div className="mt-4">
-                <p className="text-[15px] mb-3">The plan says {sl.name.toLowerCase()}. What are you using? It stays for the rest of {(block && block.name) || 'the programme'}.</p>
-                <div className="grid grid-cols-2 gap-2.5" role="group" aria-label={'Kit for ' + sl.name}>
-                  {sl.options.filter(o => Training.byId(o.id, t.custom)).map(o => {
-                    const ex2 = Training.byId(o.id, t.custom), away = eq && eq.indexOf(ex2.equipment) === -1;
-                    return (
-                      <button key={o.id} type="button" onClick={() => pickSlot(focus, o.id, true)} className="pixel-box text-left px-3 py-2" style={{ minHeight: 64, background: 'var(--card)', opacity: away ? 0.55 : 1 }}>
-                        <span className="block text-[16px]" style={{ fontWeight: 600 }}>{o.kit}</span>
-                        <span className="block text-[12px] truncate" style={{ color: 'var(--muted)' }}>{away ? 'Not at ' + gym.name : ex2.name}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <button type="button" onClick={() => setSlotFor(focus)} className="tl-link" style={{ paddingLeft: 0 }}>Something else</button>
+      <div className="lb-foot">
+        {!it0 ? <Btn style={{ minHeight: 64 }} onClick={() => setPicking(true)}>Add the first lift</Btn>
+          : askKit ? <div className="lb-acts"><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => setSheet('cant')}>Can’t do this one?</button>{undoBtn}</div>
+          : asks ? (
+            <>
+              <div className="lb-aim"><b>Any more reps in you?</b></div>
+              {effortBox(it0)}
+              <div className="lb-acts"><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => answer(it0, null)}>{openIi >= 0 ? 'Skip, go to ' + titleOf(items[openIi]) : 'Skip'}</button>{undoBtn}</div>
+            </>
+          ) : row0 ? (
+            <>
+              <div className="lb-aim">
+                {fixing ? <b>Change set {nthOf(si0) + 1} to</b> : warm || row0.type === 'warmup' ? <b>Easy ones first</b>
+                  : <><b>Aim for {lo === hi ? lbMany(lo, 'rep') : lo + ' to ' + hi}{exNow && exNow.unilateral ? ' each side' : ''}</b><span>{effort}</span></>}
               </div>
-            );
-          })()}
-
-          {row0 && !askKit && (
-            <WeightDial key={it0._k + ':' + si0} value={Training.toMachine(kgNow, specNowOf)} step={specNowOf.explicit ? specNowOf.step : Training.round(units === 'lb' ? Training.loadUnit(exNow, null, 0) * 2.20462 : Training.loadUnit(exNow, null, lastKg || kgNow), 1)} unit={body ? (kgNow ? unit : 'bodyweight') : unit}
-              prefix={body ? (kgNow < 0 ? '−' : '+') : null} floor={body ? -200 : 0}
-              last={last0 ? Training.toMachine(lastKg, specNowOf) : null}
-              onSet={(v) => setField(focus, si0, 'weightKg', Training.fromMachine(v, specNowOf))} />
+              {warm ? <Btn className="lb-go" style={{ minHeight: 64 }} onClick={once(() => warmStep(false))}>Warm-up done</Btn>
+                : needsWeight ? <Btn className="lb-go" style={{ minHeight: 64 }} onClick={() => setSheet('weight')}>Set the weight</Btn>
+                : <Btn className="lb-go" style={{ minHeight: 64 }} onClick={write}>{fixing ? 'Change to ' : 'Write in '}{num(kgNow, it0.exerciseId)} × {repsNow}</Btn>}
+              <div className="lb-acts">
+                {fixing ? <><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={clean}>Leave it</button><button type="button" className="tl-link" onClick={() => untick(focus, si0)}>Not done</button></>
+                  : sel0 ? <button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={clean}>Back to the next set</button>
+                  : warm ? <><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => warmStep(true)}>Skip warm-ups</button>{undoBtn}</>
+                  : needsWeight ? <><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => setNoWeight(m => Object.assign({}, m, { [it0._k]: true }))}>No weight used</button>{undoBtn}</>
+                  : row0.optional && openIi >= 0 ? <><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => goTo(openIi)}>Skip it</button>{undoBtn}</>
+                  : row0.optional ? <><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={finish}>Skip it and finish</button>{undoBtn}</>
+                  : <><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => setSheet('cant')}>Can’t do this one?</button>{undoBtn}</>}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="lb-aim"><b>{work0.length === 1 ? 'That set is done' : 'All ' + work0.length + ' sets done'}</b><span>Tap one to correct it</span></div>
+              {openIi >= 0 ? <Btn className="lb-go" style={{ minHeight: 64 }} onClick={() => goTo(openIi)}>{(items[openIi].sets.some(s => s.done) ? 'Back to ' : 'Next: ') + titleOf(items[openIi])}</Btn>
+                : <Btn className="lb-go" style={{ minHeight: 64 }} onClick={finish}>{past ? 'Save and close' : 'Finish'}</Btn>}
+              <div className="lb-acts"><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => addSet(focus)}>Do one more set</button>{undoBtn}</div>
+            </>
           )}
-          {strip && <div className="tl-strip" style={rest ? { background: 'var(--sunk)' } : null}>{strip}</div>}
+      </div>
 
-          {/* The way through the session, by name. Both sides stay put, so it is learned once. */}
-          {(row0 || askKit) && items.length > 1 && (
-            <nav className="tl-nav" aria-label="Lifts either side of this one">
-              <button type="button" disabled={focus === 0} onClick={() => goTo(focus - 1)} aria-label={focus > 0 ? 'Previous lift: ' + titleOf(items[focus - 1]) : 'This is the first lift'}><Icon.chevron width="16" style={{ transform: 'scaleX(-1)' }} /><span>Previous</span></button>
-              {items[focus + 1] ? (
-                <button type="button" className="next" onClick={() => goTo(focus + 1)} aria-label={'Next lift: ' + titleOf(items[focus + 1])}>
-                  <span className="min-w-0"><small>Next lift</small><span className="block truncate">{titleOf(items[focus + 1])}</span></span><Icon.chevron width="16" /></button>
-              ) : <span className="next last">This is the last lift</span>}
-            </nav>
-          )}
+      {sheet === 'weight' && row0 && (() => {
+        const step = specNowOf.explicit ? specNowOf.step : Training.round(units === 'lb' ? Training.loadUnit(exNow, null, 0) * 2.20462 : Training.loadUnit(exNow, null, kgNow), 2);
+        const spec = Object.assign({}, specNowOf, { step: step }), used = usedKg(it0), m = (kg) => Training.toMachine(kg, spec);
+        const v = m(kgNow), edge = (d) => { const to = Training.nextWeight(kgNow, d, exNow, Object.assign({}, spec, { explicit: true }), used); return d < 0 && !(to < kgNow) ? null : m(to); };
+        const next = kgNow > 0 && tgt0 && !body ? Training.goUpAt(kgNow, tgt0, exNow, { style: block && block.style, spec: specNowOf }) : null;
+        const bare = Math.round((v - step) * 100) / 100;
+        return (
+          <WeightSheet key={it0._k} value={v} unitWord={body ? 'kg' : unit || 'kg'} spec={spec} bodyweight={body}
+            down={body ? bare : edge(-1)} up={body || !(kgNow > 0) ? Math.round((v + step) * 100) / 100 : edge(1)}
+            next={next ? wStr(next.kg, it0.exerciseId) + ' next, once you get ' + lbMany(next.reps, 'rep') + (next.all && work0.length > 1 ? ' on every set.' : '.') : kgNow > 0 ? '' : 'What is on it, as the machine says it.'}
+            where={gym ? gym.name : null} guess={specNowOf.explicit ? null : Training.guessLoadUnit(t.logs, it0.exerciseId, t.custom)}
+            onSet={(x) => setKg(Training.fromMachine(x, specNowOf))}
+            onSpec={(patch) => saveSpec(focus, Object.assign({}, spec, patch))}
+            onRelabel={(mode) => {
+              const exId = it0.exerciseId; let n = 0;
+              trainUpdate(update, (tr) => { n = Training.relabelLoads(tr.logs, exId, mode); });
+              showToast && showToast('Your old numbers are relabelled.'); setSheet(null);
+            }}
+            onClose={() => setSheet(null)} />
+        );
+      })()}
 
-          {!askKit && (
-            <div className="tl-foot">
-              {row0 ? (
-                <>
-                  <div className="tl-padhead">
-                    <span className="text-[15px] truncate" style={{ fontWeight: 700, color: loggedRow && loggedRow.pr && rest && !sel0 ? 'var(--good-ink)' : undefined }} aria-live="polite">{padTitle}{padHint && <small>{padHint}</small>}</span>
-                    <div className="flex items-center shrink-0">
-                      {needsWeight ? <button type="button" className="tl-link" style={{ paddingRight: 0 }} onClick={() => setNoWeight(m => Object.assign({}, m, { [it0._k]: true }))}>No weight used</button> : (
-                        <>
-                          {sel0 && row0.done && <button type="button" className="tl-link" onClick={() => untick(focus, si0)}>Not done</button>}
-                          {sel0 && !row0.done && <button type="button" className="tl-link" onClick={() => setSel(null)}>Cancel</button>}
-                          {!sel0 && row0.optional && nextIi >= 0 && <button type="button" className="tl-link" onClick={() => goTo(nextIi)}>Skip it</button>}
-                          {undo && !sel0 && !row0.optional && <button type="button" className="tl-link" onClick={undoLog} aria-label="Undo the last set">Undo</button>}
-                          <button type="button" className="tl-link quiet" disabled={from <= 1} style={from <= 1 ? { opacity: 0.4 } : null} onClick={() => setShift(s => s - Math.min(jump, from - 1))} aria-label="Fewer: show lower reps">{from > 2 ? '1–' + (from - 1) : '1'}</button>
-                          <button type="button" className="tl-link quiet" style={{ paddingRight: 0 }} onClick={() => setShift(s => s + jump)} aria-label="More: show higher reps">{from + 10}+</button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  <RepPad lo={lo} hi={hi} from={from} gold={row0.done ? +row0.reps : gold} disabled={needsWeight} onLog={logSet} what={say(kgNow, it0.exerciseId)} />
-                </>
-              ) : (
-                <div className="flex flex-col gap-2.5 pt-3">
-                  <div className="flex justify-between">
-                    <button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => addSet(focus)}>Add a set</button>
-                    {undo && <button type="button" className="tl-link" onClick={undoLog} aria-label="Undo the last set">Undo</button>}
-                    <button type="button" className="tl-link" style={{ paddingRight: 0 }} onClick={() => setPicking(true)}>Add a lift</button>
-                  </div>
-                  {nextIi >= 0
-                    ? <Btn style={{ minHeight: 56 }} onClick={() => goTo(nextIi)}>Next: {titleOf(items[nextIi])}</Btn>
-                    : <Btn style={{ minHeight: 56 }} onClick={finish}>{past ? 'Save and close' : 'That is every set. Finish'}</Btn>}
-                </div>
-              )}
+      {sheet === 'about' && it0 && (() => {
+        const best = Training.exerciseHistory(t.logs, it0.exerciseId).slice().sort((a, b) => (b.topWeight - a.topWeight) || (b.topReps - a.topReps))[0];
+        const cue = Training.cueFor(it0.exerciseId, t.custom), secs = restFor(tgt0, it0.exerciseId);
+        const setRestOf = (v) => {
+          trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { liftRest: Object.assign({}, tr.prefs.liftRest, { [it0.exerciseId]: v }) }); });
+          setRest(r => (r ? Object.assign({}, r, { endsAt: Math.max(Date.now(), r.endsAt + (v - secs) * 1000), seconds: Math.max(1, r.seconds + v - secs) }) : r));
+        };
+        return (
+          <Sheet title={titleOf(it0)} onClose={() => setSheet(null)}>
+            {(it0.planNote || cue || it0.note) && (
+              <div className="flex flex-col gap-1.5 text-[16px]" style={{ lineHeight: '23px' }}>
+                {it0.planNote && <p>{it0.planNote}</p>}
+                {cue && cue !== it0.planNote && <p>{firstSentence(cue)}</p>}
+                {it0.note && <p style={{ color: 'var(--muted)' }}>{it0.note}</p>}
+                {warmLine && <p style={{ color: 'var(--muted)' }}>{warmLine}</p>}
+                {exNow && <button type="button" className="tl-link text-left" style={{ paddingLeft: 0 }} onClick={() => { setSheet(null); setHelp('why:' + it0.exerciseId); }}>How to do it, and why it is here</button>}
+              </div>
+            )}
+            <div>
+              <div className="flex items-baseline justify-between"><SheetLabel>In the book</SheetLabel>{best && best.topWeight > 0 && <span className="text-[14px]" style={{ color: 'var(--muted)' }}>Best {wStr(best.topWeight, it0.exerciseId)} × {best.topReps}</span>}</div>
+              {pages.length ? pages.map(p => (
+                <div key={p.dateISO} className="lb-hist"><span className="text-[14px]" style={{ color: 'var(--muted)', width: 104 }}>{lbWhen(p.dateISO, dateISO)}</span><span className="flex-1 min-w-0 text-[16px] tnum">{setsSummary(p.sets, kg => num(kg, it0.exerciseId))}{p.note && <span className="block text-[14px]" style={{ color: 'var(--muted)', fontStyle: 'italic' }}>{p.note}</span>}</span></div>
+              )) : <p className="text-[15px] py-2" style={{ color: 'var(--muted)' }}>First time. It starts here.</p>}
+              {pages.length > 0 && <button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => { setSheet(null); setPastFor(it0.exerciseId); }}>Every time you have done it</button>}
             </div>
-          )}
-        </>
-      )}
+            <div className="flex flex-col">
+              <label className="lb-set"><span>Set-up</span><KeepInput value={setup0} onSave={(v) => saveSetup(focus, v)} maxLength={120} placeholder="Seat 3, handles in" aria-label="How you set this machine up" /></label>
+              {!past && t.prefs.restTimer !== false && (
+                <div className="lb-set"><span>Rest</span>
+                  <span className="flex items-center"><button type="button" className="lb-pm" disabled={secs <= 0} onClick={() => setRestOf(Math.max(0, secs - 15))} aria-label="15 seconds less rest"><LbSign /></button>
+                    <b className="tnum text-center" style={{ width: 60, fontSize: 17 }} aria-live="polite">{secs > 0 ? fmtClock(secs) : 'Off'}</b>
+                    <button type="button" className="lb-pm" onClick={() => setRestOf(Math.min(600, secs + 15))} aria-label="15 seconds more rest"><LbSign plus /></button></span></div>
+              )}
+              <button type="button" className="tl-opt text-[16px]" style={{ fontWeight: 600, borderTop: '1px solid var(--hairline)', color: 'var(--link)' }} onClick={() => setSheet('more')}>More for this lift</button>
+            </div>
+          </Sheet>
+        );
+      })()}
 
-      {listOpen && (
-        <Sheet title={name} onClose={() => setListOpen(false)}>
-          <OptionRows onClose={() => setListOpen(false)} rows={items.map((it, i) => {
-            const w = it.sets.filter(isWorkRow), d = w.filter(s => s.done);
-            return { label: (i + 1) + '. ' + titleOf(it), on: i === focus, mark: i === focus ? 'You are here' : w.length && d.length === w.length ? 'Done' : d.length ? 'Started' : null, onClick: () => goTo(i),
-              sub: d.length ? (d.length < w.length ? d.length + ' of ' + w.length + ' sets · ' : '') + setsSummary(d, kg => wStr(kg, it.exerciseId))
-                : Training.setsLabel({ sets: w.length, setsOptional: it.sets.filter(x => x.optional && !x.done).length }) + ' × ' + (it.target ? Training.repLabel(it.target).replace('-', '–') : '–') + (it.superset ? ' · paired' : '') };
-          }).concat({ label: 'Add a lift', sub: 'Something that is not in the plan', onClick: () => setPicking(true) })} />
+      {sheet === 'more' && it0 && (() => {
+        const after = items[focus + 1], started = it0.sets.some(s => s.done), li = it0.sets.map((s, i) => (!s.done && isWorkRow(s) ? i : -1)).filter(i => i >= 0).pop();
+        const saves = after ? Math.round(Math.min(work0.length, after.sets.filter(isWorkRow).length) * restFor(tgt0, it0.exerciseId) / 60) : 0;
+        const type = li != null ? it0.sets[li].type || 'work' : 'work';
+        return (
+          <Sheet title="More for this lift" onClose={() => setSheet(null)}>
+            <OptionRows onClose={() => setSheet(null)} rows={[
+              it0.superset ? { label: 'Stop pairing', sub: 'Back to normal rests', onClick: () => toggleSuperset(focus) }
+                : after && !after.superset && !past && { label: 'Pair with ' + titleOf(after), sub: 'One of each, then rest. Saves about ' + saves + ' min', onClick: () => toggleSuperset(focus) },
+              { label: 'One more set', sub: 'Makes it ' + (work0.length + 1) + ' today', onClick: () => addSet(focus) },
+              li != null && it0.sets.length > 1 && { label: 'One set fewer', sub: 'Today only', onClick: () => removeSet(focus, li) },
+              li != null && { label: 'Last set: ' + (type === 'drop' ? 'drop set' : type === 'failure' ? 'all you have' : 'like the others'), sub: 'Tap to change it: like the others, drop set, all you have', keepOpen: true,
+                onClick: () => mutate(n => { n[focus].sets[li].type = type === 'work' ? 'drop' : type === 'drop' ? 'failure' : 'work'; }) },
+              tgt0 && { label: 'Sets and reps', sub: Training.setsLabel(tgt0) + ' × ' + Training.repLabel(tgt0).replace('-', '–') + ', today or for the rest of the programme', onClick: () => openTarget(focus) },
+              !past && block && !it0.slot && { label: 'Which machine is this?', sub: it0.gymMapped && exNow ? exNow.name : 'Pick or photograph the one you use here', onClick: () => setStationFor(focus) },
+              { label: 'Log warm-ups as sets', sub: 'Adds them above the working sets', disabled: started || specNowOf.unit === 'pin' || !(kgNow > 0), onClick: () => addWarmups(focus) },
+              { label: 'Move earlier', disabled: focus === 0, keepOpen: true, onClick: () => move(focus, -1) },
+              { label: 'Move later', disabled: focus >= items.length - 1, keepOpen: true, onClick: () => move(focus, 1) },
+              started && { label: 'Take it out of the session', sub: 'Its logged sets go too. Undo brings it back', danger: true, onClick: () => removeExercise(focus) },
+            ]} />
+          </Sheet>
+        );
+      })()}
+
+      {sheet === 'cant' && it0 && (() => {
+        const alts = it0.slot ? [] : Training.replacementsFor(it0, { style: block && block.style, custom: t.custom, limit: 4,
+          equipment: gym ? Training.gymEquipment(gym).equipment : t.prefs.equipment, dislikes: t.prefs.dislikes, currentExerciseIds: items.map(x => x.exerciseId) });
+        const others = items.some((x, i) => i !== focus && x.superset !== (it0.superset || 0) && isOpen(x));
+        return (
+          <Sheet title="Can’t do this one?" onClose={() => setSheet(null)}>
+            {others && <OptionRows onClose={() => {}} rows={[{ label: 'Come back to it', sub: 'Goes to the end. Nothing is lost', onClick: () => comeBack(focus) }]} />}
+            {!it0.slot && (
+              <div>
+                <SheetLabel>Or swap it for today</SheetLabel>
+                {alts.map(a => {
+                  const h = lbPages(t.logs, a.id, null, dateISO, logId, 1)[0];
+                  return <button key={a.id} type="button" className="lb-alt" onClick={() => swapExercise(focus, a.id)}><span className="min-w-0 flex-1">{a.name}</span><span className="tnum" style={{ color: 'var(--muted)', fontWeight: 400 }}>{h ? say(+h.sets[0].weightKg || 0, a.id) : 'New'}</span></button>;
+                })}
+                <button type="button" className="lb-alt" style={{ color: 'var(--link)' }} onClick={() => { setSheet(null); setSwapping(focus); }}>Find or photograph another</button>
+              </div>
+            )}
+            {it0.slot && <OptionRows onClose={() => setSheet(null)} rows={[{ label: 'Swap this lift', sub: 'Something else for this job', onClick: () => setSlotFor(focus) }]} />}
+            <button type="button" className="tl-link text-left" style={{ paddingLeft: 0 }} onClick={() => skipLift(focus)}>{it0.sets.some(s => s.done) ? 'Skip the rest of it today' : 'Skip it today'}</button>
+          </Sheet>
+        );
+      })()}
+
+      {sheet === 'all' && (
+        <Sheet title={name} onClose={() => setSheet(null)}>
+          <div>
+            <p className="text-[14px] mb-1" style={{ color: 'var(--muted)' }}>{doneSets} of {totalSets} sets done{!past && minsLeft > 0 ? ', about ' + minsLeft + ' min left' : ''}</p>
+            {items.map((it, i) => {
+              const w = it.sets.filter(isWorkRow), d = wrote(it), full = w.length > 0 && w.every(s => s.done), opt = it.sets.filter(x => x.optional && !x.done).length, k0 = shownKg(it, it.sets.findIndex(isWorkRow));
+              return <LogRow key={it._k} tall no={i + 1} full={full} on={i === focus} name={titleOf(it)} reps={d.map(s => ({ n: s.reps, up: setState(s, lowOf(it)) === 'up' }))}
+                plan={d.length ? num(d[0].weightKg, it.exerciseId) + ' ×' : Training.setsLabel({ sets: w.length, setsOptional: opt }) + ' × ' + (k0 > 0 ? say(k0, it.exerciseId) : it.target ? Training.repLabel(it.target).replace('-', '–') : 'open')}
+                label={titleOf(it) + (full ? ', done. Look back at it' : d.length ? ', started. Go to it' : ', go to it')} onClick={() => goTo(i)} />;
+            })}
+          </div>
+          <OptionRows onClose={() => setSheet(null)} rows={[
+            { label: 'Add a lift', sub: 'Something that is not in the plan', onClick: () => setPicking(true) },
+            !past && block && { label: 'Short on time', sub: 'About ' + minsLeft + ' min left. Cut it to fit', disabled: allWorkDone, onClick: () => setShortOpen(true) },
+            { label: 'Session note', sub: notes ? notes.slice(0, 60) : 'How it felt, what to change next week', onClick: () => setNotesOpen(true) },
+            !past && { label: t.prefs.restTimer === false ? 'Turn the rest timer on' : 'Turn the rest timer off', sub: t.prefs.restTimer === false ? 'A countdown starts when you write a set in' : 'No countdown after a set',
+              onClick: () => {
+                const on = t.prefs.restTimer === false;
+                trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { restTimer: on }); });
+                if (!on) setRest(null);
+              } },
+            { label: past ? 'Save and close' : 'Finish now', sub: doneSets ? lbMany(doneSets, 'set') + ' saved' : 'Nothing logged, so nothing saved', onClick: finish },
+          ]} />
         </Sheet>
       )}
-      {menuOpen != null && (menuOpen === 'session' || items[menuOpen]) && renderMenu()}
 
       {/* Changing the prescription changes the SETS as well, or the number in the header and the
           number of rows underneath it disagree, which is the app arguing with itself. Rows already
@@ -1526,35 +1687,8 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       )}
 
       {shortOpen && <ShortSheet lines={leftLines()} custom={t.custom} nameOf={k => titleOf(items.filter(x => x._k === k)[0] || items[0])} onApply={applyFit} onClose={() => setShortOpen(false)} />}
-      {noteOpen && (
-        <ActionSheet kicker="Note" title={(Training.byId(noteOpen, t.custom) || {}).name} onClose={() => setNoteOpen(null)}
-          actions={[{ label: 'Done', onClick: () => setNoteOpen(null) }]}>
-          <textarea value={exNotes[noteOpen] || ''} onChange={e => setExNote(noteOpen, e.target.value)} rows={3} autoFocus aria-label="Note for this lift"
-            placeholder="How it felt, what to change next time" className="w-full px-3 py-3 text-[15px]" style={{ border: '2px solid var(--border)', background: 'var(--surface2)', color: 'var(--text)' }} />
-        </ActionSheet>
-      )}
       {help && <TrainHelp topic={help} db={db} onClose={() => setHelp(null)}
         onHideForGood={() => { trainUpdate(update, (tr) => { tr.prefs = Object.assign({}, tr.prefs, { hideHelp: true }); }); setHelp(null); }} />}
-      {unitsFor != null && items[unitsFor] && (
-        <MachineUnitsSheet
-          name={(Training.byId(items[unitsFor].exerciseId, t.custom) || {}).name || 'This movement'}
-          spec={specOf(items[unitsFor].exerciseId)} where={gym ? gym.name : null}
-          guess={Training.guessLoadUnit(t.logs, items[unitsFor].exerciseId, t.custom)}
-          onSave={(spec) => saveSpec(unitsFor, spec)}
-          onConvert={(mode) => {
-            const exId = items[unitsFor].exerciseId;
-            let n = 0;
-            trainUpdate(update, (tr) => { n = Training.relabelLoads(tr.logs, exId, mode); });
-            showToast && showToast(n ? n + ' past ' + (n === 1 ? 'set' : 'sets') + ' relabelled.' : 'Nothing to relabel.');
-          }}
-          onClose={() => setUnitsFor(null)} />
-      )}
-      {setupFor != null && items[setupFor] && (
-        <MachineSetupSheet
-          name={(Training.byId(items[setupFor].exerciseId, t.custom) || {}).name || 'This machine'}
-          current={setupOf(items[setupFor].exerciseId)} where={gym ? gym.name : null}
-          onSave={(text) => saveSetup(setupFor, text)} onClose={() => setSetupFor(null)} />
-      )}
       {pastFor && <PastSets db={db} update={update} showToast={showToast} exerciseId={pastFor} spec={specOf(pastFor)} onClose={() => setPastFor(null)} />}
       {picking && <ExercisePicker db={db} update={update} onPick={addExercise} onClose={() => setPicking(false)} />}
       {slotFor != null && items[slotFor] && items[slotFor].slot && Training.slotOf(items[slotFor].slot.key) && (
@@ -1567,18 +1701,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
         <StationSheet db={db} update={update} block={block} line={items[stationFor]} gym={gym}
           onPick={(id) => pickStation(stationFor, id)} onClose={() => setStationFor(null)} />
       )}
-      {swapping != null && (
-        <ExercisePicker db={db} update={update} title="Replace movement"
-          basedOn={items[swapping] && items[swapping].exerciseId}
-          offer={Training.replacementsFor(items[swapping] || {}, {
-            style: block && block.style, custom: t.custom,
-            equipment: gym ? Training.gymEquipment(gym).equipment : t.prefs.equipment,
-            dislikes: t.prefs.dislikes,
-            currentExerciseIds: items.map(x => x.exerciseId),
-          })}
-          onPick={(id) => { swapExercise(swapping, id); setSwapping(null); }}
-          onClose={() => setSwapping(null)} />
-      )}
+      {picker}
       {/* The weeks already trained are never touched: they are a record of what you actually did, and
           rewriting them to match a decision made afterwards would make your own history lie. */}
       {swapScope && (() => {
@@ -1764,28 +1887,11 @@ function TrainHelp({ topic, db, onClose, onHideForGood }) {
   );
 }
 
-// How this machine is set up for you. Seat heights and pad positions differ between makers and are
-// the first thing forgotten, and a session note is the wrong home for them: it is per session, and
-// this is per machine.
-function MachineSetupSheet({ name, current, where, onSave, onClose }) {
-  const [text, setText] = useState(current || '');
-  return (
-    <Sheet title="Machine setup" onClose={onClose}>
-      <div className="text-[13px]" style={{ color: 'var(--muted)' }}>{name}</div>
-      <Field label="Your settings" hint="Shown above your first set, then out of the way.">
-        <TextInput value={text} maxLength={120} onChange={e => setText(e.target.value)} placeholder="Seat 4, back pad 2, neutral handles" />
-      </Field>
-      <div className="text-[12px]" style={{ color: 'var(--muted2)' }}>{where ? 'Saved for this machine at ' + where + '.' : 'Saved with this movement.'}</div>
-      <Btn onClick={() => { onSave(text); onClose(); }}>Save</Btn>
-    </Sheet>
-  );
-}
-
 // What the machine in front of you actually shows. A stack that reads in pounds, a pin you move by
 // hand, plates you load a side at a time: each is a different kind of number, and the app cannot
 // tell which from the name. So it asks once, remembers it for this machine at this gym, and from
 // then on types, shows and steps in the machine's own terms.
-const STEPS = { kg: [1, 1.25, 2.5, 5], lb: [2.5, 5, 10, 15], pin: [1] };
+const STEPS = { kg: [1, 1.25, 2, 2.5, 5], lb: [2.5, 5, 10, 15], pin: [1] };
 function MachineUnitsSheet({ name, spec, where, guess, onSave, onConvert, onClose, z }) {
   const [unit, setUnit] = useState(spec.unit);
   const [step, setStep] = useState(spec.step);
@@ -1996,10 +2102,9 @@ function PlateSheet({ weightKg, units, onClose }) {
 // is always correct on return, because it is stored as an end timestamp rather than a tick count.
 function restAlert(prefs) {
   try { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch (_) {}
-  if (prefs && prefs.restSound === false) return;
-  try {
+  // Sound off is sound off. The notification below still comes, or a phone in a pocket says nothing.
+  if (!prefs || prefs.restSound !== false) try {
     const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
     const ctx = new Ctx();
     const beep = (at, freq) => {
       const o = ctx.createOscillator(), g = ctx.createGain();

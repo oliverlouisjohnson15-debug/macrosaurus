@@ -31,7 +31,11 @@ test('the tab describes the block it is actually running', () => {
   // in them are labelled Rest, so the sentence that used to list them under the card was spending a
   // line to say what the shape already said. They still have to be named somewhere, which is what
   // this now checks: a prescribed rest day is a part of the plan, not a gap in it.
-  assert.ok(/aria-label="Wednesday, rest day"/.test(r.html), 'rest days are prescribed and should be named');
+  const ui = mount(A.TrainHome, { db, update() {}, showToast() {}, isPremium: true, onUpgrade() {}, block: db.training.blocks[0], onOpen() {}, go() {} });
+  try {
+    ui.click('Programme').click('See all 6 weeks');
+    assert.ok(/aria-label="Wednesday, rest day"/.test(ui.host.innerHTML), 'rest days are prescribed and should be named');
+  } finally { ui.unmount(); }
   assert.ok(/Intro week/.test(r.text), 'the easy first week should say it is meant to be easy');
   // The lead exercise is named; what follows it is a count now, not a second and third name (the
   // roll-up above already says which days are done, so listing the next two movements as well was
@@ -107,12 +111,12 @@ test('a min-max session asks for failure and stops asking for reps in reserve', 
   });
   try {
     // The effort is on the set you are on: leave one on the first, all out on the last.
-    assert.ok(/leave 1/.test(ui.text), ui.text.slice(0, 200));
+    assert.ok(/Stop 1 short/.test(ui.text), ui.text.slice(0, 200));
     S.log(ui, 8);
-    assert.ok(/all out/.test(ui.text), 'the last set goes to failure: ' + ui.text.slice(0, 200));
+    assert.ok(/All you have/.test(ui.text), 'the last set goes to failure: ' + ui.text.slice(0, 200));
     assert.ok(!/\bRIR\b/.test(ui.text), 'and no jargon asks how many reps were left');
     S.log(ui, 8);
-    assert.ok(!ui.has('Reps you had left?'), 'a set to failure is not asked what was left in it');
+    assert.ok(!ui.has('Any more reps in you?'), 'a set to failure is not asked what was left in it');
   } finally { ui.unmount(); }
 });
 
@@ -126,11 +130,14 @@ test('a volume-model session still logs reps in reserve', () => {
     db, update(fn) { fn(db); }, showToast() {}, sessionId: session.id, blockId: block.id, onExit() {}, onFocusMode() {}, gym: null,
   });
   try {
-    assert.ok(/leave \d/.test(ui.text), 'the set says what to leave');
-    S.log(ui, 8);
-    assert.ok(ui.has('Reps you had left?'), 'asked in the rest: ' + ui.text.slice(0, 300));
-    S.press(ui, '2 left');
-    assert.equal(db.training.logs[0].sets.find(s => s.done).rir, 2, 'and saved on the set just done');
+    assert.ok(/Stop \d short/.test(ui.text), 'the set says what to leave');
+    const lift = S.liftName(ui), n = S.slots(ui).length;
+    for (let i = 0; i < 6 && !ui.has('Any more reps in you?'); i++) S.log(ui, 8);
+    assert.ok(ui.has('Any more reps in you?'), 'asked once, when the lift ends: ' + ui.text.slice(0, 300));
+    S.press(ui, '1 or 2');
+    const done = db.training.logs[0].sets.filter(s => s.done);
+    assert.ok(done[done.length - 1].rir > 0 && done[done.length - 1].rir <= 2, 'and saved on the set just done: ' + lift + n);
+    assert.ok(done.slice(0, -1).every(s => s.rir == null), 'and on no other');
   } finally { ui.unmount(); }
 });
 
@@ -322,7 +329,7 @@ test('ticking a set does not take the plan away from the movement', () => {
     // The author's note is what the strip says before the first set, once the machine is settled.
     ui.click('No particular one');
     assert.ok(ui.has('Pause for a second at the bottom.'), 'the note is there to begin with: ' + ui.text.slice(0, 300));
-    S.menu(ui).click('Add a set');
+    S.menuMore(ui).click('One more set');
     assert.ok(ui.has('Pause for a second at the bottom.'), 'and it is still there after an edit');
   } finally { ui.unmount(); }
 });

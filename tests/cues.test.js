@@ -66,23 +66,20 @@ function openAt(setup) {
   return { ui, db, first };
 }
 
-test('the setup shows above the first set, and goes once a set is ticked', () => {
+test('the set-up shows under the name of the lift', () => {
   const { ui } = openAt('Seat 4, back pad 2');
   try {
-    assert.ok(ui.has('Setup: Seat 4, back pad 2'), ui.text.slice(0, 500));
-    S.log(ui, 8);
-    assert.ok(!ui.has('Setup: Seat 4'), 'out of the way once you are under the weight');
+    assert.ok(ui.host.querySelector('.lb-sub').textContent.indexOf('Seat 4, back pad 2') === 0, 'under the name, where you look first: ' + ui.text.slice(0, 500));
   } finally { ui.unmount(); }
 });
 
-test('Machine setup saves a note for this machine at this gym', () => {
+test('Set-up saves a note for this machine at this gym', () => {
   const { ui, db, first } = openAt(null);
   try {
-    S.menuMore(ui).click('Machine setup');
-    const box = Array.from(ui.doc.querySelectorAll('input[type="text"]')).pop();
-    ui.type(box, 'Seat 3, handles wide');
-    ui.click('Save');
+    S.about(ui);
+    S.keep(ui, '[aria-label="How you set this machine up"]', 'Seat 3, handles wide');
+    S.press(ui, 'Close');
     assert.strictEqual(db.training.gyms[0].machines[first].setup, 'Seat 3, handles wide');
-    assert.ok(ui.has('Setup: Seat 3, handles wide'));
+    assert.ok(ui.has('Seat 3, handles wide'));
   } finally { ui.unmount(); }
 });

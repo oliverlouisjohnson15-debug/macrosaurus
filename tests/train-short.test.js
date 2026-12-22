@@ -38,19 +38,17 @@ test('Short on time shows what goes, cuts today only, and Undo brings it back', 
   const { block, d } = qp();
   const s = T.weekSessions(block, 1)[0];
   const plan = JSON.stringify(s.exercises);
-  let undo = null;
-  const ui = mount(A.SessionPlayer, { db: d, update(fn) { fn(d); }, showToast(m, l, f) { if (f) undo = f; }, sessionId: s.id, blockId: block.id, onExit() {} });
+  const ui = mount(A.SessionPlayer, { db: d, update(fn) { fn(d); }, showToast() {}, sessionId: s.id, blockId: block.id, onExit() {} });
   try {
     const before = S.lifts(ui).map(S.aria).join('|');
-    S.menu(ui).click('Short on time');
+    S.all(ui).click('Short on time');
     assert.ok(ui.has('30'), ui.text.slice(-500));
     ui.click('30');
     const go = S.btns(ui).filter(b => /ms-a/.test(b.className)).pop();
     ui.clickEl(go);
     assert.notStrictEqual(S.lifts(ui).map(S.aria).join('|'), before, 'the session is shorter');
     assert.strictEqual(JSON.stringify(T.weekSessions(d.training.blocks[0], 1)[0].exercises), plan, 'and the programme is not');
-    assert.ok(undo, 'with a way back');
-    require('react').act(() => undo());
+    S.press(ui, 'Undo');                                          // with a way back
     assert.strictEqual(S.lifts(ui).map(S.aria).join('|'), before);
   } finally { ui.unmount(); }
 });

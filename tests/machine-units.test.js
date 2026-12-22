@@ -132,21 +132,22 @@ function openSession(machines) {
 test('a pin machine names its weight in pins and files its sets as pins', () => {
   const { ui, db, first } = openSession({ unit: 'pin', step: 1 });
   try {
-    assert.equal(S.weight(ui).getAttribute('aria-label'), 'Weight in pin', 'the weight is named by what the machine shows');
-    S.setWeight(ui, 4); S.log(ui, 8);
+    S.setWeight(ui, 4);
+    assert.match(S.aria(ui.host.querySelector('.lb-kg')), /pin/, 'the weight is named by what the machine shows');
+    S.log(ui, 8);
     const sets = db.training.logs[0].sets.filter(s => s.exerciseId === first);
     assert.ok(sets.length && sets.every(s => s.unit === 'pin'), 'sets on a pin machine are tagged: ' + JSON.stringify(sets));
     assert.strictEqual(sets[0].weightKg, 4);
   } finally { ui.unmount(); }
 });
 
-test('Machine units saves a spec for this machine at this gym', () => {
+test('The weight sheet saves a spec for this machine at this gym', () => {
   const { ui, db, first, gym } = openSession(null);
   try {
-    S.menuMore(ui).click('Machine units');
-    assert.ok(ui.has('Plates, one side at a time'));
+    S.openWeight(ui);
+    assert.ok(ui.has('I count one side only'));
     ui.click('lb');
-    ui.click('Save');
+    S.press(ui, 'Close');
     const saved = db.training.gyms[0].machines[first].load;
     assert.strictEqual(saved.unit, 'lb');
     assert.ok(saved.step > 0);

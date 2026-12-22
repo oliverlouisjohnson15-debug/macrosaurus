@@ -52,7 +52,7 @@ test('a browser with no Wake Lock API is not an error', async () => {
   Object.defineProperty(A.navigator, 'wakeLock', { configurable: true, value: undefined });
   const ui = open();
   await settle();
-  assert.ok(ui.host.querySelector('.tl-pad'), 'the session still opens');
+  assert.ok(ui.host.querySelector('.lb-foot'), 'the session still opens');
   ui.unmount();
 });
 
