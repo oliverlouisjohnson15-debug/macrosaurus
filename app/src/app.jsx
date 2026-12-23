@@ -11848,7 +11848,7 @@ const TROPHIES = [
 function blockFinished(db) {
   const t = (db && db.training) || {};
   const logged = {};
-  (t.logs || []).forEach(l => { if (l && l.sessionId) logged[l.sessionId] = 1; });
+  (t.logs || []).forEach(l => { if (l && l.sessionId && !Training.isDraft(l)) logged[l.sessionId] = 1; });
   return (t.blocks || []).some(b => (b.sessions || []).length > 0 && b.sessions.every(s => logged[s.id]));
 }
 // Trophy cabinet: trophies won, shiny gallery, streak records and the badge tracks.

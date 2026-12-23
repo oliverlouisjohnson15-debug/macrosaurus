@@ -75,7 +75,9 @@ function LogBuddy({ buddy, pose, px }) {
     </div>
   );
 }
-function LogStage({ buddy, says, rest, done, kind }) {
+// Pixel confetti, once, inside the stage: where each bit falls, when, and its colour.
+const LB_BITS = [4, 11, 19, 26, 33, 41, 48, 55, 62, 69, 76, 83, 90, 96].map((x, i) => ({ x: x, at: (i * 5) % 9 / 10, c: ['#fffdf7', '#5B4FA6', '#1F6153', '#241f2e'][i % 4] }));
+function LogStage({ buddy, says, tip, rest, done, kind, best }) {
   const W = Math.min(460, (typeof window !== 'undefined' && window.innerWidth) || 390);
   const tall = (typeof window !== 'undefined' && window.innerHeight) || 844;
   const tiny = kind === 'play' && tall < 620, px = tall < 740 || W < 360 ? 4 : 5;
@@ -90,6 +92,19 @@ function LogStage({ buddy, says, rest, done, kind }) {
   const fresh = resting && age < 5, pose = kind === 'home' ? 'talk' : done ? 'cheer' : !rest ? 'blink' : go ? 'jump' : soon ? 'wake'
     : fresh && rest.tone === 'up' ? 'cheer' : fresh && rest.tone === 'short' ? 'shake' : strolling ? 'move' : 'blink';
   const calm = prefersReducedMotion();
+  // A new best is the one thing that turns the stage gold.
+  if (best) return (
+    <div className="lb-stage best" style={{ height: H }} role="status">
+      {!calm && <div className="lb-bits" aria-hidden="true">{LB_BITS.map((b, i) => <i key={i} style={{ left: b.x + '%', background: b.c, animationDelay: b.at + 's' }} />)}</div>}
+      <div style={{ position: 'absolute', left: 16, right: tiny ? 16 : 26 * px, top: tiny ? 8 : 14 }}>
+        <div className="lb-clock" style={{ fontSize: W < 360 || tiny ? 24 : 30, lineHeight: '34px' }}>NEW BEST</div>
+        <div className="lb-clock" style={{ fontSize: W < 360 || tiny ? 24 : 34, lineHeight: '42px' }}>{best.set}</div>
+        <div style={{ fontSize: 15, lineHeight: '19px', fontWeight: 600, marginTop: 4 }}>{best.why}</div>
+      </div>
+      {!tiny && <div aria-hidden="true" style={{ position: 'absolute', right: px, bottom: 5, width: 24 * px }}><LogBuddy buddy={buddy} pose="cheer" px={px} /></div>}
+      <div aria-hidden="true" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 5, background: '#241f2e' }} />
+    </div>
+  );
   const sayLeft = tiny ? 16 : 30 * px, long = String(says || '').length > 62;
   const clock = tiny || W < 360 ? 56 : 72;
   return (
@@ -102,12 +117,13 @@ function LogStage({ buddy, says, rest, done, kind }) {
         <div className="lb-say" style={Object.assign({ left: sayLeft, bottom: tiny ? 22 : 10 * px + 5 }, long ? { fontSize: 14, lineHeight: '19px' } : null)}>
           {!tiny && <svg width="12" height="16" viewBox="0 0 6 8" shapeRendering="crispEdges" aria-hidden="true" style={{ position: 'absolute', left: -12, bottom: 24 }}><path d="M5 0h1v8h-1v-1h-1v-1h-1v-1h-1v-1h-1v-1h1v-1h2v-1h1z" fill="var(--lb-frame)" /><path d="M5 2h1v4h-1v-1h-1v-1h-1v-1h2z" fill="var(--lb-paper)" /></svg>}
           <span aria-live="polite">{says}</span>
+          {tip && !long && !tiny && (px > 4 || String(says).length <= 22) && <small>{tip}</small>}
         </div>
       )}
       {rest && (
         <div style={{ position: 'absolute', left: 16, right: 12, top: 0, display: 'flex', alignItems: 'flex-start', gap: 14 }}>
           <span role="timer" className="lb-clock" style={{ fontSize: clock, lineHeight: '72px' }}>{go ? 'GO' : fmtClock(left)}</span>
-          <span aria-live="polite" style={{ paddingTop: 15, minWidth: 0, flex: 1, fontSize: 16, lineHeight: '22px', fontWeight: 600 }}>{go ? rest.next : soon ? 'Get ready' : rest.said}</span>
+          <span aria-live={go || rest.told ? 'polite' : 'off'} style={{ paddingTop: 15, minWidth: 0, flex: 1, fontSize: 16, lineHeight: '22px', fontWeight: 600 }}>{go ? rest.next : soon ? 'Get ready' : rest.said}</span>
           <span className="sr-only" aria-live="assertive">{go ? 'Rest over' : ''}</span>
         </div>
       )}

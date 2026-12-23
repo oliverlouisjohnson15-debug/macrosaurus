@@ -608,7 +608,7 @@ function ProgrammesScreen({ db, block, go, onBack, onStart, onCustomise, onCommu
    week only. Everything shown here is Training.mergePlan, which is also exactly what mergeSessions
    applies, so the preview cannot promise a session the button does not build. */
 function MergeDaysSheet({ block, week, logs, custom, today, restSec, initial, onApply, onClose }) {
-  const open = Training.weekSessions(block, week).filter(s => !(logs || []).some(l => l && l.sessionId === s.id));
+  const open = Training.weekSessions(block, week).filter(s => !(logs || []).some(l => l && l.sessionId === s.id && !Training.isDraft(l)));
   const suggestions = useMemo(() => Training.mergeSuggestions(block, week, { logs, custom, todayISO: today }), [block, week, logs, custom, today]);
   const [ids, setIds] = useState(() => (initial && initial.length ? initial : (suggestions[0] ? suggestions[0].ids : [])));
   const plan = ids.length >= 2 ? Training.mergePlan(block, ids, { logs, custom, todayISO: today }) : null;
@@ -724,7 +724,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
   }
   const zone = useDragToZone({
     onDrop: moveSessionDay,
-    canDrag: (id) => !t.logs.some(l => l.sessionId === id),
+    canDrag: (id) => !t.logs.some(l => l.sessionId === id && !Training.isDraft(l)),
     label: (id) => { const r = ((block && block.sessions) || []).filter(x => x.id === id)[0]; return r ? r.name.split(' - ')[0] : ''; },
     disabled: !block || !prog || prog.done,
   });
@@ -736,6 +736,9 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
   // time you swap legs to Thursday.
   const live = thisWeek.filter(x => x.live)[0];
   const next = live || thisWeek.filter(x => !x.log)[0];
+  // What you finished today stays in front of you today. The next one waits its turn, by name.
+  const doneNow = live ? null : thisWeek.filter(x => x.log && !x.live && (x.log.dateISO === today || (x.log.endedAt && new Date(x.log.endedAt).toDateString() === new Date().toDateString())))
+    .sort((a, b) => ((a.log.endedAt || '') < (b.log.endedAt || '') ? 1 : -1))[0] || null;
   // Coverage is deliberately NOT computed here any more. See the note further down: a volume gap is
   // a question for the build screens, and this one is about the week you are actually running.
   const blockDone = prog && prog.done;
@@ -844,8 +847,9 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
   const [plan, setPlan] = useState(false);           // the programme behind this week: its weeks, days and history
   const plans = useMemo(() => (block && prog ? Array.from({ length: block.weeks || 1 }, (_, i) => weekPlan(block, i + 1, t.logs)) : []), [block, t.logs, today]);
   const rows = plans.reduce((a, w) => a.concat(w), []);
-  const hero = (pick && rows.filter(x => x.session.id === pick)[0]) || next || null;
+  const hero = (pick && rows.filter(x => x.session.id === pick)[0]) || doneNow || next || null;
   const heroLive = !!(hero && hero.live), heroDone = !!(hero && hero.log && !hero.live);
+  const heroLeft = heroLive && Training.sessionState(hero.log, today, Date.now()) === 'left';
   const heroWeek = hero ? hero.session.week || 1 : 1;
   const mergeWeek = block && prog && !blockDone ? (hero ? heroWeek : prog.week) : null;
   const mergeable = mergeWeek != null ? (plans[mergeWeek - 1] || []).filter(x => !x.log) : [];
@@ -875,14 +879,14 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
   };
   const heroCols = !hero ? [] : hero.log ? (() => {
     // A log keeps lifts by line, so each column can say what it is and what was done on it.
-    const ids = [], by = {};
-    (hero.log.sets || []).forEach(s => { if ((s.type || 'work') === 'warmup') return; const k = s.itemId || s.exerciseId; if (!by[k]) { by[k] = []; ids.push(k); } by[k].push(s); });
+    const ids = [], by = {}, asked = (k) => +(((hero.log.itemTargets || {})[k] || {}).sets) || 0;
+    Training.oneRowEach(hero.log.sets).forEach(s => { if ((s.type || 'work') === 'warmup') return; const k = s.itemId || s.exerciseId; if (!by[k]) { by[k] = []; ids.push(k); } by[k].push(s); });
     return ids.filter(k => by[k].some(s => s.done || !s.optional)).map((k) => {
       const ex = by[k][0].exerciseId, work = by[k].filter(s => !s.type || s.type === 'work'), did = work.filter(s => s.done);
       const spec = Training.loadSpecFor(ex, { gym: homeGym, custom: t.custom, prefs: t.prefs }), was = before(ex, hero.log);
       const top = did.length ? +did[0].weightKg || 0 : 0;
       const lo = +((by[k][0].target || {}).repLow) || 0;
-      return { key: k, name: (Training.byId(ex, t.custom) || {}).name || ex, of: by[k].filter(s => !s.optional).length, did: by[k].filter(s => s.done).length,
+      return { key: k, name: (Training.byId(ex, t.custom) || {}).name || ex, of: heroDone && asked(k) ? Math.max(did.length, Math.min(asked(k), by[k].filter(s => !s.optional).length)) : by[k].filter(s => !s.optional).length, did: by[k].filter(s => s.done).length,
         plan: !did.length ? 'Not done' : top > 0 || isBodyweightLift(ex, t.custom) ? lbLoad(top, ex, spec, units, t.custom) + ' ×' : '',
         reps: did.map((s, i) => ({ n: s.reps, kg: +s.weightKg > 0 ? String(Training.toMachine(s.weightKg, spec)) : 'BW', up: setState(Object.assign({}, s, { lastTime: s.lastTime || was[i] || was[was.length - 1] || null }), lo) === 'up' })) };
     });
@@ -932,7 +936,13 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
   const older = hero && !heroLive ? sameIn(heroWeek - 1) : null;
   const olderDone = older && older.log ? older : null;
   const voice = !block || blockDone ? null : !hero ? { text: 'Week ' + prog.week + ' done. That is all ' + thisWeek.length + ' sessions.' }
+    : heroLeft ? { text: 'You left this at ' + heroDid + ' of ' + heroSets + ' sets. Carry on?', items: [{ key: 'end', label: 'Finish it there', onClick: () => trainUpdate(update, (tr) => {
+        const l = tr.logs.filter(x => x.id === hero.log.id)[0];
+        if (l) l.endedAt = l.touchedAt || l.startedAt || new Date().toISOString();
+        if (tr.open && tr.open.sessionId === hero.session.id) delete tr.open;
+      }) }] }
     : heroLive ? { text: heroDid + ' of ' + heroSets + ' sets in. Carry on.' }
+    : heroDone && doneNow && doneNow.session.id === hero.session.id ? { text: (heroUps ? lbMany(heroUps, 'set') + ' beat last time.' : 'Done for today.') + (next ? ' Next is ' + short(next.session) + '.' : '') }
     : heroDone ? { text: heroUps ? lbMany(heroUps, 'set') + ' beat the time before.' : 'Done, and in the book.' }
     : hero.session.merged ? { text: hero.session.name + ' merged for this week. Next week is back to normal.', items: [{ key: 'split', label: 'Split back', onClick: () => { setPick(null); splitMerge(hero.session); } }] }
     : !isNext ? { text: (heroDay === 'Today' ? 'Today' : heroDay) + '. You can do it early.' }
@@ -1091,7 +1101,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
           </div>
           <div className="lb-when">
             <span className="min-w-0">
-              <b className="block truncate">{!hero ? 'All done' : heroLive ? 'In progress' : heroDone ? relativeDay(hero.log.dateISO, today) : heroLate ? 'Was ' + WEEKDAYS_FULL[hero.session.dayOfWeek] : heroWeek === prog.week && hero.session.dayOfWeek === todayDow ? 'Today' : WEEKDAYS_FULL[hero.session.dayOfWeek] || 'No day set'}</b>
+              <b className="block truncate">{!hero ? 'All done' : heroLive ? 'In progress' : heroDone ? (doneNow && doneNow.session.id === hero.session.id ? 'Today' : relativeDay(hero.log.dateISO, today)) : heroLate ? 'Was ' + WEEKDAYS_FULL[hero.session.dayOfWeek] : heroWeek === prog.week && hero.session.dayOfWeek === todayDow ? 'Today' : WEEKDAYS_FULL[hero.session.dayOfWeek] || 'No day set'}</b>
               <span className="block">{!hero ? '' : heroLive || (heroDone && heroDid < heroSets) ? heroDid + ' of ' + heroSets + ' sets. ' : heroDone ? lbMany(heroDid, 'set') + '. ' : lbMany(heroSets, 'set') + ', about ' + sessionMins(hero.session.exercises, t.prefs.restSec) + ' min. '}<span className="whitespace-nowrap">Week {tabsWeek} of {block.weeks}</span></span>
             </span>
             <button type="button" className="tl-link" style={{ paddingRight: 0 }} onClick={() => setPlan(true)} aria-label="Programme. Every week, your days and your history">Programme</button>
@@ -1103,7 +1113,7 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
           </div>
           <div className="lb-acts" style={{ padding: '0 16px' }}>
             {olderDone ? <button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => open(olderDone)}>{heroWeek === prog.week ? 'Last week' : 'The week before'}</button> : <span />}
-            {hero && !isNext && next ? <button type="button" className="tl-link" onClick={() => setPick(null)}>Back to next</button> : null}
+            {hero && !isNext && next ? <button type="button" className="tl-link" onClick={() => setPick(doneNow ? next.session.id : null)}>{doneNow && hero.session.id === doneNow.session.id ? 'See ' + short(next.session) : 'Back to next'}</button> : null}
             {hero && !heroDone && !heroLive && <button type="button" className="tl-link" onClick={() => onResume ? onResume(hero.session, block, { short: true }) : onOpen(hero.session, block)}>Short on time?</button>}
             {hero && !heroDone && <button type="button" className="tl-link" onClick={() => setChanging(true)}>Change</button>}
           </div>

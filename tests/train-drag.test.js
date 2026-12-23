@@ -106,15 +106,18 @@ test('tapping a movement in the picture makes it the one you are on', () => {
   } finally { ui.unmount(); }
 });
 
-test('moving the movement you are on keeps you on it, and the sheet stays for the next step', () => {
+test('the grips in All lifts reorder the session, and you stay on the movement you were on', () => {
   const block = minmax();
   const d = accountWith(block);
   const items = T.sessionItems(T.weekSessions(block, 1)[0]);
   const ui = mount(A.SessionPlayer, playerProps(block, d));
   try {
     S.goLift(ui, nameOf(items[2]));
-    S.menuMore(ui).click('Move earlier');
-    assert.ok(ui.has('Move earlier'), 'the sheet stays open for the next step');
+    S.all(ui);
+    const grip = ui.host.querySelector('button[aria-label^="Reorder ' + nameOf(items[2]) + '."]');
+    const W = ui.host.ownerDocument.defaultView;
+    React.act(() => { grip.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); });
+    assert.ok(ui.host.querySelector('.lb-drag'), 'the sheet stays open for the next step');
     assert.equal(S.liftName(ui), nameOf(items[2]), 'still on the movement you moved');
     const order = S.lifts(ui).map(b => S.aria(b).split(',')[0]);
     assert.deepEqual(order.slice(0, 3), [0, 2, 1].map(i => nameOf(items[i])));

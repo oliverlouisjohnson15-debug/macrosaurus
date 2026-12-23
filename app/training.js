@@ -4712,7 +4712,7 @@
       if (pg.done || (!pg.notStarted && week < pg.week)) return fail('That week is behind you.');
     }
     var logged = {};
-    (opts.logs || []).forEach(function (l) { if (l && l.sessionId) logged[l.sessionId] = 1; });
+    (opts.logs || []).forEach(function (l) { if (l && l.sessionId && !isDraft(l)) logged[l.sessionId] = 1; });
     var started = picked.filter(function (s) { return logged[s.id]; });
     if (started.length) return fail(shortName(started[0].name) + ' already has sets logged, so it stays as it is.');
 
@@ -4919,7 +4919,7 @@
     var all = (block && block.sessions) || [];
     var s = all.filter(function (x) { return x.id === sessionId; })[0];
     if (!s || !s.merged) return { ok: false, reason: 'That session is not a merge.' };
-    if ((opts.logs || []).some(function (l) { return l && l.sessionId === s.id; })) {
+    if ((opts.logs || []).some(function (l) { return l && l.sessionId === s.id && !isDraft(l); })) {
       return { ok: false, reason: 'It already has sets logged, so it stays as it is.' };
     }
     var back = JSON.parse(JSON.stringify(s.merged.from));
@@ -4949,7 +4949,7 @@
     opts = opts || {};
     var custom = opts.custom;
     var logged = {};
-    (opts.logs || []).forEach(function (l) { if (l && l.sessionId) logged[l.sessionId] = 1; });
+    (opts.logs || []).forEach(function (l) { if (l && l.sessionId && !isDraft(l)) logged[l.sessionId] = 1; });
     var open = weekSessions(block, week).filter(function (s) { return !logged[s.id]; });
     var out = [];
     for (var a = 0; a < open.length; a++) {
@@ -4975,7 +4975,7 @@
     var pg = blockProgress(block, todayISO);
     if (pg.notStarted || pg.done) return false;
     var logged = {};
-    (logs || []).forEach(function (l) { if (l && l.sessionId) logged[l.sessionId] = 1; });
+    (logs || []).forEach(function (l) { if (l && l.sessionId && !isDraft(l)) logged[l.sessionId] = 1; });
     var left = weekSessions(block, pg.week).filter(function (s) { return !logged[s.id]; }).length;
     return left >= 2 && left > 7 - pg.dayIndex;
   }
@@ -6468,7 +6468,7 @@
     var extra = key && !block.sourceRef.additions ? PROGRAMME_ADDITIONS[key] : null;
     if (!extra) return 0;
     var logged = {};
-    (opts.logs || []).forEach(function (l) { if (l && l.sessionId) logged[l.sessionId] = 1; });
+    (opts.logs || []).forEach(function (l) { if (l && l.sessionId && !isDraft(l)) logged[l.sessionId] = 1; });
     var fresh = programmeBlock(key, { additions: true, weeks: 1, custom: opts.custom });
     var n = 0;
     (block.sessions || []).forEach(function (s) {
@@ -7679,9 +7679,58 @@
     // between sets at ten past twelve is in the same session, and splitting their log in two at the
     // date line would put half a session on each of two days and tell them the first one is done.
     // Only with a clock to hand, and only for a session that started within the last few hours.
-    if (!nowMs || !log.startedAt || !(log.dateISO < todayISO)) return false;
-    var started = Date.parse(log.startedAt);
-    return isFinite(started) && nowMs >= started && (nowMs - started) <= OPEN_CARRY_MS;
+    // `touchedAt` is the last thing written to it, so one carried on the next morning stays open too.
+    if (!nowMs || !(log.dateISO < todayISO)) return false;
+    return [log.startedAt, log.touchedAt].some(function (iso) {
+      var at = iso ? Date.parse(iso) : NaN;
+      return isFinite(at) && nowMs >= at && (nowMs - at) <= OPEN_CARRY_MS;
+    });
+  }
+  // A log with rows in it and none of them done: a plan that was opened, not a session that happened.
+  function isDraft(log) {
+    return !!log && !log.endedAt && (log.sets || []).length > 0 && !(log.cardio || []).length
+      && !log.sets.some(function (s) { return s.done; });
+  }
+  /* One row to a place. A row nobody ticked that sits where another row of the same line already is was
+     left behind by a swap; it is not a set anybody asked for. Ticked sets are never touched. */
+  function oneRowEach(sets) {
+    var at = function (s) { return s.itemId && s.setIndex != null ? s.itemId + '#' + s.setIndex : null; };
+    var done = {}, seen = {};
+    (sets || []).forEach(function (s) { if (s.done && at(s)) done[at(s)] = 1; });
+    return (sets || []).filter(function (s) {
+      var k = at(s);
+      if (!k || s.done) return true;
+      if (done[k] || seen[k]) return false;
+      return (seen[k] = true);
+    });
+  }
+
+  /* What a log says about its session: 'open' (being written now), 'done', or one of two that used to
+   * read as done and put you a day ahead of yourself.
+   *
+   * 'draft': nothing in it. Opening tonight's plan and touching anything writes a row, and by morning
+   * that empty row had ticked the session off and queued the next one.
+   * 'left': under half of it done, never finished, in the last three days. It is still the session
+   * you are on until you say otherwise. Past half way it is taken as done: forgetting to press Finish
+   * should not hold you back a day either.
+   */
+  var LEFT_DAYS = 3;
+  function sessionState(log, todayISO, nowMs) {
+    if (!log) return null;
+    if (log.endedAt) return 'done';
+    if (sessionOpen(log, todayISO, nowMs)) return 'open';
+    if (isDraft(log)) return 'draft';
+    var work = oneRowEach(log.sets).filter(function (s) { return (s.type || 'work') !== 'warmup'; });
+    var did = work.filter(function (s) { return s.done; }).length;
+    if (!did || !todayISO) return 'done';
+    var of = work.filter(function (s) { return s.done || !s.optional; }).length;
+    var days = Math.round((Date.parse(todayISO + 'T00:00:00Z') - Date.parse(log.dateISO + 'T00:00:00Z')) / 86400000);
+    return did * 2 < of && days >= 0 && days <= LEFT_DAYS ? 'left' : 'done';
+  }
+  // Still yours to carry on with.
+  function sessionGoing(log, todayISO, nowMs) {
+    var s = sessionState(log, todayISO, nowMs);
+    return s === 'open' || s === 'left';
   }
 
   // Sessions in a block that have a matching log. Used for "3 of 4 done this week".
@@ -7697,14 +7746,14 @@
   function completion(block, logs, todayISO, nowMs) {
     var byId2 = {};
     (logs || []).forEach(function (l) {
-      if (!l || !l.sessionId) return;
+      if (!l || !l.sessionId || sessionState(l, todayISO, nowMs) === 'draft') return;
       var cur = byId2[l.sessionId];
       if (!cur) { byId2[l.sessionId] = l; return; }
       if (sessionOpen(cur, todayISO, nowMs)) return;
       if (sessionOpen(l, todayISO, nowMs) || (l.dateISO || '') >= (cur.dateISO || '')) byId2[l.sessionId] = l;
     });
     var openById = {};
-    for (var sid in byId2) { if (sessionOpen(byId2[sid], todayISO, nowMs)) openById[sid] = byId2[sid]; }
+    for (var sid in byId2) { if (sessionGoing(byId2[sid], todayISO, nowMs)) openById[sid] = byId2[sid]; }
     var sessions = (block && block.sessions) || [];
     var done = sessions.filter(function (s) { return byId2[s.id] && !openById[s.id]; }).length;
     var total = sessions.length;
@@ -7906,7 +7955,7 @@
       var prog = blockProgress(block, todayISO);
       var wk = weekSessions(block, prog.week);
       var loggedIds = {};
-      logs.forEach(function (l) { if (l.sessionId) loggedIds[l.sessionId] = l; });
+      logs.forEach(function (l) { if (l.sessionId && !isDraft(l)) loggedIds[l.sessionId] = l; });
       var doneThisWeek = wk.filter(function (s) { return loggedIds[s.id]; }).length;
       var next = wk.filter(function (s) { return !loggedIds[s.id]; })[0] || null;
       blockOut = {
@@ -8441,7 +8490,7 @@
         var planned = (block.sessions || []).filter(function (s) {
           return (s.exercises || []).some(function (x) { return x.exerciseId === e.exerciseId; });
         }).length;
-        var loggedIds = {}; blockLogs.forEach(function (l) { if (l.sessionId) loggedIds[l.sessionId] = 1; });
+        var loggedIds = {}; blockLogs.forEach(function (l) { if (l.sessionId && !isDraft(l)) loggedIds[l.sessionId] = 1; });
         var missed = (block.sessions || []).filter(function (s) {
           return !loggedIds[s.id] && (s.exercises || []).some(function (x) { return x.exerciseId === e.exerciseId; });
         }).length;
@@ -8933,7 +8982,7 @@
     backOffLoad: backOffLoad, minmaxPlateau: minmaxPlateau, substituteFor: substituteFor,
     mergeCustom: mergeCustom, remapDays: remapDays,
     weekSessions: weekSessions, blockWeekVolume: blockWeekVolume,
-    blockProgress: blockProgress, completion: completion, sessionOpen: sessionOpen,
+    blockProgress: blockProgress, completion: completion, sessionOpen: sessionOpen, sessionState: sessionState, sessionGoing: sessionGoing, isDraft: isDraft, oneRowEach: oneRowEach,
     reviewBlock: reviewBlock, trainingSummary: trainingSummary,
     tuneTargets: tuneTargets, targetChanges: targetChanges, nextBlock: nextBlock, prefillSets: prefillSets, deloadAdvice: deloadAdvice, readinessAdjust: readinessAdjust,
     SAME_LIFT: SAME_LIFT, liftId: liftId, oneName: oneName, styleName: styleName, machineName: machineName, nameTidy: nameTidy,
