@@ -261,3 +261,13 @@ machine, search every lift, then the plan's options, your machines and the same 
 lifted. Leaving a lift for later is one tap at the foot. An either/or in the plan is one frame cut in two.
 (10) A machine's name is maker, then lift ("Prime leg curl"), from `Training.styleName`. AI picks from our
 list and never writes a name.
+(11) The plan's sets are the page: "Set 2 of 3" by the button, "3 sets, as planned" under the lines with one
+minus and one plus. Nothing else on the page asks for another set. (12) Rest is on the stage after every set, and
+the session's own time is beside its name. (13) A new best turns the stage gold for six seconds: what it was,
+what it is, the dinosaur cheering, then back to the rest. (14) The dinosaur's second line is one fact or one cue,
+from your own book: how far under your best, the reps that would beat it, or the lift's own cue. (15) Order is
+changed by dragging in All lifts. (16) You are on a session until it is finished or past half done: opening a plan
+is not doing it (`Training.sessionState`), and what you finished today stays in front of you today.
+(17) It is read at arm's length: second-tier text is at least 7:1, rules are visible, a live session has the
+purple bar every page has, and the one row you are on is tinted with its number and steppers in solid purple.
+Gold stays for the one button; the outlined pair is for how many sets.

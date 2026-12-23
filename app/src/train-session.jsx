@@ -100,7 +100,7 @@ function withKeys(rows) {
 function nextSession(block, session, logs, dateISO) {
   if (!block || !session) return null;
   const did = {};
-  logs.forEach(l => { if (l.sessionId) did[l.sessionId] = 1; });
+  logs.forEach(l => { if (l.sessionId && !Training.isDraft(l)) did[l.sessionId] = 1; });
   const week = session.week || 1;
   const left = (block.sessions || []).filter(s => !did[s.id] && (s.week || 1) >= week)
     .sort((a, b) => (a.week || 1) - (b.week || 1) || a.dayOfWeek - b.dayOfWeek)[0];
@@ -152,16 +152,20 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     || t.logs.filter(l => mine(l) && l.dateISO === today)[0]
     // Still open from last night. `sessionOpen` owns the rule, so the runner, the tab and the
     // history screen all agree on when a session that crossed midnight is still the session.
-    || t.logs.filter(l => mine(l) && liveLog(l, today))[0];
+    || t.logs.filter(l => mine(l) && liveLog(l, today))[0]
+    // Opened another day, changed, and never lifted: that plan, with its changes, is today's session.
+    || (sessionId ? t.logs.filter(l => mine(l) && Training.isDraft(l))[0] : null);
   const [logId] = useState(() => (existing ? existing.id : trainUid()));
   // The day the WORK happened, which is only today for a session being run now. Editing Tuesday's
   // session on Friday must not move Tuesday's sets to Friday: every write, every record check and
   // the sign-off all read this rather than the clock.
-  const dateISO = existing ? (existing.dateISO || today) : today;
+  // Settled once, on opening: a session does not turn into another day's while you are standing in it.
+  const [draft0] = useState(() => !opened && Training.isDraft(existing));
+  const [dateISO] = useState(() => (existing && !draft0 ? (existing.dateISO || today) : today));
   // Editing a session that is over, as opposed to running one. A session that started last night and
   // is still going is on yesterday's date and is emphatically not being edited after the fact, so it
   // is the log being FINISHED that decides this rather than the date on it.
-  const past = dateISO !== today && !liveLog(existing, today);
+  const [past] = useState(() => dateISO !== today && !liveLog(existing, today));
   // A session you are standing in keeps the phone awake. Editing one from last week does not need to.
   useWakeLock(!past && t.prefs.keepAwake !== false);
   const [items, setItems] = useState(() => withKeys((function () {
@@ -209,7 +213,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
           : rows.filter(r => r.exerciseId === sx.exerciseId && r.done && (!r.type || r.type === 'work'));
       });
       const order = [], byKey = {};
-      (existing.sets || []).forEach(s => {
+      Training.oneRowEach(existing.sets).forEach(s => {
         const key = s.itemId || s.exerciseId;
         if (!byKey[key]) { byKey[key] = { exerciseId: s.exerciseId, itemId: s.itemId || null, sets: [] }; order.push(key); }
         const prevList = lastFor[key] || [];
@@ -359,7 +363,11 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   const [notesOpen, setNotesOpen] = useState(false);        // the session notes field, off the header
   const [targetFor, setTargetFor] = useState(null); // index of the movement whose prescription is open
   const [signOff, setSignOff] = useState(null);    // the buddy's send-off, once the session is saved
-  const [startedAt] = useState(() => (existing && existing.startedAt ? Date.parse(existing.startedAt) : Date.now()));
+  const [startedAt] = useState(() => {
+    // Picked up again on another day, the clock starts from now, not from the night it was left.
+    const at = existing && !draft0 && existing.startedAt ? Date.parse(existing.startedAt) : NaN;
+    return at > 0 && (past || Training.sessionOpen(existing, today, Date.now()) && Date.now() - at < 6 * 3600000) ? at : Date.now();
+  });
   // Anything in today's plan that the gym you are standing in has not got. Computed once, on open,
   // because it is a question about the room you walked into rather than about the plan.
   const [unavailable, setUnavailable] = useState(() => (existing ? [] : missingHere(items, gym, t.custom)));
@@ -380,6 +388,25 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     } catch (_) { return null; }
   });
   useBackClose(onExit);
+  // The best there is on the lift you are on, before today.
+  const bestPast = useMemo(() => (items[focus] ? Training.bestBefore(t.logs, items[focus].exerciseId, dateISO, logId) : null), [t.logs, items[focus] && items[focus].exerciseId, dateISO]);
+  // A new best has the stage to itself for a few seconds.
+  const [party, setParty] = useState(null);
+  useEffect(() => {
+    if (!party) return;
+    const h = setTimeout(() => setParty(null), 6000);
+    return () => clearTimeout(h);
+  }, [party]);
+  const dnd = useDragList({
+    ids: items.map(it => it._k),
+    unitOf: (id) => (items.filter(x => x._k === id)[0] || {}).superset || null,
+    onDrop: (id, to) => {
+      const it = items.filter(x => x._k === id)[0], mine = items.filter(x => x === it || (it.superset && x.superset === it.superset)).map(x => x._k);
+      const keys = items.map(x => x._k).filter(k => mine.indexOf(k) < 0);
+      keys.splice(to, 0, ...mine);
+      keep('order'); applyOrder(keys);
+    },
+  });
 
   useEffect(() => {
     if (!onFocusMode) return;
@@ -425,6 +452,9 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     window.addEventListener('scroll', on, { passive: true });
     return () => window.removeEventListener('scroll', on);
   }, []);
+  // Every set this page has held, and whether it was ticked: what has gone from it since was taken out here.
+  const held = useRef(null);
+  if (!held.current) { held.current = {}; ((existing && existing.sets) || []).forEach(s => { if (s.id) held.current[s.id] = !!s.done; }); }
   function persist(nextItems, nextNotes, nextExNotes) {
     const flat = [];
     (nextItems || items).forEach(it => {
@@ -447,19 +477,28 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     // session, which has no plan behind it to read from at all.
     const itemTargets = {};
     (nextItems || items).forEach(it => { if (it.id && it.target) itemTargets[it.id] = it.target; });
+    const now = new Date().toISOString(), here = {}, left = {};
+    flat.forEach(s => { if (s.id) here[s.id] = 1; });
+    Object.keys(held.current).forEach(id => { if (!here[id]) left[id] = held.current[id]; });
+    flat.forEach(s => { if (s.id) held.current[s.id] = s.done; });
     trainUpdate(update, (tr) => {
       const i = tr.logs.findIndex(l => l.id === logId);
+      const gone = Object.assign({}, i >= 0 && tr.logs[i].gone);
+      Object.keys(left).forEach(id => { if (!gone[id] || gone[id][1] === 2) gone[id] = [now, left[id] ? 1 : 0]; });
+      Object.keys(gone).forEach(id => { if (here[id] && gone[id][1] !== 2) gone[id] = [now, 2]; });
       const row = {
         id: logId, dateISO: dateISO,
         blockId: blockId || (existing && existing.blockId) || null,
         sessionId: sessionId || (existing && existing.sessionId) || null,
         name: (session && session.name) || (existing && existing.name) || 'Empty session',
-        startedAt: (i >= 0 && tr.logs[i].startedAt) || new Date(startedAt).toISOString(),
+        startedAt: (i >= 0 && !draft0 && tr.logs[i].startedAt) || new Date(startedAt).toISOString(),
         notes: nextNotes == null ? notes : nextNotes,
         exerciseNotes: nextExNotes || exNotes,
         itemTargets: itemTargets, warmed: warmedRef.current,
         sets: flat,
       };
+      if (!past) row.touchedAt = now;
+      if (Object.keys(gone).length) row.gone = gone;
       if (i >= 0) tr.logs[i] = Object.assign({}, tr.logs[i], row); else tr.logs.push(row);
     });
   }
@@ -495,7 +534,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     mutate(n => { n.splice(0, n.length, ...back); });
     setUndos(undos.slice(0, -1));
     setFocus(Math.min(u.focus, Math.max(0, back.length - 1))); clean(); setSheet(null); setAsking({});
-    if (u.label === 'set') setRest(null);
+    if (u.label === 'set') { setRest(null); setParty(null); }
     if (u.warm) saveWarm(u.warm);
   }
   function saveWarm(next) { warmedRef.current = next; setWarmed(next); }
@@ -649,11 +688,12 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     const kg = kgNew != null ? kgNew : shownKg(it0, si), wasDone = !!row0.done, type = row0.type || 'work';
     const body = isBodyweightLift(it0.exerciseId, t.custom), bwKg = body ? bodyWeightOn(db, dateISO) : 0;
     const ex = Training.byId(it0.exerciseId, t.custom), spec = specOf(it0.exerciseId);
-    let hit = null;
+    let hit = null, was = null;
     if (type === 'work' && reps > 0 && (kg > 0 || bwKg > 0)) {
       const best = Training.bestBefore(t.logs, it0.exerciseId, dateISO, logId);
       Training.foldSessionSets(best, it0.sets.filter((prev, pi) => pi < si && prev.done && (prev.type || 'work') === 'work'));
       hit = Training.prKind(kg, reps, best, bwKg);
+      was = best;
     }
     const next = Object.assign({}, row0, { weightKg: kg, reps: reps, done: true });
     if (bwKg > 0) next.bwKg = bwKg;
@@ -689,6 +729,9 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     const liftOver = !isOpen(after[ii]);
     try { if (navigator.vibrate) navigator.vibrate(hit ? [30, 50, 30, 50, 90] : liftOver ? [14, 60, 22] : 15); } catch (_) {}
     if (hit) prFanfare(t.prefs);
+    setParty(hit && !past ? { set: num(kg, it0.exerciseId) + ' × ' + reps,
+      why: hit.kind === 'weight' ? hit.label + (was.weightKg > 0 ? '. It was ' + num(was.weightKg, it0.exerciseId) + '.' : '.')
+        : hit.kind === 'reps' ? 'Most reps at that weight. It was ' + (was.repsAt[Training.round(kg, 2)] || was.repsAtBest) + '.' : 'Your strongest set yet on this.' } : null);
 
     // Where you go. Round a superset first; then the same lift; then the first one with work left.
     const mate = mateDue(after, ii);
@@ -976,15 +1019,6 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     });
     if (openKey != null && keys.indexOf(openKey) >= 0) setFocus(keys.indexOf(openKey));
   }
-  // The fine adjustment, from the movement's menu: one step, a row at a time.
-  function move(ii, delta) {
-    const to = ii + delta;
-    if (to < 0 || to >= items.length) return;
-    const keys = items.map(x => x._k);
-    keys.splice(to, 0, keys.splice(ii, 1)[0]);
-    keep('order');
-    applyOrder(keys);
-  }
   // Pair with the next movement. Supersets are almost always adjacent, so "make a superset" needing
   // a multi-select picker would be ceremony for nothing.
   function toggleSuperset(ii) {
@@ -1025,7 +1059,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       const prog = Training.blockProgress(block, dateISO);
       const wk = Training.weekSessions(block, prog.week);
       const loggedIds = {};
-      prior.forEach(l => { if (l.sessionId) loggedIds[l.sessionId] = 1; });
+      prior.forEach(l => { if (l.sessionId && !Training.isDraft(l)) loggedIds[l.sessionId] = 1; });
       if (sessionId) loggedIds[sessionId] = 1;
       weekOf = wk.length;
       weekDone = wk.filter(s => loggedIds[s.id]).length;
@@ -1104,7 +1138,8 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       delete tr.open;
       const i = tr.logs.findIndex(l => l.id === logId);
       if (i >= 0) {
-        tr.logs[i].endedAt = new Date().toISOString();
+        // Correcting an old one does not make it today's.
+        if (!past || !tr.logs[i].endedAt) tr.logs[i].endedAt = new Date().toISOString();
         // The sets you did not tick used to be deleted here, which made an accidental Finish - or a
         // set you simply forgot to tick - unrecoverable: the rows were gone, and with them what the
         // session had actually asked for. They stay, unticked. Nothing counts them: every reader of
@@ -1262,7 +1297,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       return ref && ref.borrowed ? 'New to you. You did ' + wStr(ref.best.weightKg, it0.exerciseId) + ' × ' + ref.best.repsAtBest + ' on ' + ((Training.byId(ref.fromId, t.custom) || {}).name || 'the plain version').toLowerCase() + '.' : 'New to you. Pick a weight you know you can do.';
     }
     if (it0.technique && lastRow && it0.technique.length < 60) return 'Last set: ' + it0.technique.replace(/\.$/, '') + '.';
-    if (row0.backOff) return 'Lighter set, 15% under your top one.';
+    if (row0.backOff) return 'Lighter set, 15% under your top set.';
     if (row0.optional) return 'Optional. Got another one in you?';
     if (session && session.deload && freshLift) return 'Easy week. Same weight, plenty left.';
     const range = lo === hi ? lo : lo + ' to ' + hi;
@@ -1272,6 +1307,25 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     if (kgNow < w - 0.01) return (prevDone && +prevDone.weightKg > kgNow + 0.01 ? 'Lighter now. Get ' : 'Lighter today. Get ') + range + '.';
     return r + ' last time. Get ' + (r + 1) + '.';
   };
+  /* THE SECOND LINE: where you stand against your best, what one more rep would be, or one thing to think
+     about while you lift. One at a time, from your own book and the lift's own cue, never made up. */
+  const nudges = (() => {
+    if (!row0 || past || askKit || warm || row0.type === 'warmup' || needsWeight || fixing) return [];
+    const out = { gap: null, best: null, cue: null };
+    if (bestPast && bestPast.count) {
+      const b = Training.foldSessionSets(Object.assign({}, bestPast, { repsAt: Object.assign({}, bestPast.repsAt) }), it0.sets.filter((s, i) => i !== si0 && s.done && (s.type || 'work') === 'work'));
+      const bw = body ? bodyWeightOn(db, dateISO) : 0, gap = b.weightKg - kgNow, top = num(b.weightKg, it0.exerciseId) + '\u00a0×\u00a0' + b.repsAtBest;
+      let need = 0;
+      for (let r = 1; r <= hi + 2 && !need; r++) if (Training.prKind(kgNow, r, b, bw)) need = r;
+      if (b.weightKg > 0 || body) out.gap = gap > 0.01 && !body && specNowOf.unit !== 'pin' ? wStr(gap, it0.exerciseId) + ' under your best, ' + top + '.' : gap < -0.01 && !body ? 'Heavier than you have ever gone.' : Math.abs(gap) <= 0.01 ? 'Your best here is ' + top + '.' : null;
+      if (need >= Math.min(lo, 3) && gap > -0.01) out.best = lbMany(need, 'rep') + ' is a new best.';
+    }
+    const c = Training.cueSource(exNow, t.custom), one = c ? firstSentence(c.text) : '';
+    out.cue = one && one.length <= 58 ? one : ['Focus on execution. Own every rep.', 'Slow on the way down.', 'Full range, every rep the same.'][nthOf(si0) % 3];
+    return [out.gap, out.cue, out.best].filter(Boolean);
+  })();
+  const saysNow = goal();
+  const tip = nudges.length && !asks && saysNow.length <= 44 ? nudges[nthOf(si0) % nudges.length] : null;
   const restOn = rest ? items[rest.goIi != null && items[rest.goIi] ? rest.goIi : focus] : null;
   const restNext = () => {
     if (!restOn) return 'Rest is up';
@@ -1282,7 +1336,9 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   };
   const restAge = rest ? rest.seconds - restLeft : 0;
   const stageRest = rest && !past ? { left: restLeft, total: rest.seconds, tone: rest.tone, next: restNext(),
-    said: restAge < 6 && rest.said ? rest.said : asks && openIi >= 0 ? 'Next: ' + titleOf(items[openIi]) : restOn && restOn !== it0 ? 'Next: ' + titleOf(restOn) : goal() } : null;
+    told: restAge < 6 && !!rest.said,
+    said: restAge < 6 && rest.said ? rest.said : asks && openIi >= 0 ? 'Next: ' + titleOf(items[openIi]) : restOn && restOn !== it0 ? 'Next: ' + titleOf(restOn)
+      : (() => { const say2 = [saysNow].concat(nudges.filter(x => x.length <= 44)); return say2[Math.floor((restAge - 6) / 9) % say2.length] || saysNow; })() } : null;
 
   // Under the name: how the machine is set for you, or whose it is, and what to load.
   const setup0 = it0 ? setupOf(it0.exerciseId) : '';
@@ -1292,7 +1348,8 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
     || (it0.baseExerciseId && it0.baseExerciseId !== it0.exerciseId ? 'Instead of ' + ((Training.byId(it0.baseExerciseId, t.custom) || {}).name || 'the plan’s lift').toLowerCase() : null)
     || (it0.id && session && (session.exercises || []).some(x => x.id === it0.id && x.addedBy) ? 'Added by Macrosaurus' : null)
     || (partner ? 'Paired with ' + titleOf(partner) : null);
-  const sub = [under, setup0, barLine ? barLine.charAt(0).toUpperCase() + barLine.slice(1) : null].filter(Boolean).join(' · ') || (it0 && it0.planNote && firstSentence(it0.planNote).length <= 90 ? firstSentence(it0.planNote) : 'How to do it, and your best');
+  // One line. How it is set up and what to load come first; what it stands in for only when there is neither.
+  const sub = [setup0, barLine ? barLine.charAt(0).toUpperCase() + barLine.slice(1) : null].filter(Boolean).join(' · ') || under || (it0 && it0.planNote && firstSentence(it0.planNote).length <= 90 ? firstSentence(it0.planNote) : 'How to do it, and your best');
 
   const note0 = it0 ? exNotes[it0.exerciseId] || '' : '';
   const oldNote = pages.filter(p => p.note)[0];
@@ -1354,6 +1411,9 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   const effortBox = (it) => <EffortAsk onPick={(v) => answer(it, v)} />;
 
   const unitWord = body ? 'kg added' : unit;
+  // How many sets the plan asked for, and the last one still to do: the one that goes when you do fewer.
+  const planSets = tgt0 ? +tgt0.sets || 0 : 0;
+  const lastTodo = it0 ? it0.sets.map((s, i) => (!s.done && isWorkRow(s) ? i : -1)).filter(i => i >= 0).pop() : -1;
   const lines = !it0 || askKit ? [] : it0.sets.map((s, si) => ({ s, si })).filter(x => !(x.s.type === 'warmup' && x.s.done && x.si !== si0));
 
   return (
@@ -1362,10 +1422,11 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       onTouchEnd={e => { const a = swipe.current, p = e.changedTouches[0]; swipe.current = null; if (!a || sheet) return; const dx = p.clientX - a.x; if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(p.clientY - a.y)) flipLift(dx < 0 ? 1 : -1); }}>
       <div className="lb-top">
         <button type="button" onClick={onExit} aria-label={past ? 'Back. Changes are saved' : 'Back to Train. The session keeps running'}><Icon.arrow_left width="24" /></button>
-        {away && stageRest ? <span className="lb-clock" aria-hidden="true">{stageRest.left > 0 ? fmtClock(stageRest.left) : 'GO'}</span> : <span className="truncate">{past ? 'Editing ' + relativeDay(dateISO, today).toLowerCase() : name}</span>}
+        {(away || party) && stageRest ? <span className="lb-clock" aria-hidden="true">{stageRest.left > 0 ? fmtClock(stageRest.left) : 'GO'}</span>
+          : <span className="lb-title"><b className="truncate">{past ? 'Editing ' + relativeDay(dateISO, today).toLowerCase() : name}</b>{!past && elapsed < 6 * 3600 && <i title="How long you have been here">{fmtClock(elapsed)}</i>}</span>}
         <button type="button" onClick={() => setSheet('all')} aria-label={'All lifts in this session. ' + doneSets + ' of ' + totalSets + ' sets done'}>All lifts</button>
       </div>
-      {!past && <LogStage buddy={db.buddy} kind="play" says={stageRest ? null : goal()} rest={stageRest} />}
+      {!past && <LogStage buddy={db.buddy} kind="play" says={stageRest ? null : saysNow} tip={tip} rest={stageRest} best={party} />}
       {items.length > 0 && <LiftTabs tabs={tabs} onPick={goTo} />}
 
       <div className="lb-page">
@@ -1425,7 +1486,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
                   <div key={s.id || si} className="lb-line now" data-line="now" aria-current="true">
                     <span className="lb-no">{tag}</span>{old}
                     <span className="lb-today">
-                      <button type="button" className="lb-kg" onClick={() => setSheet('weight')} aria-label={needsWeight ? 'Set the weight' : 'Weight, ' + say(kgNow, it0.exerciseId) + '. Change it'}><span className="lb-big" style={v.length > 4 ? { fontSize: 24 } : null}>{v}</span></button>
+                      <button type="button" className="lb-kg" onClick={() => setSheet('weight')} aria-label={needsWeight ? 'Set the weight' : 'Weight, ' + say(kgNow, it0.exerciseId) + '. Change it'}><span className="lb-big" style={{ fontSize: v.length > 6 ? 16 : v.length > 4 ? 22 : v.length > 3 ? 26 : 30 }}>{v}</span></button>
                       <i>×</i>
                       <button type="button" className="lb-pm" disabled={repsNow <= 1} onClick={() => stepReps(-1)} aria-label="One rep fewer"><LbSign /></button>
                       <button type="button" className="lb-reps lb-big" onClick={() => setStrip(!strip)} aria-expanded={strip} aria-label={lbMany(repsNow, 'rep') + '. Pick another number'}>{repsNow}</button>
@@ -1453,6 +1514,11 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
               );
             })}
             {strip && row0 && !warm && <RepStrip key={si0} at={repsNow} lo={lo} hi={hi} onPick={(n) => { setReps(n); setStrip(false); }} />}
+            <div className="lb-sets">
+              <span aria-live="polite"><b>{lbMany(work0.length, 'set')}</b>{!planSets ? '' : work0.length >= planSets && work0.length <= planSets + (+tgt0.setsOptional || 0) ? ', as planned' : ', plan says ' + Training.setsLabel(tgt0)}</span>
+              <button type="button" className="lb-pm" disabled={lastTodo < 0 || it0.sets.length < 2} onClick={() => removeSet(focus, lastTodo)} aria-label="One set fewer"><LbSign /></button>
+              <button type="button" className="lb-pm" onClick={() => addSet(focus)} aria-label="One set more"><LbSign plus /></button>
+            </div>
             <label className="lb-note"><span className="sr-only">Note for {titleOf(it0)}</span>
               <KeepInput key={it0._k} value={note0} onSave={(v) => setExNote(it0.exerciseId, v)} placeholder={oldNote ? lbWhen(oldNote.dateISO, dateISO) + ': ' + oldNote.note : 'Write a note'} maxLength={240} />
             </label>
@@ -1474,14 +1540,14 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
             <>
               <div className="lb-aim">
                 {fixing ? <b>Change set {nthOf(si0) + 1} to</b> : warm || row0.type === 'warmup' ? <b>Easy ones first</b>
-                  : <><b>Aim for {lo === hi ? lbMany(lo, 'rep') : lo + ' to ' + hi}{exNow && exNow.unilateral ? ' each side' : ''}</b><span>{effort}</span></>}
+                  : <><b>{row0.optional ? 'Optional set' : 'Set ' + (nthOf(si0) + 1) + ' of ' + work0.length}</b><span>{row0.backOff ? '' : 'Aim for '}{lo === hi ? lbMany(lo, 'rep') : lo + ' to ' + hi}{exNow && exNow.unilateral ? ' each side' : ''}{effort ? '. ' + effort : ''}</span></>}
               </div>
               {warm ? <Btn className="lb-go" style={{ minHeight: 64 }} onClick={once(() => warmStep(false))}>Warm-up done</Btn>
                 : needsWeight ? <Btn className="lb-go" style={{ minHeight: 64 }} onClick={() => setSheet('weight')}>Set the weight</Btn>
                 : <Btn className="lb-go" style={{ minHeight: 64 }} onClick={write}>{fixing ? 'Change to ' : 'Write in '}{num(kgNow, it0.exerciseId)} × {repsNow}</Btn>}
               <div className="lb-acts">
-                {fixing ? <><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={clean}>Leave it</button><button type="button" className="tl-link" onClick={() => untick(focus, si0)}>Not done</button></>
-                  : sel0 ? <button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={clean}>Back to the next set</button>
+                {fixing ? <><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={clean}>Leave it</button><button type="button" className="tl-link" onClick={() => untick(focus, si0)}>Not done</button>{it0.sets.length > 1 && <button type="button" className="tl-link" onClick={() => removeSet(focus, si0)}>Remove set</button>}</>
+                  : sel0 ? <><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={clean}>Back to the next set</button>{it0.sets.length > 1 && <button type="button" className="tl-link" onClick={() => removeSet(focus, si0)}>Remove set</button>}</>
                   : warm ? <><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => warmStep(true)}>Skip warm-ups</button>{undoBtn}</>
                   : needsWeight ? <><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => setNoWeight(m => Object.assign({}, m, { [it0._k]: true }))}>No weight used</button>{undoBtn}</>
                   : row0.optional && openIi >= 0 ? <><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => goTo(openIi)}>Skip it</button>{undoBtn}</>
@@ -1494,7 +1560,7 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
               <div className="lb-aim"><b>{work0.length === 1 ? 'That set is done' : 'All ' + work0.length + ' sets done'}</b><span>Tap one to correct it</span></div>
               {openIi >= 0 ? <Btn className="lb-go" style={{ minHeight: 64 }} onClick={() => goTo(openIi)}>{(items[openIi].sets.some(s => s.done) ? 'Back to ' : 'Next: ') + titleOf(items[openIi])}</Btn>
                 : <Btn className="lb-go" style={{ minHeight: 64 }} onClick={finish}>{past ? 'Save and close' : 'Finish'}</Btn>}
-              <div className="lb-acts"><button type="button" className="tl-link" style={{ paddingLeft: 0 }} onClick={() => addSet(focus)}>Do one more set</button>{undoBtn}</div>
+              <div className="lb-acts"><span />{undoBtn}</div>
             </>
           )}
       </div>
@@ -1569,15 +1635,11 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
             <OptionRows onClose={() => setSheet(null)} rows={[
               it0.superset ? { label: 'Stop pairing', sub: 'Back to normal rests', onClick: () => toggleSuperset(focus) }
                 : after && !after.superset && !past && { label: 'Pair with ' + titleOf(after), sub: 'One of each, then rest. Saves about ' + saves + ' min', onClick: () => toggleSuperset(focus) },
-              { label: 'One more set', sub: 'Makes it ' + (work0.length + 1) + ' today', onClick: () => addSet(focus) },
-              li != null && it0.sets.length > 1 && { label: 'One set fewer', sub: 'Today only', onClick: () => removeSet(focus, li) },
               li != null && { label: 'Last set: ' + (type === 'drop' ? 'drop set' : type === 'failure' ? 'all you have' : 'like the others'), sub: 'Tap to change it: like the others, drop set, all you have', keepOpen: true,
                 onClick: () => mutate(n => { n[focus].sets[li].type = type === 'work' ? 'drop' : type === 'drop' ? 'failure' : 'work'; }) },
               tgt0 && { label: 'Sets and reps', sub: Training.setsLabel(tgt0) + ' × ' + Training.repLabel(tgt0).replace('-', '–') + ', today or for the rest of the programme', onClick: () => openTarget(focus) },
               !past && block && !it0.slot && { label: 'Which machine is this?', sub: it0.gymMapped && exNow ? exNow.name : 'The one you use for this line here', onClick: () => setStationFor(focus) },
               { label: 'Log warm-ups as sets', sub: 'Adds them above the working sets', disabled: started || specNowOf.unit === 'pin' || !(kgNow > 0), onClick: () => addWarmups(focus) },
-              { label: 'Move earlier', disabled: focus === 0, keepOpen: true, onClick: () => move(focus, -1) },
-              { label: 'Move later', disabled: focus >= items.length - 1, keepOpen: true, onClick: () => move(focus, 1) },
               started && { label: 'Take it out of the session', sub: 'Its logged sets go too. Undo brings it back', danger: true, onClick: () => removeExercise(focus) },
             ]} />
           </Sheet>
@@ -1598,12 +1660,13 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
       {sheet === 'all' && (
         <Sheet title={name} onClose={() => setSheet(null)}>
           <div>
-            <p className="text-[14px] mb-1" style={{ color: 'var(--muted)' }}>{doneSets} of {totalSets} sets done{!past && minsLeft > 0 ? ', about ' + minsLeft + ' min left' : ''}</p>
-            {items.map((it, i) => {
+            <p className="text-[14px] mb-1" style={{ color: 'var(--muted)' }}>{doneSets} of {totalSets} sets done{!past && minsLeft > 0 ? ', about ' + minsLeft + ' min left' : ''}{items.length > 1 ? '. Drag to change the order' : ''}</p>
+            {dnd.order.map(k => items.findIndex(x => x._k === k)).filter(i => i >= 0).map((i, at) => {
+              const it = items[i], rp = dnd.rowProps(it._k);
               const w = it.sets.filter(isWorkRow), d = wrote(it), full = w.length > 0 && w.every(s => s.done), opt = it.sets.filter(x => x.optional && !x.done).length, k0 = shownKg(it, it.sets.findIndex(isWorkRow));
-              return <LogRow key={it._k} tall no={i + 1} full={full} on={i === focus} name={titleOf(it)} reps={d.map(s => ({ n: s.reps, kg: num(s.weightKg, it.exerciseId), up: setState(s, lowOf(it)) === 'up' }))}
+              return <div key={it._k} ref={rp.ref} data-drag-id={it._k} onPointerDown={rp.onPointerDown} className={'lb-drag' + (i === focus ? ' on' : '')} style={rp.style}><LogRow tall no={at + 1} full={full} on={i === focus} name={titleOf(it)} reps={d.map(s => ({ n: s.reps, kg: num(s.weightKg, it.exerciseId), up: setState(s, lowOf(it)) === 'up' }))}
                 plan={d.length ? num(d[0].weightKg, it.exerciseId) + ' ×' : Training.setsLabel({ sets: w.length, setsOptional: opt }) + ' × ' + (k0 > 0 ? say(k0, it.exerciseId) : it.target ? Training.repLabel(it.target).replace('-', '–') : 'open')}
-                label={titleOf(it) + (full ? ', done. Look back at it' : d.length ? ', started. Go to it' : ', go to it')} onClick={() => goTo(i)} />;
+                label={titleOf(it) + (full ? ', done. Look back at it' : d.length ? ', started. Go to it' : ', go to it')} onClick={() => { if (!dnd.justDropped()) goTo(i); }} />{items.length > 1 && <DragHandle dnd={dnd} id={it._k} label={titleOf(it)} />}</div>;
             })}
           </div>
           <OptionRows onClose={() => setSheet(null)} rows={[

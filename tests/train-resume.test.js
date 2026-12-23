@@ -184,7 +184,7 @@ test('a session opened from history is edited on its own day, not moved to today
     S.all(ui);
     assert.ok(!/min left|min in/.test(ui.text), 'no clock on a session that finished days ago');
     S.press(ui, 'Close');
-    ui.click('Do one more set');
+    S.press(ui, 'One set more');
   } finally { ui.unmount(); }
   const out = db.training.logs.filter(l => l.sessionId === session.id);
   assert.equal(out.length, 1, 'the edit goes into the session that was opened, not a new one');

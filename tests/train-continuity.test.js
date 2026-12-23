@@ -113,7 +113,7 @@ test('carrying on after midnight writes to the same log, on the night it started
   });
   try {
     assert.ok(!ui.has('Editing'), 'this is a session being run, not one being corrected afterwards');
-    ui.click('Do one more set');
+    S.press(ui, 'One set more');
   } finally { ui.unmount(); }
   assert.equal(db.training.logs.length, 1, 'no second log for the far side of midnight');
   assert.equal(db.training.logs[0].dateISO, yesterday, 'and the work stays on the night it was done');

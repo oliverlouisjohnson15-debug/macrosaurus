@@ -727,6 +727,14 @@
     out.itemTargets = Object.assign({}, older.itemTargets || {}, newer.itemTargets || {});
     out.exerciseNotes = Object.assign({}, older.exerciseNotes || {}, newer.exerciseNotes || {});
     var key = function (s) { return (s.itemId || s.exerciseId || '') + '#' + (s.setIndex == null ? '' : s.setIndex); };
+    /* Rows taken out on purpose: a set removed, or a lift swapped, whose sets are replaced. Without
+       this the other copy handed them straight back, and three sets of a swapped press became six.
+       `gone[id]` is [when, was it ticked], with 2 for one brought back by Undo; the latest word wins.
+       A set somebody has ticked since, on the other device, is work and stays. */
+    var gone = Object.assign({}, older.gone || {});
+    Object.keys(newer.gone || {}).forEach(function (id) { if (!gone[id] || newer.gone[id][0] >= gone[id][0]) gone[id] = newer.gone[id]; });
+    if (Object.keys(gone).length) out.gone = gone;
+    var isGone = function (s) { var g = s.id && gone[s.id]; return !!g && g[1] !== 2 && (!s.done || g[1] === 1); };
     /* A set that carries an `id` is that set wherever it turns up, so two devices that each ADD a set
        at the same position keep both: they are different sets that happen to want the same slot.
        A set from before ids existed is still known by where it sits, and is dropped when a set with
@@ -736,7 +744,7 @@
     var all = [].concat(newer.sets || [], older.sets || []);
     all.forEach(function (s) { if (s && s.id) idAt[key(s)] = 1; });
     all.forEach(function (s) {
-      if (!s) return;
+      if (!s || isGone(s)) return;
       if (s.id) {
         if (byId2[s.id]) return;
         byId2[s.id] = 1; sets.push(s);

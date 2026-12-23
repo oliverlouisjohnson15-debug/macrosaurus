@@ -259,10 +259,10 @@ function weekPlan(block, week, logs) {
  * the session ticked off, the next one queued behind it and no way in to the half you had left.
  * "It all ended" is exactly what that looks like.
  *
- * The rule itself is `Training.sessionOpen`, so the engine and the screens cannot drift on what
+ * The rule itself is `Training.sessionGoing` (open now, or left half-way in the last few days), so the engine and the screens cannot drift on what
  * "still open" means; this is the app-side spelling that knows what day it is. */
 function liveLog(log, todayISO) {
-  return Training.sessionOpen(log, todayISO || Store.todayISO(), Date.now());
+  return Training.sessionGoing(log, todayISO || Store.todayISO(), Date.now());
 }
 
 /* Does this pointer still name a session that is GOING?
