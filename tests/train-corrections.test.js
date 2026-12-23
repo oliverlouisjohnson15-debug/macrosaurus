@@ -166,3 +166,18 @@ test('the dinosaur says where you stand against your best, or one thing to think
     assert.ok(!/under your best/.test(tip()));
   } finally { ui.unmount(); }
 });
+
+test('the logbook reads at arm\'s length: every ink on every ground it sits on, in both themes', () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../app/src/styles.css'), 'utf8');
+  const of = (re, name) => { const all = [...css.matchAll(re)].map(m => m[1]).join(';'); const v = [...all.matchAll(new RegExp('--' + name + ':\\s*(#[0-9a-fA-F]{6})', 'g'))].pop(); assert.ok(v, name); return v[1]; };
+  const lum = h => { const f = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(x => x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const light = /(?:^|\n)(?::root, \.theme-light|\.lb, \.lb-home[^{]*|\.theme-light \.tl\.lb) \{([^}]*)\}/g, dark = /(?:^|\n)(?:\.theme-dark|\.theme-dark \.lb, [^{]*) \{([^}]*)\}/g;
+  [['light', light], ['dark', dark]].forEach(([name, re]) => {
+    const c = k => of(re, k), paper = name === 'light' ? '#fffdf7' : c('lb-paper');
+    [['muted', paper], ['muted', c('bg')], ['muted', c('lb-now')], ['lb-pencil', c('lb-now')], ['lb-pencil', paper], ['text', c('lb-now')]].forEach(([ink, on]) =>
+      assert.ok(ratio(c(ink), on) >= 6.5, name + ' ' + ink + ' on ' + on + ' is ' + ratio(c(ink), on).toFixed(1)));
+    assert.ok(ratio(c('lb-sign'), c('lb-step')) >= 6.5, name + ' steppers');
+    assert.ok(ratio(c('lb-step'), c('lb-now')) >= 3, name + ' steppers stand off the row');
+  });
+});

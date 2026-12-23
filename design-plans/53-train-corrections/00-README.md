@@ -19,3 +19,14 @@ next day's session, personal bests passed unnoticed, sets felt open ended, and l
 - A log keeps `gone`, the ids of rows taken out, and the merge honours it. A set ticked since is never dropped.
 - The page: rest on the stage, session time in the header, "Set 2 of 3", one minus and plus, a gold stage for a
   new best, the dinosaur's second line, and grips in All lifts.
+
+## Contrast
+
+Asked for next: more contrast, easier to read. Measured first. The page, the steppers and the paper were within
+1.1 to 1.2:1 of each other, second-tier text was 5:1, and nothing marked the row you were on.
+
+- A live session has the purple bar the rest of the app has, and the desk is a shade deeper than the page.
+- Second-tier text went from 5:1 to over 7:1, and ruled lines, the margin and the tab meters are darker.
+- The row you are on is tinted, its number and steppers solid purple. The set count pair is outlined.
+- Every word on the home page, the live page and the Change and Weight sheets measured 6.7:1 or better, in both
+  themes. `tests/train-corrections.test.js` holds the main ink and ground pairs at 6.5:1.

@@ -268,3 +268,6 @@ what it is, the dinosaur cheering, then back to the rest. (14) The dinosaur's se
 from your own book: how far under your best, the reps that would beat it, or the lift's own cue. (15) Order is
 changed by dragging in All lifts. (16) You are on a session until it is finished or past half done: opening a plan
 is not doing it (`Training.sessionState`), and what you finished today stays in front of you today.
+(17) It is read at arm's length: second-tier text is at least 7:1, rules are visible, a live session has the
+purple bar every page has, and the one row you are on is tinted with its number and steppers in solid purple.
+Gold stays for the one button; the outlined pair is for how many sets.
