@@ -270,4 +270,4 @@ changed by dragging in All lifts. (16) You are on a session until it is finished
 is not doing it (`Training.sessionState`), and what you finished today stays in front of you today.
 (17) It is read at arm's length: second-tier text is at least 7:1, rules are visible, a live session has the
 purple bar every page has, and the one row you are on is tinted with its number and steppers in solid purple.
-Gold stays for the one button; the outlined pair is for how many sets.
+Gold stays for the one button; the outlined pair is for how many sets. (18) One or two warm-ups, never more.
