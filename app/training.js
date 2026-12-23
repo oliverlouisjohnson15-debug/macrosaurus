@@ -2086,7 +2086,8 @@
     return !!(ex && (ex.equipment === 'barbell' || ex.equipment === 'ez' || ex.equipment === 'trapbar' || ex.equipment === 'smith'));
   }
 
-  // Warm-up ramp to a working weight. Compounds get a real ramp; isolation gets one easy set at most,
+  var WARMUPS_MAX = 2;
+  // Warm-ups for a working weight. Compounds get one or two; isolation gets one easy set at most,
   // because nobody needs three warm-up sets of cable lateral raises and prescribing them wastes the
   // session. Returns [] when the working weight is at or near an empty bar.
   function warmupSets(workingKg, ex, opts) {
@@ -2101,20 +2102,12 @@
       return [{ pct: 0.5, weightKg: roundToIncrement(w * 0.5, ex, opts.spec), reps: 10 }];
     }
     if (w <= barKg * 1.2) return [{ pct: 1, weightKg: barKg || round(w, 1), reps: 10 }];
-    // Heavier lifts earn more rungs. A 60kg working set does not need four build-up sets, and
-    // prescribing them is how a warm-up turns into the session.
-    var ramp = w >= 100 ? [[0.4, 8], [0.6, 5], [0.8, 3], [0.9, 1]]
-      : w >= 60 ? [[0.5, 8], [0.75, 4], [0.9, 2]]
-      : [[0.5, 8], [0.8, 4]];
-    // A written plan often states how many warm-up sets a movement wants - 0 to 1 on a cable curl,
-    // 2 to 4 on a squat - and the author's number beats ours, because they know what the movement
-    // costs in their programme. Taken from the TOP of the ramp: asked for two, you want the two
-    // nearest your working weight, not the two lightest.
-    if (opts.count != null) {
-      var want = clamp(Math.round(+opts.count), 0, ramp.length);
-      if (!want) return [];
-      ramp = ramp.slice(ramp.length - want);
-    }
+    // One or two, never more: past that a warm-up turns into the session. Heavy lifts get two, the rest
+    // one. A written plan that says how many (0 to 1 on a curl, 2 to 4 on a squat) is followed up to two;
+    // its own number is kept with the plan and not rewritten.
+    var want = opts.count != null ? clamp(Math.round(+opts.count), 0, WARMUPS_MAX) : w >= 60 ? 2 : 1;
+    if (!want) return [];
+    var ramp = want === 1 ? [[0.7, 5]] : [[0.5, 8], [0.8, 3]];
     return ramp.map(function (r) {
       return { pct: r[0], weightKg: roundToIncrement(Math.max(barKg, w * r[0]), ex, opts.spec), reps: r[1] };
     }).filter(function (s, i, arr) {

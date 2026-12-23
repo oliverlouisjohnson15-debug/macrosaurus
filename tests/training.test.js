@@ -907,15 +907,17 @@ test('adopting a min-max block builds it as one', () => {
 
 // ---- the warm-ups the author asked for --------------------------------------------------------------
 
-test('a stated warm-up count wins, and takes the sets nearest the working weight', () => {
+test('one or two warm-ups, never more, and a plan can ask for fewer', () => {
   const squat = T.byId('back_squat');
   const full = T.warmupSets(100, squat);
-  assert.equal(full.length, 4);
+  assert.deepEqual(full.map(x => [x.weightKg, x.reps]), [[50, 8], [80, 3]], 'two on a heavy lift');
+  assert.deepEqual(T.warmupSets(180, squat).length, 2, 'and still two on a very heavy one');
+  assert.deepEqual(T.warmupSets(50, squat).map(x => x.weightKg), [35], 'one on a light one');
   const two = T.warmupSets(100, squat, { count: 2 });
-  assert.equal(two.length, 2);
-  assert.deepEqual(two.map(x => x.weightKg), full.slice(-2).map(x => x.weightKg), 'the heavy end, not the light end');
+  assert.deepEqual(two, full);
+  assert.deepEqual(T.warmupSets(100, squat, { count: 1 }).map(x => [x.weightKg, x.reps]), [[70, 5]], 'one goes nearer the working weight');
   assert.deepEqual(T.warmupSets(30, T.byId('cable_curl'), { count: 0 }), [], 'nought means nought');
-  assert.equal(T.warmupSets(100, squat, { count: 9 }).length, 4, 'and it cannot ask for more rungs than exist');
+  [3, 4, 9].forEach(n => assert.equal(T.warmupSets(100, squat, { count: n }).length, 2, 'a plan asking for ' + n + ' gets two'));
 });
 
 test('a block file keeps the warm-up counts it was written with', () => {
@@ -2379,9 +2381,9 @@ test('only bar movements get a plate calculator', () => {
 
 // ---- warm-ups ----------------------------------------------------------------------------------
 
-test('a compound gets a real ramp, ascending, finishing under the working weight', () => {
+test('a heavy compound gets two warm-ups, ascending, finishing under the working weight', () => {
   const sets = T.warmupSets(100, T.byId('bb_bench'));
-  assert.ok(sets.length >= 3, `only ${sets.length} warm-up sets`);
+  assert.equal(sets.length, 2);
   for (let i = 1; i < sets.length; i++) assert.ok(sets[i].weightKg > sets[i - 1].weightKg, 'ramp must ascend');
   assert.ok(sets[sets.length - 1].weightKg < 100, 'the last warm-up is not the working set');
   assert.ok(sets[0].reps > sets[sets.length - 1].reps, 'reps come down as the weight goes up');
