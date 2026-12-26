@@ -140,8 +140,6 @@ test('picking a version swaps the whole week, marks what it changes, and starts 
     assert.ok(ui.has('Hip Dominant Leg Press') && !ui.has('Wide-stance leg press'), 'every line as Alberto wrote it');
     assert.ok(ui.has('+1 set'), 'and the extra sets');
     ui.click('Start Quad Dominant');
-    assert.ok(ui.has('Alberto Nuñez Upper/Lower · Quad Dominant'), 'the start sheet confirms which version: ' + ui.text.slice(-500));
-    ui.clickEl(ui.findEl('Next: your days'));
     assert.deepEqual(picked, ['an4_quad', A.Store.todayISO()]);
   } finally { ui.unmount(); }
 });

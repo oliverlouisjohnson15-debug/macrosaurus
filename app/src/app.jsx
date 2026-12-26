@@ -22606,7 +22606,7 @@ function NavBtn({ k, l, Ic, view, setView }) {
    carries the CONTEXT instead: today's date, the block you are running, or the place you are in. */
 function appBarContext(view, db) {
   if (view === 'dashboard') { const d = new Date(); return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ' + d.getDate() + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]; }
-  if (view === 'train') { const b = typeof activeBlock === 'function' ? activeBlock(db) : null; return (b && b.name) || 'Train'; }
+  if (view === 'train') return 'Train';   // the programme's own name stands at the top of the page, with Switch
   return ({ foodlog: 'Food', recipes: 'Food', goals: 'Progress', more: 'You', admin: 'Admin' })[view] || '';
 }
 function Sidebar({ view, setView, onAdd, onOpenPlay, onPremium, week }) {

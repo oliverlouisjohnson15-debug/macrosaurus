@@ -8,7 +8,7 @@
  * freely; module-level `const` does not, so anything declared with one has to appear before
  * the code that reads it AT MODULE SCOPE. Nothing here does, but that is the rule.
  * ------------------------------------------------------------------------------------- */
-function BlockList({ db, update, showToast, onBack, onOpen, onNew, onCoverage, onReview, onStart }) {
+function BlockList({ db, update, showToast, onBack, onOpen, onNew, onCoverage, onReview, onStart, onRunAgain }) {
   useBackClose(onBack);
   const t = tdb(db);
   const today = Store.todayISO();
@@ -132,6 +132,9 @@ function BlockList({ db, update, showToast, onBack, onOpen, onNew, onCoverage, o
             <div className="flex gap-2 mt-3">
               {!block.startISO && (
                 <Btn kind="ghost" className="flex-1" onClick={() => onStart(block)}>Start this programme</Btn>
+              )}
+              {block.startISO && !running && onRunAgain && (
+                <Btn kind="ghost" className="flex-1" aria-label={'Run ' + block.name + ' again'} onClick={() => onRunAgain(block)}>Run again</Btn>
               )}
               <button onClick={() => onCoverage(block.id)} className="pixel-btn flex-1 py-2.5 text-[12.5px]" style={{ borderWidth: 2, background: 'var(--surface2)' }}>What it covers</button>
               {comp.done > 0 && (

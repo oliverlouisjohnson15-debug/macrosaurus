@@ -108,13 +108,16 @@ function LogStage({ buddy, says, tip, rest, done, kind, best }) {
   const sayLeft = tiny ? 16 : 30 * px, long = String(says || '').length > 62;
   const clock = tiny || W < 360 ? 56 : 72;
   return (
-    <div className={'lb-stage' + (green ? ' go' : '')} style={{ height: H }}>
+    <div className={'lb-stage' + (green ? ' go' : '')} style={kind === 'home' ? { minHeight: H, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' } : { height: H }}>
       {rest && !tiny && <svg width={6 * px} height={14 * px} viewBox="0 0 6 14" shapeRendering="crispEdges" aria-hidden="true" style={{ position: 'absolute', right: 2 * px, bottom: 5 }}>
         <path d="M5 0h1v14h-1z" fill="currentColor" /><path d="M0 1h5v4h-5z" fill={green ? '#F0B429' : 'var(--lb-go)'} /></svg>}
       {!tiny && <div aria-hidden="true" style={{ position: 'absolute', left: x, bottom: 5, width: 24 * px, transition: calm ? 'none' : 'left 1s linear' }}><LogBuddy buddy={buddy} pose={pose} px={px} /></div>}
       {(done || pose === 'cheer') && !tiny && <svg width="160" height="45" viewBox="0 0 32 9" shapeRendering="crispEdges" aria-hidden="true" style={{ position: 'absolute', left: done ? 0 : x + 20 * px, bottom: done ? 10 + 17 * px : 5 + 6 * px }}><path d="M5 4h1v1h1v1h-1v1h-1v-1h-1v-1h1zM16 1h1v1h1v1h-1v1h-1v-1h-1v-1h1zM10 1h1v1h-1zM19 7h1v1h-1z" fill="#F0B429" /></svg>}
       {!rest && !done && says && (
-        <div className="lb-say" style={Object.assign({ left: sayLeft, bottom: tiny ? 22 : 10 * px + 5 }, long ? { fontSize: 14, lineHeight: '19px' } : null)}>
+        <div className="lb-say" style={Object.assign(kind === 'home'
+          // On Train's page the stage grows to hold what is said: at a fixed height four lines ran up behind the bar.
+          ? { position: 'relative', right: 'auto', margin: '12px 16px ' + (10 * px + 5) + 'px ' + sayLeft + 'px' }
+          : { left: sayLeft, bottom: tiny ? 22 : 10 * px + 5 }, long ? { fontSize: 14, lineHeight: '19px' } : null)}>
           {!tiny && <svg width="12" height="16" viewBox="0 0 6 8" shapeRendering="crispEdges" aria-hidden="true" style={{ position: 'absolute', left: -12, bottom: 24 }}><path d="M5 0h1v8h-1v-1h-1v-1h-1v-1h-1v-1h-1v-1h1v-1h2v-1h1z" fill="var(--lb-frame)" /><path d="M5 2h1v4h-1v-1h-1v-1h-1v-1h2z" fill="var(--lb-paper)" /></svg>}
           <span aria-live="polite">{says}</span>
           {tip && !long && !tiny && (px > 4 || String(says).length <= 22) && <small>{tip}</small>}

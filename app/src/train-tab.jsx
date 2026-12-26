@@ -86,11 +86,31 @@ function TrainTab({ db, update, showToast, isPremium, onUpgrade, onFocusMode, on
     if (!blk) return;
     const gym = currentGym(db);
     if (gym && !blk.gymId) blk.gymId = gym.id;
+    // What was running, so a switch made by mistake is one tap to put right.
+    const was = block && !Training.blockProgress(block, Store.todayISO()).done ? block : null;
     trainUpdate(update, (tr) => {
       tr.blocks.forEach(b => { if (!b.archived) b.archived = true; });
       tr.blocks.push(blk);
     });
+    if (was && showToast) showToast('Switched to ' + blk.name + '.', 'Undo', () => {
+      trainUpdate(update, (tr, d) => {
+        const mine = tr.blocks.filter(b => b.id === blk.id)[0];
+        // Once something is logged on the new one it is history, so it is set aside rather than removed.
+        if (tr.logs.some(l => l && l.blockId === blk.id)) { if (mine) mine.archived = true; }
+        else { tr.blocks = tr.blocks.filter(b => b.id !== blk.id); tombstone(d, [blk.id]); }
+        const old = tr.blocks.filter(b => b.id === was.id)[0];
+        if (old) old.archived = false;
+      });
+      go('home');
+    });
     afterStart(blk);
+  }
+  /* One you have run before, from the top. A programme we still ship starts fresh from its own page;
+     anything else (an import, a community plan, one we no longer list) is copied from the saved block,
+     with new session ids so the old run's log is never mistaken for this one's. */
+  function runAgain(blk) {
+    if (!blk) return;
+    startBlock(Training.applyRerun(blk, [], { name: blk.name, custom: t.custom, startISO: Store.todayISO() }));
   }
   // The questions a new programme still has, in order: the kit its general lines leave open, then
   // the days. A programme with no slots goes straight to the days, as it always has.
@@ -164,7 +184,7 @@ function TrainTab({ db, update, showToast, isPremium, onUpgrade, onFocusMode, on
   // the tab's home: Blocks, and Your blocks.
   if (screen.name === 'programmes') {
     return page(<ProgrammesScreen db={db} block={block} go={go} onBack={() => go(screen.from || 'home')}
-      onStart={startProgramme} onCustomise={(key) => customiseProgramme(key, screen.from)}
+      onStart={startProgramme} onCustomise={(key) => customiseProgramme(key, screen.from)} onRunAgain={runAgain} initial={screen.open || null}
       onCommunity={(pub) => go('library', { pub: pub })} onCommunityAll={() => go('library')} />);
   }
   if (screen.name === 'rerun') {
@@ -177,6 +197,7 @@ function TrainTab({ db, update, showToast, isPremium, onUpgrade, onFocusMode, on
       onBack={() => go('block')} onOpen={(blockId) => go('builder', { blockId, from: 'blocks' })} onNew={() => go('programmes', { from: 'blocks' })}
       onCoverage={(blockId) => go('coverage', { blockId, from: 'blocks' })}
       onReview={(blockId) => go('review', { blockId, from: 'blocks' })}
+      onRunAgain={(blk) => { const e = entryOfBlock(blk); if (e) go('programmes', { from: 'blocks', open: e }); else runAgain(blk); }}
       onStart={(blk) => {
         // Begin a block that was saved and never started. Whatever else was running steps aside, the
         // same way saving a brand-new one has always worked.
@@ -305,24 +326,47 @@ function WeekGlyphs({ days, letters }) {
   );
 }
 
-// One programme, one row: its name and whose it is, what it asks of you, and its week drawn underneath.
-function ProgrammeRow({ entry, onOpen }) {
-  const p = entry.show;
-  const fam = entry.family;
-  const sets = entry.variants.map(v => v.sets);
-  const lo = Math.min(...sets), hi = Math.max(...sets);
+// The entry a saved block came from, or null for an import, a community plan or one we no longer list.
+function entryOfBlock(b) {
+  const key = b && b.sourceRef && b.sourceRef.kind === 'programme' ? b.sourceRef.name : null;
+  const f = key ? Training.programmeFamilies().filter(x => x.keys.indexOf(key) >= 0)[0] : null;
+  return f ? f.id : null;
+}
+/* What you have run, newest first, one line per programme: the ones we list by their entry, the rest by
+   name. Only a block with a session logged on it counts, so one started by mistake is not "run before". */
+function ranBefore(t, runningId) {
+  const seen = {}, out = [];
+  (t.blocks || []).filter(b => b.id !== runningId).forEach(b => {
+    const last = (t.logs || []).reduce((a, l) => l && l.blockId === b.id && l.dateISO > a ? l.dateISO : a, '');
+    if (!last) return;
+    const entry = entryOfBlock(b), id = entry || 'own:' + b.name;
+    if (seen[id]) { if (last > seen[id].last) { seen[id].last = last; seen[id].block = b; } return; }
+    seen[id] = { id: id, entry: entry, block: b, last: last }; out.push(seen[id]);
+  });
+  return out.sort((a, b) => (a.last < b.last ? 1 : -1));
+}
+const lastRunLabel = (iso) => 'last run ' + (+iso.slice(8, 10)) + ' ' + MONTHS[+iso.slice(5, 7) - 1];
+
+/* One programme, one row: how many days it asks for, as a number you can scan down the page, then its
+   name, its size and whose it is. Its week is drawn on the sheet behind it, where there is room to read. */
+function ProgrammeRow({ days, name, sub, by, note, last, running, onOpen }) {
   return (
-    <button type="button" onClick={onOpen} className="tl-prog">
-      <span className="flex items-baseline justify-between gap-3">
-        <span className="text-[17px] leading-tight min-w-0" style={{ fontWeight: 700 }}>{fam ? fam.name : p.name}</span>
-        <span className="text-[13px] tnum whitespace-nowrap" style={{ color: 'var(--muted)' }}>{p.daysPerWeek} days · {lo === hi ? lo : lo + '–' + hi} sets</span>
+    <button type="button" onClick={onOpen} className={'tl-prog' + (running ? ' on' : '')}>
+      <span className="tl-prog-n"><b className="pf">{days}</b><i>days</i></span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[17px] leading-tight" style={{ fontWeight: 700 }}>{name}</span>
+        <span className="block text-[13px] leading-snug mt-0.5" style={{ color: 'var(--muted)' }}>{sub}</span>
+        {(by || last) && <span className="block text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{by}{by && last ? ' · ' : ''}{last && <b style={{ color: 'var(--good-ink)', fontWeight: 600, whiteSpace: 'nowrap' }}>{last}</b>}</span>}
+        {note && <span className="block text-[13px] leading-snug" style={{ color: 'var(--text2)' }}>{note}</span>}
       </span>
-      <span className="block text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{fam ? fam.type : p.type} <span style={{ color: 'var(--text2)' }}>{programmeBy(fam || p)}</span></span>
-      <WeekGlyphs days={p.days} />
-      {/* A family is one row: its versions are named so nobody has to open it to know they exist. */}
-      {fam && <span className="block text-[13px] leading-snug" style={{ color: 'var(--text2)' }}>{entry.variants.length} versions: {entry.variants.map(v => v.variant.short.toLowerCase()).join(', ')}</span>}
+      <span className="shrink-0" style={{ color: 'var(--link)' }} aria-hidden="true"><Icon.chevron width="18" /></span>
     </button>
   );
+}
+function entryRow(e) {
+  const p = e.show, sets = e.variants.map(v => v.sets), lo = Math.min(...sets), hi = Math.max(...sets);
+  return { days: p.daysPerWeek, name: e.family ? e.family.name : p.name,
+    sub: [e.family ? e.family.type : p.type, (lo === hi ? lo : lo + '–' + hi) + ' sets'].filter(Boolean).join(' · '), by: programmeBy(e.family || p) };
 }
 
 // Every programme is somebody's, credited the way Cook credits a recipe's creator.
@@ -382,7 +426,7 @@ function suggestionWhy(sug, fam) {
 }
 
 // The whole week of one programme, before you commit to it. The recipe hub's preview sheet, for a plan.
-function ProgrammePreview({ entry, initial, why, onStart, onClose, kit, custom }) {
+function ProgrammePreview({ db, entry, initial, why, onStart, onCustomise, onClose, kit, custom }) {
   const fam = entry.family;
   const [pick, setPick] = useState(initial || entry.variants[0].key);
   const p = entry.variants.filter(v => v.key === pick)[0] || entry.variants[0];
@@ -390,9 +434,15 @@ function ProgrammePreview({ entry, initial, why, onStart, onClose, kit, custom }
   const extra = p.additions;
   const [withExtra, setWithExtra] = useState(false);
   const mins = Math.round(p.days.reduce((a, d) => a + d.mins, 0) / Math.max(1, p.days.length));
+  const today = Store.todayISO(), monday = nextMondayISO(today), onMonday = new Date(today + 'T00:00:00Z').getUTCDay() === 1;
+  const [when, setWhen] = useState(today);
+  const now = activeBlock(db), nowProg = now ? Training.blockProgress(now, today) : null;
+  const running = now && nowProg && !nowProg.done ? now : null;
+  const same = !!(running && running.sourceRef && running.sourceRef.kind === 'programme' && running.sourceRef.name === p.key);
+  const next = Training.programmeHasSlots(p.key) ? 'your kit, then your days' : 'your days';
   return (
     <Sheet title={fam ? fam.name : p.name} onClose={onClose} wide z={85}>
-      <div className="text-[13px] -mt-3"><span style={{ color: 'var(--text2)', fontWeight: 600 }}>{p.type}</span> <span style={{ color: 'var(--link)', fontWeight: 600 }}>· {programmeBy(p)} · a Macrosaurus pick</span></div>
+      <div className="text-[13px]"><span style={{ color: 'var(--text2)', fontWeight: 600 }}>{p.type}</span> <span style={{ color: 'var(--link)', fontWeight: 600 }}>· {programmeBy(p)} · a Macrosaurus pick</span></div>
       {/* The one decision a family asks, first and in the person's words. Every tap swaps the whole
           sheet below - the week, the sets, the minutes - because each version is a full plan. */}
       {fam && (
@@ -460,26 +510,30 @@ function ProgrammePreview({ entry, initial, why, onStart, onClose, kit, custom }
         <p className="text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{extra.note + ' ' + (extra.sets > 0 ? 'Adds ' + extra.sets + (extra.sets === 1 ? ' set' : ' sets') + ' a week. ' : '') + 'Off, it runs exactly as written.'}</p></div>}
       {/* Pinned to the foot of the sheet: the week is long, and the one thing to do with it should
           never be a scroll away. */}
-      <div className="sticky bottom-0 -mx-4 px-4 pt-3 pb-1 flex flex-col gap-1.5" style={{ background: 'var(--card)', boxShadow: '0 -2px 0 0 var(--border)' }}>
-        <Btn className="w-full" onClick={() => onStart(p.key, withExtra && !!extra)}>{fam ? 'Start ' + p.variant.label : 'Start this programme'}</Btn>
-        <div className="text-[13px] text-center leading-snug" style={{ color: 'var(--muted)' }}>
-          {Training.programmeHasSlots(p.key) ? 'Three quick questions: when, your kit, and which days.' : 'Two quick questions: when, and which days.'}
+      <div className="sticky bottom-0 -mx-4 px-4 pt-3 pb-1 flex flex-col gap-1.5" style={{ background: 'var(--card)', boxShadow: '0 -2px 0 0 var(--border), 0 40px 0 0 var(--card)' }}>
+        <Seg value={when} onChange={setWhen} options={[{ v: today, l: 'Start today' }, { v: monday, l: onMonday ? 'Next Monday' : 'Monday ' + (+monday.slice(8, 10)) + ' ' + MONTHS[+monday.slice(5, 7) - 1] }]} />
+        <div className="text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>
+          {same ? 'You are on this now, in week ' + nowProg.week + ' of ' + running.weeks + '. This starts it again from week 1.'
+            : running ? 'Takes over from ' + running.name + '. Everything you logged is kept.'
+            : 'Next: ' + next + '.'}
         </div>
+        <Btn className="w-full" onClick={() => onStart(p.key, when, withExtra && !!extra)}>{same ? 'Start it again' : (running ? 'Switch to ' : 'Start ') + (fam ? p.variant.label : 'this' + (running ? '' : ' programme'))}</Btn>
+        {onCustomise && <button type="button" onClick={() => onCustomise(p.key)} className="w-full text-[13px] text-center" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Customise first</button>}
       </div>
     </Sheet>
   );
 }
 
-/* Starting one, in a single question. The builder used to stand between the preview and the first
-   session: a 2,400px page of name, date, priority muscle, volume panels, open slots, day count and
-   sharing, for a plan whose whole point is that somebody already wrote it. TrainHeroic asks one thing
-   - when - and so does this. Which DAYS comes next, on the page built for it, and everything else is
-   one tap away behind "Customise first" for the people who want it. */
+/* Starting one, in a single question, on the same sheet that shows the week: when. It used to be a second
+   sheet on top of the first. Which DAYS comes next, on the page built for it, and everything else is one
+   tap away behind "Customise first". */
 function nextMondayISO(todayISO) {
   const d = new Date(todayISO + 'T00:00:00Z');
   const dow = (d.getUTCDay() + 6) % 7;            // Monday-first, like every dayOfWeek here
   return new Date(d.getTime() + ((7 - dow) % 7 || 7) * 86400000).toISOString().slice(0, 10);
 }
+
+// The same question for a community programme, whose own page is not a sheet.
 function StartProgrammeSheet({ db, name, by, onStart, onCustomise, onClose, kitFirst }) {
   const today = Store.todayISO();
   const monday = nextMondayISO(today);
@@ -513,7 +567,7 @@ function StartProgrammeSheet({ db, name, by, onStart, onCustomise, onClose, kitF
 
 // The gallery: filter pills, a grid of cards, and the preview behind each. Shared by the tab's home
 // and the Programmes page, so the two can never show different programmes or different numbers.
-function ProgrammeGallery({ db, onStart, onCustomise, onCommunity, onCommunityAll, className }) {
+function ProgrammeGallery({ db, onStart, onCustomise, onRunAgain, onCommunity, onCommunityAll, className, initial }) {
   const t = tdb(db);
   const list = useMemo(() => programmeCards(t.custom), [t.custom]);
   const entries = useMemo(() => programmeEntries(list), [list]);
@@ -530,9 +584,8 @@ function ProgrammeGallery({ db, onStart, onCustomise, onCommunity, onCommunityAl
     }, q ? 300 : 0);
     return () => { live = false; clearTimeout(tm); };
   }, [pick, q]);
-  const [open, setOpen] = useState(null);
-  const [starting, setStarting] = useState(null);
-  const [withExtra, setWithExtra] = useState(false);
+  const [open, setOpen] = useState(initial || null);
+  const [again, setAgain] = useState(null);         // a saved block of your own, about to be run again
   if (!list.length) return null;
   const pills = programmeFilters(list);
   const needle = q.trim().toLowerCase();
@@ -540,8 +593,16 @@ function ProgrammeGallery({ db, onStart, onCustomise, onCommunity, onCommunityAl
   const openE = open ? entries.filter(e => e.id === open)[0] : null;
   // A family opens on the version that fits what we know about you, and says why.
   const sug = openE && openE.family ? Training.suggestVariant(openE.id, { blocks: t.blocks, custom: t.custom }) : null;
-  const startP = starting ? list.filter(p => p.key === starting)[0] : null;
-  const startName = startP ? (startP.family && openE && openE.family ? openE.family.name + ' · ' + startP.variant.label : startP.name) : '';
+  const now = activeBlock(db), nowProg = now ? Training.blockProgress(now, Store.todayISO()) : null;
+  const running = now && nowProg && !nowProg.done ? now : null, runningEntry = entryOfBlock(running);
+  const ran = ranBefore(t, running ? running.id : null).filter(r => r.entry ? r.entry !== runningEntry : !!onRunAgain);
+  const ranIds = ran.map(r => r.entry).filter(Boolean);
+  // Yours answer the same filter and search as ours do.
+  const ownFits = (b) => pick !== 'machines' && pick !== 'home' && (pick[0] !== 'd' || (b.daysPerWeek || 0) === +pick.slice(1)) && (!needle || String(b.name).toLowerCase().indexOf(needle) >= 0);
+  const mine = ran.filter(r => r.entry ? shown.some(e => e.id === r.entry) : ownFits(r.block));
+  const fresh = shown.filter(e => e.id !== runningEntry && ranIds.indexOf(e.id) < 0);
+  const nowE = running && runningEntry ? shown.filter(e => e.id === runningEntry)[0] : null;
+  const rowOf = (e, more) => <ProgrammeRow key={e.id} {...entryRow(e)} {...more} onOpen={() => setOpen(e.id)} />;
   return (
     <div className={className}>
       <label className="flex items-center gap-2 pl-3 pr-1 field-focus" style={{ minHeight: 52, margin: '2px 2px 14px' }}>
@@ -550,16 +611,19 @@ function ProgrammeGallery({ db, onStart, onCustomise, onCommunity, onCommunityAl
           aria-label="Search programmes" className="flex-1 min-w-0 bg-transparent outline-none text-[15px]" style={{ minHeight: 44 }} />
       </label>
       {pills.length > 1 && (
-        <div className="flex flex-wrap gap-2 mb-4">
+        <div className="tl-filters">
           {pills.map(([k, l]) => <button key={k} onClick={() => setPick(k)} aria-pressed={pick === k} className={'ms-chip' + (pick === k ? ' on' : '')}>{l}</button>)}
         </div>
       )}
-      <Section title="Macrosaurus picks" right="Checked line by line" className="!mb-4">
-        <div>
-          {shown.map(e => <ProgrammeRow key={e.id} entry={e} onOpen={() => setOpen(e.id)} />)}
-        </div>
-        {!shown.length && <div className="text-[13px] py-3" style={{ color: 'var(--muted)' }}>None of ours match. Try All, or another word.</div>}
-      </Section>
+      {nowE && <Section title="Running now" right={'Week ' + nowProg.week + ' of ' + running.weeks} className="!mb-4">{rowOf(nowE, { running: true, name: running.name })}</Section>}
+      {mine.length > 0 && <Section title="Run before" right="Your weights carry over" className="!mb-4">
+        {mine.map(r => r.entry ? rowOf(entries.filter(e => e.id === r.entry)[0], { last: lastRunLabel(r.last) })
+          : <ProgrammeRow key={r.id} days={r.block.daysPerWeek || (r.block.days || []).length || Training.weekSessions(r.block, 1).length} name={r.block.name} sub={Training.weekSessions(r.block, 1).reduce((a, x) => a + (x.exercises || []).reduce((n, e) => n + (+(e.target || {}).sets || 0), 0), 0) + ' sets'} last={lastRunLabel(r.last)} onOpen={() => setAgain(r.block)} />)}
+      </Section>}
+      {(fresh.length > 0 || (!mine.length && !nowE)) && <Section title={mine.length || nowE ? 'New to you' : 'Macrosaurus picks'} right={fresh.length ? fresh.length + (fresh.length === 1 ? ' programme' : ' programmes') : null} className="!mb-4">
+        {fresh.map(e => rowOf(e, e.family ? { note: e.variants.length + ' versions: ' + e.variants.map(v => v.variant.short.toLowerCase()).join(', ') } : null))}
+        {!fresh.length && <div className="text-[13px] py-3" style={{ color: 'var(--muted)' }}>None of ours match. Try All, or another word.</div>}
+      </Section>}
       <Section title="From the community" right={onCommunityAll ? { label: 'See all', onClick: onCommunityAll } : null} className="!mb-0">
         {community.map(pub => (
           <Row key={pub.id} title={pub.title}
@@ -571,13 +635,17 @@ function ProgrammeGallery({ db, onStart, onCustomise, onCommunity, onCommunityAl
           Running one of your own? Share it from My programme and it lands here, credited to you.
         </p>
       </Section>
-      {openE && !starting && <ProgrammePreview key={openE.id} entry={openE} initial={sug ? sug.key : null} why={openE.family ? suggestionWhy(sug, openE.family) : null}
-        kit={t.prefs.kit} custom={t.custom} onClose={() => setOpen(null)} onStart={(key, extra) => { setStarting(key); setWithExtra(!!extra); }} />}
-      {startP && openE && (
-        <StartProgrammeSheet db={db} name={startName} by={programmeBy(startP)} onClose={() => setStarting(null)} kitFirst={Training.programmeHasSlots(startP.key)}
-          onStart={(iso) => { const key = startP.key; setStarting(null); setOpen(null); if (withExtra) onStart(key, iso, { additions: true }); else onStart(key, iso); }}
-          onCustomise={() => { const key = startP.key; setStarting(null); setOpen(null); onCustomise(key); }} />
-      )}
+      {openE && <ProgrammePreview key={openE.id} db={db} entry={openE} initial={sug ? sug.key : null} why={openE.family ? suggestionWhy(sug, openE.family) : null}
+        kit={t.prefs.kit} custom={t.custom} onClose={() => setOpen(null)}
+        onStart={(key, iso, extra) => { setOpen(null); if (extra) onStart(key, iso, { additions: true }); else onStart(key, iso); }}
+        onCustomise={onCustomise ? (key) => { setOpen(null); onCustomise(key); } : null} />}
+      {again && <Sheet title={again.name} onClose={() => setAgain(null)} z={85}>
+        <WeekGlyphs days={Training.weekSessions(again, 1).map(s => ({ dayOfWeek: s.dayOfWeek, cols: planCols(s.exercises) }))} letters />
+        <div className="text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>
+          {'Starts today, from week 1, with the same lifts. ' + (running ? 'Takes over from ' + running.name + '. ' : '') + 'Everything you logged is kept.'}
+        </div>
+        <Btn className="w-full" onClick={() => { const b = again; setAgain(null); onRunAgain(b); }}>{running ? 'Switch to this' : 'Start this programme'}</Btn>
+      </Sheet>}
     </div>
   );
 }
@@ -588,18 +656,18 @@ function initialsOf(name) {
 }
 
 // The gallery as a page, for the routes that are not the tab's home.
-function ProgrammesScreen({ db, block, go, onBack, onStart, onCustomise, onCommunity, onCommunityAll }) {
+function ProgrammesScreen({ db, block, go, onBack, onStart, onCustomise, onRunAgain, onCommunity, onCommunityAll, initial }) {
   const prog = block ? Training.blockProgress(block, Store.todayISO()) : null;
   const running = !!(block && prog && !prog.done);
   return (
     <div className="fade-in">
       <SubHeader back={onBack} backLabel="Back" title="Programmes" />
-      {/* The one you are on comes first: its days, kit, coverage and review are all behind it. */}
-      {go && <Section menu title={running ? 'Running now' : 'Yours'} className="!mb-5">
-        <Row icon={<Icon.dumbbell width="24" />} title={running ? block.name : 'Saved programmes and settings'}
-          sub={running ? 'Week ' + prog.week + ' of ' + block.weeks + '. Its days, your kit, coverage and settings' : 'What you have run, imports, units and rest'} onClick={() => go('block')} />
+      <ProgrammeGallery db={db} initial={initial} onStart={onStart} onCustomise={onCustomise} onRunAgain={onRunAgain} onCommunity={onCommunity} onCommunityAll={onCommunityAll} className="mb-5" />
+      {go && <Section menu title="Yours" className="!mb-4">
+        {running && <Row icon={<Icon.dumbbell width="24" />} title={block.name} sub="Its days, your kit, coverage and review" onClick={() => go('block')} />}
+        <Row icon={<Icon.history width="24" />} title="Saved programmes" sub="Everything you have started, saved or imported" onClick={() => go('blocks')} />
+        {!running && <Row icon={<Icon.sliders width="24" />} title="Imports and settings" sub="Bring your history, units and rest" onClick={() => go('block')} />}
       </Section>}
-      <ProgrammeGallery db={db} onStart={onStart} onCustomise={onCustomise} onCommunity={onCommunity} onCommunityAll={onCommunityAll} className="mb-4" />
     </div>
   );
 }
@@ -1090,6 +1158,11 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
         /* ---- THIS WEEK, AS A PAGE OF THE BOOK ---- your dinosaur, the week's sessions, the lifts in the
            one you are on, and one gold button. */
         <div className="lb lb-home">
+          <div className="lb-prog">
+            <button type="button" onClick={() => setPlan(true)} aria-label={'Programme: ' + block.name + ', week ' + prog.week + ' of ' + block.weeks + '. See the plan'}>
+              <b className="block truncate">{block.name}</b><span className="block">Week {prog.week} of {block.weeks} · see the plan</span></button>
+            <button type="button" className="lb-switch" aria-label="Switch programme" onClick={() => go('programmes', { from: 'home' })}>Switch</button>
+          </div>
           <LogStage buddy={db.buddy} kind="home" says={voice.text} />
           {answers}
           <div className="lb-days" role="tablist" ref={el => { const b = el && el.querySelector('.on'); if (b && b.offsetLeft + b.offsetWidth > el.clientWidth + el.scrollLeft) el.scrollLeft = b.offsetLeft - 16; }} aria-label={'Week ' + tabsWeek}>
@@ -1102,9 +1175,8 @@ function TrainHome({ db, update, showToast, isPremium, onUpgrade, onTalk, block,
           <div className="lb-when">
             <span className="min-w-0">
               <b className="block truncate">{!hero ? 'All done' : heroLive ? 'In progress' : heroDone ? (doneNow && doneNow.session.id === hero.session.id ? 'Today' : relativeDay(hero.log.dateISO, today)) : heroLate ? 'Was ' + WEEKDAYS_FULL[hero.session.dayOfWeek] : heroWeek === prog.week && hero.session.dayOfWeek === todayDow ? 'Today' : WEEKDAYS_FULL[hero.session.dayOfWeek] || 'No day set'}</b>
-              <span className="block">{!hero ? '' : heroLive || (heroDone && heroDid < heroSets) ? heroDid + ' of ' + heroSets + ' sets. ' : heroDone ? lbMany(heroDid, 'set') + '. ' : lbMany(heroSets, 'set') + ', about ' + sessionMins(hero.session.exercises, t.prefs.restSec) + ' min. '}<span className="whitespace-nowrap">Week {tabsWeek} of {block.weeks}</span></span>
+              <span className="block">{!hero ? '' : heroLive || (heroDone && heroDid < heroSets) ? heroDid + ' of ' + heroSets + ' sets. ' : heroDone ? lbMany(heroDid, 'set') + '. ' : lbMany(heroSets, 'set') + ', about ' + sessionMins(hero.session.exercises, t.prefs.restSec) + ' min. '}{tabsWeek !== prog.week && <span className="whitespace-nowrap">Week {tabsWeek} of {block.weeks}</span>}</span>
             </span>
-            <button type="button" className="tl-link" style={{ paddingRight: 0 }} onClick={() => setPlan(true)} aria-label="Programme. Every week, your days and your history">Programme</button>
           </div>
           <div className="lb-page">
             {heroCols.map((c, i) => <LogRow key={c.key} no={i + 1} full={!!hero.log && c.of > 0 && c.did >= c.of} name={c.name} plan={c.plan} reps={c.reps}
