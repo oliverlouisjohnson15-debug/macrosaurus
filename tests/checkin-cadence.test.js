@@ -31,7 +31,7 @@ function constant(name) {
 }
 
 // The DOW_FULL / shiftISO / daysBetween the helpers close over, plus the helpers themselves.
-const sandbox = new Function(`
+const sandbox = new Function('E', `
   const DOW_FULL = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
   const Store = { isoOf: (d) => [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-') };
   ${body('shiftISO')}
@@ -42,6 +42,7 @@ const sandbox = new Function(`
   ${constant('CHECKIN_MOVE_MIN_DAYS')}
   ${constant('CHECKIN_MOVE_MAX_DAYS')}
   ${constant('CHECKIN_READ_MIN_DAYS')}
+  ${constant('CHECKIN_LOOKAHEAD_DAYS')}
   ${body('cycleStartISO')}
   ${body('offPlanFloorISO')}
   ${body('readStartISO')}
@@ -50,7 +51,7 @@ const sandbox = new Function(`
   ${body('checkinStatus')}
   ${body('checkinWaitLabel')}
   return { checkinStatus, checkinWaitLabel, readStartISO, CHECKIN_MIN_DAYS, CHECKIN_DAY_MIN_DAYS, CHECKIN_MOVE_MIN_DAYS };
-`)();
+`)(require('../app/engine.js'));
 const { checkinStatus, checkinWaitLabel, readStartISO } = sandbox;
 
 // 2026-08-10 is a Monday, so Monday is day 1 and the fixtures read as calendar dates.

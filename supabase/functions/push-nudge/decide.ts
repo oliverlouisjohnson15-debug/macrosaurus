@@ -83,10 +83,11 @@ function checkinReadyOn(last: string, p: CheckinProfile, iso: string): boolean {
   return days + (day - dow + 7) % 7 > CHECKIN_STRETCH_MAX_DAYS;
 }
 // The first day after `last` the app would offer a check-in on. Never null in practice: any
-// fourteen-day run contains a due day under every branch above.
-export function checkinDueISO(last: string, p: CheckinProfile): string | null {
-  for (let i = 1; i <= 14; i++) {
+// fourteen-day run contains a due day, and only a paused trip can hold one back for longer.
+export function checkinDueISO(last: string, p: CheckinProfile, d: Record<string, unknown> = {}): string | null {
+  for (let i = 1; i <= 120; i++) {
     const iso = shiftISO(last, i);
+    if (weekPlanOn(d, iso)?.pause) continue;       // away with check-ins waiting, as in the app
     if (checkinReadyOn(last, p, iso)) return iso;
   }
   return null;
@@ -99,7 +100,7 @@ export function checkinDueISO(last: string, p: CheckinProfile): string | null {
 // A declared window the user told us about at check-in: a holiday, an illness, a flat-out week.
 // The phone must respect these or the app going quiet is worthless, because the buzzing is the bit
 // people actually feel.
-type WeekPlan = { start?: string; end?: string; data?: string; label?: string };
+type WeekPlan = { start?: string; end?: string; data?: string; label?: string; pause?: boolean };
 export function weekPlanOn(d: Record<string, unknown>, iso: string): WeekPlan | null {
   const rows = d.week_plans;
   if (!Array.isArray(rows)) return null;
@@ -297,7 +298,7 @@ export function decideNudge(d: Record<string, unknown>, today: string, win: Wind
   // 5. Eating fine, but the weekly read is overdue. This is the one nudge that can reach someone who
   //    HAS logged, which is exactly why it waits longer than the in-app ask before interrupting.
   const last = typeof d.last_checkin === "string" ? d.last_checkin : null;
-  const due = last ? checkinDueISO(last, (d.profile || {}) as CheckinProfile) : null;
+  const due = last ? checkinDueISO(last, (d.profile || {}) as CheckinProfile, d) : null;
   if (due && daysBetween(due, today) >= CHECKIN_OVERDUE_DAYS) {
     // Someone who weighs once a week is being asked for the reading itself, so the nudge opens the
     // weigh sheet. Someone who weighs most mornings has already given us the week, so asking them to

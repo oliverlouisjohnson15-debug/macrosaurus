@@ -2667,10 +2667,27 @@
     while (d <= endISO) { if (weekPlanOn(plans, d)) n++; d = shiftISOdays(d, 1); }
     return n;
   }
+  // The calories a day somebody NAMED for this window ("2,200 while I'm away"), or 0. It beats the
+  // rate, and it is the only thing that can move a Maintain goal, which has no pace to ease.
+  function planDayKcal(plan) { return plan && +plan.dayKcal > 0 ? Math.round(+plan.dayKcal) : 0; }
+  // Evening out and check-ins wait for this window to end. Written only by windows declared since the
+  // flag existed, so one already saved keeps behaving as it did.
+  function planPausedOn(plans, iso) {
+    var pl = weekPlanOn(plans, iso);
+    return pl && pl.pause ? pl : null;
+  }
+  // The last day of the newest paused window that was over before `iso`, or null.
+  function planPauseEndedBefore(plans, iso) {
+    return (plans || []).reduce(function (m, pl) {
+      return pl && pl.pause && pl.start && pl.end && pl.end < iso && (!m || pl.end > m) ? pl.end : m;
+    }, null);
+  }
   // The rate this window is steering to. 'hold' is an explicit maintenance break (MATADOR-style),
   // which is a legitimate plan rather than a failed week.
   function planRate(plan, profile) {
     if (!plan) return null;
+    // A window eaten at a number they named has no pace: the calories are the whole of the deal.
+    if (planDayKcal(plan)) return null;
     // `hold` is an explicit maintenance break. It used to be one of three `intent` values, but the
     // other two were indistinguishable: the rate is asked outright a screen later, so "push" and
     // "ease" both just meant "whatever they picked".
@@ -2679,8 +2696,12 @@
     return Math.abs((profile && profile.rateKgPerWeek) || 0);
   }
   // Daily calorie shift for a day inside a window. Positive means eat more. Never makes a window
-  // harder than the normal plan: a declared week is for bending, not for tightening.
-  function planKcalDelta(plan, profile) {
+  // harder than the normal plan: a declared week is for bending, not for tightening. The exception is
+  // a number they typed themselves, which is taken as said (never under the floor) and needs the
+  // day's base to be turned into a shift.
+  function planKcalDelta(plan, profile, baseKcal, floorKcal) {
+    var named = planDayKcal(plan);
+    if (named) return baseKcal > 0 ? Math.max(floorKcal == null ? kcalFloor(profile) : floorKcal, named) - baseKcal : 0;
     if (!plan || !profile || profile.goalType === 'maintain') return 0;
     var normal = Math.abs(profile.rateKgPerWeek || 0);
     var accepted = planRate(plan, profile);
@@ -2722,11 +2743,11 @@
   // actually have in mind, so the days between coming home and weighing in take a share too.
   // Omitted (or before the window ends) it settles inside the window, exactly as it always did.
   function planDayDelta(plan, profile, iso, baseKcal, floorKcal, settleEnd) {
-    if (!plan || !plan.start || !plan.end) return planKcalDelta(plan, profile);
+    if (!plan || !plan.start || !plan.end) return planKcalDelta(plan, profile, baseKcal, floorKcal);
     // The eased rate is the deal for the DAYS AWAY. A settling day is a normal day that happens to
     // be helping pay for the trip, so it gets the share and not the lift.
     var away = iso >= plan.start && iso <= plan.end;
-    var flat = away ? planKcalDelta(plan, profile) : 0;
+    var flat = away ? planKcalDelta(plan, profile, baseKcal, floorKcal) : 0;
     var spanEnd = (settleEnd && settleEnd > plan.end) ? settleEnd : plan.end;
     if (iso > spanEnd || iso < plan.start) return flat;
     var seg = planShapeOn(plan, iso);
@@ -2734,7 +2755,10 @@
     if (!hi.length) return flat;
     var base = baseKcal || 0;
     var floor = floorKcal == null ? KCAL_FLOOR : floorKcal;
-    var awayFlat = planKcalDelta(plan, profile);
+    var boost = Math.round((planDayKcal(plan) || base) * (seg.deltaPct == null ? 0.25 : seg.deltaPct));
+    // Big days on top: nobody pays, so the other days stay exactly where they are.
+    if (plan.highFree) return hi.indexOf(iso) >= 0 ? flat + Math.max(0, boost) : flat;
+    var awayFlat = planKcalDelta(plan, profile, base, floor);
     // What a day comes to with no big days at all: the agreed rate and nothing else. This is the
     // number each payer is giving up FROM, and it differs between a day away and a day at home.
     function natural(d) { return base + ((d >= plan.start && d <= plan.end) ? awayFlat : 0); }
@@ -2758,7 +2782,6 @@
     var room = 0, i;
     for (i = 0; i < lows.length; i++) room += Math.max(0, natural(lows[i]) - floor);
     if (!(room > 0)) return flat;                        // nobody has anything to give
-    var boost = Math.round(base * (seg.deltaPct == null ? 0.25 : seg.deltaPct));
     // The days doing the paying have to stay above the safety floor. Rather than let them be driven
     // under and clamped back up by composeDayTarget - which silently puts the span ABOVE the rate
     // that was agreed for it, while the screen promises the others cover it - the boost gives way.
@@ -3038,7 +3061,7 @@
   var Engine = {
     KCAL_PER_KG: KCAL_PER_KG, KCAL_PER_STEP_PER_KG: KCAL_PER_STEP_PER_KG, KCAL_PER_GYM_SESSION_PER_KG: KCAL_PER_GYM_SESSION_PER_KG,
     weekPlanOn: weekPlanOn, plannedDaysBetween: plannedDaysBetween, planRate: planRate,
-    planKcalDelta: planKcalDelta, planDayDelta: planDayDelta, planShapeOn: planShapeOn, planRecoveryOn: planRecoveryOn,
+    planDayKcal: planDayKcal, planPausedOn: planPausedOn, planPauseEndedBefore: planPauseEndedBefore, planKcalDelta: planKcalDelta, planDayDelta: planDayDelta, planShapeOn: planShapeOn, planRecoveryOn: planRecoveryOn,
     upcomingPlanOn: upcomingPlanOn, weekPlanContext: weekPlanContext, planHomeEarly: planHomeEarly,
     recurringPlanHint: recurringPlanHint,
     linreg: linreg, theilSen: theilSen, liveExpenditure: liveExpenditure,
