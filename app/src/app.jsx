@@ -3968,6 +3968,8 @@ function checkinDayMovePending(db) {
 // too far off to wait for (see CHECKIN_STRETCH_MAX_DAYS). That day exists to keep the rhythm, so a
 // cycle bends towards it from either side rather than re-anchoring wherever the last one fell.
 function checkinReadyOn(db, iso) {
+  // Away, with check-ins waiting until they're home: the first day back is when one can come due.
+  if (E.planPausedOn(db.week_plans, iso)) return false;
   if (!db.last_checkin) return true; // never checked in: the first one sets the baseline, no waiting
   const days = daysBetween(db.last_checkin, iso);
   const day = (db.profile && db.profile.checkinDay != null) ? db.profile.checkinDay : 1;
@@ -3987,12 +3989,14 @@ function checkinReadyOn(db, iso) {
   const ahead = (day - new Date(iso + 'T00:00:00').getDay() + 7) % 7;
   return days + ahead > CHECKIN_STRETCH_MAX_DAYS;
 }
+const CHECKIN_LOOKAHEAD_DAYS = 120;
 // { due, daysSince, nextISO, daysUntil } for today. nextISO/daysUntil are null when one is due now.
 function checkinStatus(db, todayISO) {
   const daysSince = db.last_checkin ? daysBetween(db.last_checkin, todayISO) : 999;
   if (checkinReadyOn(db, todayISO)) return { due: true, daysSince, nextISO: null, daysUntil: 0 };
-  // Walk forward rather than solve it: the rule has two clauses and a fortnight of days is cheap.
-  for (let i = 1; i <= 14; i++) {
+  // Walk forward rather than solve it: the rule has two clauses and the days are cheap. A fortnight
+  // always holds one, unless a long trip is holding them all back.
+  for (let i = 1; i <= CHECKIN_LOOKAHEAD_DAYS; i++) {
     const iso = shiftISO(todayISO, i);
     if (checkinReadyOn(db, iso)) return { due: false, daysSince, nextISO: iso, daysUntil: i };
   }
@@ -4002,7 +4006,7 @@ function checkinStatus(db, todayISO) {
 // current cycle. Null before the first check-in. The carryover spreads over exactly these days.
 function nextCheckinDueISO(db) {
   if (!db.last_checkin) return null;
-  for (let i = 1; i <= 14; i++) {
+  for (let i = 1; i <= CHECKIN_LOOKAHEAD_DAYS; i++) {
     const iso = shiftISO(db.last_checkin, i);
     if (checkinReadyOn(db, iso)) return iso;
   }
@@ -4050,7 +4054,9 @@ function recentHighDates(db, todayISO, days = 14) {
       if (E.cyclingKindOn(p.cycling, p.cyclingHistory, iso) === 'high') out.push(iso);
       continue;
     }
-    if (plannedKcalOn(db, iso) > base + 1) out.push(iso);   // +1 so rounding alone is not "a big day"
+    const sh = shapingPlanOn(db, iso);
+    const usual = base + (sh.away && E.planDayKcal(sh.plan) ? E.planKcalDelta(sh.plan, db.profile, base) : 0);
+    if (plannedKcalOn(db, iso) > usual + 1) out.push(iso);   // +1 so rounding alone is not "a big day"
   }
   return out;
 }
@@ -4645,6 +4651,7 @@ function weekForecastTargets(db, days) {
 // share the bill rather than Sunday carrying it alone.
 function settleEndFor(db, plan) {
   if (!plan || !plan.end) return null;
+  if (plan.highFree) return plan.end;   // nothing to settle: the big days sit on top
   for (let i = 1; i <= 14; i++) {
     const iso = shiftISO(plan.end, i);
     if (checkinReadyOn(db, iso)) return shiftISO(iso, -1);
@@ -4690,11 +4697,17 @@ function effectiveTarget(db, date) {
   // moves the start of the carry window instead.
   const cs0 = db.last_checkin ? db.last_checkin : shiftISO(date, -6);
   const phStart = db.phase && db.phase.start && db.phase.start <= date ? db.phase.start : null;
-  const cs = phStart && phStart > cs0 ? phStart : cs0;
+  const cs1 = phStart && phStart > cs0 ? phStart : cs0;
+  // Time away with evening out paused stays out of the sums: none is applied during it, and the days
+  // after it start clean rather than paying for (or being paid by) what was eaten there.
+  const pausedNow = E.planPausedOn(db.week_plans, date);
+  const pauseEnd = E.planPauseEndedBefore(db.week_plans, date);
+  const backOn = pauseEnd ? shiftISO(pauseEnd, 1) : null;
+  const cs = backOn && backOn > cs1 ? backOn : cs1;
   // ...and it ends the day before the next check-in is due, which is not always a week on: the
   // cadence bends each cycle back onto your chosen day (see checkinReadyOn).
   const due = nextCheckinDueISO(db);
-  const cycleDays = due ? daysBetween(cs, due) : 7;
+  const cycleDays = due ? (cs === backOn ? Math.max(1, daysBetween(cs, due)) : daysBetween(cs, due)) : 7;
   const eatenByDate = {};
   if (p.carryover && p.carryover.enabled) {
     db.log_entries.forEach(e => { if (e.date >= cs && e.date < date) eatenByDate[e.date] = (eatenByDate[e.date] || 0) + (e.computed_macros ? e.computed_macros.kcal : 0); });
@@ -4726,7 +4739,7 @@ function effectiveTarget(db, date) {
   };
   return E.composeDayTarget({
     base, date, floorKcal: E.kcalFloor(p),
-    cycling: shaped, cyclingHistory: shaped ? (p.cyclingHistory || null) : null, carryover: p.carryover,
+    cycling: shaped, cyclingHistory: shaped ? (p.cyclingHistory || null) : null, carryover: pausedNow ? null : p.carryover,
     cycleStart: cs, cycleDays, eatenByDate, targets: db.targets, windowDeltaOn,
     dayClosed: (iso) => dayClosed(db, iso),
     cyclingChangedAt: p.cyclingChangedAt || null,
@@ -7146,6 +7159,16 @@ function Choices({ options, onPick }) {
     ))}
   </div>);
 }
+// The most a day away can be set to. Past this it is a typo.
+const AWAY_KCAL_MAX = 6000;
+const kcalText = (n) => Math.round(n).toLocaleString('en-GB');
+// What a declared window is aiming at, in words, for every surface that says so.
+function planAimText(plan, p) {
+  const own = E.planDayKcal(plan);
+  if (own) return kcalText(own) + ' kcal a day';
+  const rate = E.planRate(plan, p);
+  return rate === 0 ? 'Holding steady' : 'Aiming at ' + rate + ' kg a week';
+}
 function planDateRange() {
   const start = shiftISO(Store.todayISO(), 1);
   return { start: start, end: shiftISO(start, 6) };
@@ -7187,6 +7210,7 @@ async function aiParseWeekPlan(text, todayISO) {
     + '  start, end: ISO dates (YYYY-MM-DD). Resolve weekday names to the NEXT occurrence after today. If no dates are implied, use tomorrow to tomorrow+6.\n'
     + '  highDays: array of ISO dates inside the range they specifically want to eat more on (a wedding, a night out). Empty if none named.\n'
     + '  data: one of full, rough, sparse, none. "sparse" if they say they cannot weigh in; "rough" if they say logging will slip; "none" if both.\n'
+    + '  dayKcal: the calories a day they ask to eat while it lasts, as a number, only if they state one. Otherwise null.\n'
     + '  hold: true only if they say they want to pause or maintain rather than keep losing.\n'
     + 'Never invent a date they did not imply. Keep the range within 60 days of today.';
   const j = await aiRequest({ model: AI_MODEL_FAST, max_tokens: 400, system,
@@ -7209,6 +7233,7 @@ async function aiParseWeekPlan(text, todayISO) {
     highDays: Array.isArray(o.highDays) ? o.highDays.filter(d => iso(d) && d >= start && d <= end).slice(0, 7) : [],
     data: datas.indexOf(o.data) >= 0 ? o.data : 'full',
     hold: !!o.hold,
+    dayKcal: +o.dayKcal >= 800 && +o.dayKcal <= AWAY_KCAL_MAX ? Math.round(+o.dayKcal) : null,
   };
 }
 // The forward half. Used at check-in and from Settings, so a plan can be made or changed any time.
@@ -7226,6 +7251,9 @@ function WeekAheadFlow({ db, update, onDone, showToast, compact, isPremium, onSk
   const [range, setRange] = useState(planDateRange());
   const [high, setHigh] = useState([]);
   const [accept, setAccept] = useState(null);
+  const [own, setOwn] = useState(null);            // calories a day they named, or null to go by the rate
+  const [ownText, setOwnText] = useState('');
+  const [bigOnTop, setBigOnTop] = useState(null);  // big days on top (true) or covered by the others
   const [aiLabel, setAiLabel] = useState(null);
   const [aiData, setAiData] = useState(null);
   const [aiHold, setAiHold] = useState(null);
@@ -7253,8 +7281,16 @@ function WeekAheadFlow({ db, update, onDone, showToast, compact, isPremium, onSk
   // "Training block" (hold: true by default) and then "full 0.9 kg, no change" wrote both, and the
   // engine returned 0 - a maintenance week nobody asked for, from a screen that had just offered
   // the choice. The rate question is the one that moves calories, so it is the one that decides.
-  const holdAnswer = accept === 0;
-  const draft = preset ? { start: range.start, end: range.end, hold: holdAnswer, acceptRateKgPerWeek: accept, highDays: high, deltaPct: 0.25 } : null;
+  const holdAnswer = own == null && accept === 0;
+  // Somebody who names a number means that number, so their big days go on top unless they say
+  // otherwise. On a pace, the other days cover them, which is what keeps the pace true.
+  const highFree = bigOnTop == null ? own != null : bigOnTop;
+  const draftWith = (freeDays) => Object.assign({ start: range.start, end: range.end, hold: holdAnswer, acceptRateKgPerWeek: accept, highDays: high, deltaPct: 0.25 },
+    own != null ? { dayKcal: own } : {}, freeDays && high.length ? { highFree: true } : {});
+  const draft = preset ? draftWith(highFree) : null;
+  // Off the scale there is nothing to check in with, and a number they named has to stay that number.
+  const pauses = !!preset && (own != null || preset.data === 'sparse' || preset.data === 'none');
+  const maintaining = p.goalType === 'maintain';
   const spanDays = datesBetween(range.start, range.end);
 
   async function parseFree() {
@@ -7267,7 +7303,7 @@ function WeekAheadFlow({ db, update, onDone, showToast, compact, isPremium, onSk
       const r = await aiParseWeekPlan(t, Store.todayISO());
       if (taste) tasteUsed('weekplan');
       setSource('ai'); setKind(r.kind); setRange({ start: r.start, end: r.end }); setHigh(r.highDays);
-      setAiLabel(r.label); setAiData(r.data); setAiHold(r.hold);
+      setAiLabel(r.label); setAiData(r.data); setAiHold(r.hold); setOwnText(r.dayKcal ? String(r.dayKcal) : '');
       // Land on the DATES, not past them. This used to jump to 'rate', which meant a model reading
       // "away till Sunday" and picking the Sunday after next wrote a twelve-day window that was
       // never put in front of anybody: the only mention of it was inside a sentence on the
@@ -7286,10 +7322,14 @@ function WeekAheadFlow({ db, update, onDone, showToast, compact, isPremium, onSk
       data: preset.data, acceptRateKgPerWeek: accept, highDays: high, deltaPct: 0.25,
       createdAt: Date.now(), outcome: null,
     };
+    // Written only when chosen, so a window saved before these existed reads exactly as it did.
+    if (own != null) plan.dayKcal = own;
+    if (highFree && high.length) plan.highFree = true;
+    if (pauses) plan.pause = true;
     update(d => { d.week_plans = (d.week_plans || []).concat([plan]); });
     try {
       window.MTRACK && MTRACK('weekplan_created', {
-        kind: kind, days: spanDays.length, rate: accept, high_days: high.length,
+        kind: kind, days: spanDays.length, rate: accept, own_kcal: own != null, high_free: !!plan.highFree, high_days: high.length,
         source: source, where: compact ? 'settings' : 'checkin',
       });
     } catch (_) {}
@@ -7358,7 +7398,7 @@ function WeekAheadFlow({ db, update, onDone, showToast, compact, isPremium, onSk
     {clash && <div className="text-[12px] mb-3 leading-snug" style={{ color: 'var(--fat-ink)' }}>
       You've already got {clash.label.toLowerCase()} down for {fmtRange(clash.start, clash.end)}. Pick days that don't overlap, or cancel that one first in Settings.
     </div>}
-    <Btn kind="accent" className="w-full" disabled={!!clash} style={{ opacity: clash ? 0.5 : 1 }} onClick={() => setStep('rate')}>That's the one</Btn>
+    <Btn kind="accent" className="w-full" disabled={!!clash} style={{ opacity: clash ? 0.5 : 1 }} onClick={() => setStep(ownText && base ? 'kcal' : 'rate')}>That's the one</Btn>
     {bail}
   </div>);
 
@@ -7371,10 +7411,12 @@ function WeekAheadFlow({ db, update, onDone, showToast, compact, isPremium, onSk
   //    dragged down - from two answers that each made sense on their own. Now the rate sets the
   //    level, this sets the shape on top of it, and the question knows which level it is shaping.
   if (step === 'big') return (<div className="fade-in">
-    <Bubble from="you">{accept === 0 ? 'Just hold steady' : accept + ' kg'}</Bubble>
-    <Bubble>{accept === 0
-      ? 'Right, every day of it sits at maintenance. Any days in there you want higher still? Only if you want them, and the others cover it.'
-      : 'Any days in there you want to eat more on? The others cover it, so the week still adds up.'}</Bubble>
+    <Bubble from="you">{own != null ? kcalText(own) + ' kcal a day' : accept === 0 ? (maintaining ? 'My usual' : 'Just hold steady') : accept + ' kg'}</Bubble>
+    <Bubble>{own != null
+      ? 'Right, ' + kcalText(own) + ' a day. Any days in there you want to eat more on?'
+      : accept === 0
+      ? 'Right, every day of it sits at maintenance. Any days in there you want higher still?'
+      : 'Any days in there you want to eat more on?'}</Bubble>
     <div className="grid grid-cols-2 gap-2 mb-3">
       {spanDays.map(d => {
         const on = high.includes(d);
@@ -7385,6 +7427,19 @@ function WeekAheadFlow({ db, update, onDone, showToast, compact, isPremium, onSk
         </button>;
       })}
     </div>
+    {high.length > 0 && base && (() => {
+      // Both answers priced on the days themselves, through the same sums that will run them.
+      const at = (freeDays, iso) => { const w = draftWith(freeDays); return kcalText(base.kcal + E.planDayDelta(w, p, iso, base.kcal, E.kcalFloor(p), settleEndFor(db, w))); };
+      const other = spanDays.find(d => !high.includes(d));
+      return <Field group label="Your other days">
+        <Seg value={highFree ? 'free' : 'share'} onChange={v => setBigOnTop(v === 'free')}
+          options={[{ v: 'share', l: 'Cover it' }, { v: 'free', l: 'Stay put' }]} />
+        <div className="text-[13px] mt-2 leading-snug" style={{ color: 'var(--text2)' }}>
+          {(high.length === 1 ? 'Your big day comes to ' : 'Your big days come to ') + at(highFree, high[0]) + '.'}
+          {other ? (highFree ? ' The others stay at ' : ' The others drop to about ') + at(highFree, other) + (highFree ? '.' : ' to cover it.') : ''}
+        </div>
+      </Field>;
+    })()}
     <Btn kind="accent" className="w-full" onClick={() => setStep('done')}>{high.length ? 'That\'s them' : 'None of them'}</Btn>
     {bail}
   </div>);
@@ -7392,11 +7447,31 @@ function WeekAheadFlow({ db, update, onDone, showToast, compact, isPremium, onSk
   // 5. What they'd be happy with. The one dial that actually moves calories, so it is asked first.
   if (step === 'rate') return (<div className="fade-in">
     <Bubble from="you">{fmtRange(range.start, range.end)}</Bubble>
-    <Bubble>I'd normally aim for {Math.abs(p.rateKgPerWeek || 0.5)} kg a week. On a week like this, what would you be happy with?</Bubble>
-    {suggested != null && <Bubble>Last time you {lastOfKind.outcome === 'went_well' ? 'stuck to it' : lastOfKind.outcome === 'roughly' ? 'were roughly on it' : 'went off plan'}, so {suggested === 0 ? 'holding steady' : suggested + ' kg'} is probably the honest one.</Bubble>}
-    <Choices options={acceptOptions(p, suggested)} onPick={(v) => { setAccept(v); setStep(spanDays.length > 1 ? 'big' : 'done'); }} />
+    <Bubble>{maintaining ? 'Do you want your usual calories, or a number of your own?'
+      : "I'd normally aim for " + Math.abs(p.rateKgPerWeek || 0.5) + ' kg a week. On a week like this, what would you be happy with?'}</Bubble>
+    {!maintaining && suggested != null && <Bubble>Last time you {lastOfKind.outcome === 'went_well' ? 'stuck to it' : lastOfKind.outcome === 'roughly' ? 'were roughly on it' : 'went off plan'}, so {suggested === 0 ? 'holding steady' : suggested + ' kg'} is probably the honest one.</Bubble>}
+    <Choices options={(maintaining ? [{ v: 0, l: 'My usual' + (base ? ', ' + kcalText(base.kcal) + ' kcal' : '') }] : acceptOptions(p, suggested))
+      .concat(base ? [{ v: 'own', l: 'Set my own calories' }] : [])} onPick={(v) => {
+        if (v === 'own') { if (!ownText) setOwnText(String(Math.round(base.kcal))); setStep('kcal'); return; }
+        setOwn(null); setAccept(v); setStep(spanDays.length > 1 ? 'big' : 'done'); }} />
     {bail}
   </div>);
+
+  // 5b. A number of their own. The one answer a Maintain goal can give that moves anything.
+  if (step === 'kcal') {
+    const n = Math.round(+ownText || 0), floor = E.kcalFloor(p), diff = n - Math.round(base.kcal);
+    const bad = n < floor ? 'The lowest I will set is ' + kcalText(floor) + '.' : n > AWAY_KCAL_MAX ? 'That looks like a typo. The most I will set is ' + kcalText(AWAY_KCAL_MAX) + '.' : null;
+    return (<div className="fade-in">
+      <Bubble from="you">{fmtRange(range.start, range.end)}</Bubble>
+      <Bubble>How many calories a day while it lasts?</Bubble>
+      <Field label="Calories a day" hint={ownText === '' ? null : bad || (diff === 0 ? 'The same as your usual.' : kcalText(Math.abs(diff)) + (diff < 0 ? ' less' : ' more') + ' than your usual ' + kcalText(base.kcal) + '.')}>
+        <NumInput value={ownText} onChange={e => setOwnText(e.target.value)} />
+      </Field>
+      <Btn kind="accent" className="w-full" disabled={!!bad} style={{ opacity: bad ? 0.5 : 1 }}
+        onClick={() => { setOwn(n); setAccept(null); setStep(spanDays.length > 1 ? 'big' : 'done'); }}>That's the one</Btn>
+      <button onClick={() => { setOwn(null); setOwnText(''); setStep('rate'); }} className="w-full text-[13px] text-[var(--muted)] py-3">Back</button>
+    </div>);
+  }
 
   // 6. What it comes to, before committing.
   // Priced the way the app will actually price it, settle span included. Left off, the preview
@@ -7411,6 +7486,7 @@ function WeekAheadFlow({ db, update, onDone, showToast, compact, isPremium, onSk
     <Bubble>
       Sorted. {fmtRange(range.start, range.end)}, {DATA_SAY[preset.data]}.{SCALE_SAY[preset.data] || ''}
     </Bubble>
+    {pauses && <Bubble>{(p.carryover && p.carryover.enabled ? 'Evening out and your check-in wait' : 'Your check-in waits') + ' until ' + fmtShortDay(shiftISO(range.end, 1)) + '.'}</Bubble>}
     {base && <div className="pixel-box p-3 mb-3" style={{ background: 'var(--surface3)', boxShadow: 'none' }}>
       {spanDays.length <= 8
         ? <div className="grid grid-cols-4 gap-1.5">{spanDays.map(d => {
@@ -7423,7 +7499,7 @@ function WeekAheadFlow({ db, update, onDone, showToast, compact, isPremium, onSk
         : <div className="text-[13px] tnum">About {dayKcal(range.start)} kcal a day</div>}
     </div>}
     <div className="flex gap-2">
-      <Btn kind="ghost" onClick={() => { setStep('any'); setKind(null); setAccept(null); setHigh([]); setShowRest(false); }}>Start again</Btn>
+      <Btn kind="ghost" onClick={() => { setStep('any'); setKind(null); setAccept(null); setOwn(null); setOwnText(''); setBigOnTop(null); setHigh([]); setShowRest(false); }}>Start again</Btn>
       <Btn kind="accent" className="flex-1" onClick={save}>Sounds good</Btn>
     </div>
   </div>);
@@ -7475,7 +7551,6 @@ function WeekPlanBanner({ db, update, showToast, onOpen }) {
   // Through Engine.planRate, like everywhere else. Read straight off the field, this said "Aiming at
   // 0.5 kg a week" over a window `hold` was running at maintenance, and "Aiming at null kg a week"
   // over one saved without a rate at all.
-  const planRate = E.planRate(pl, db.profile);
   const hi = ((ctx.upcoming ? pl.highDays : null) || []).length;
   return (<div className="pixel-box p-3.5 mb-4" style={{ background: 'var(--card)', borderColor: 'var(--accent)' }}>
     <button onClick={onOpen} className="w-full text-left">
@@ -7483,9 +7558,9 @@ function WeekPlanBanner({ db, update, showToast, onOpen }) {
       <div className="text-[13px] font-semibold">{pl.label}{ctx.recovering ? '' : ' · ' + fmtRange(pl.start, pl.end)}</div>
       {dietBreakActive(db, today) && <div className="text-[11px] mt-0.5 leading-snug" style={{ color: 'var(--warn)' }}>Your diet break is running, so you're at maintenance and this is on hold underneath it.</div>}
       <div className="text-[11px] text-[var(--muted)] mt-0.5 leading-snug">{ctx.active
-        ? (planRate === 0 ? 'Holding steady while this runs, as agreed.' : 'Aiming at ' + planRate + ' kg a week while this runs, as agreed.')
+        ? planAimText(pl, db.profile) + ' while this runs, as agreed.' + (pl.pause ? ' Your check-in waits until you\u2019re back.' : '')
         : ctx.recovering ? 'Your scale is still settling, so I\'m not reading much into it yet.'
-        : startsInWords(today, pl.start) + '. ' + (hi ? hi + ' big day' + (hi === 1 ? '' : 's') + ' in there, and the rest of the window covers ' + (hi === 1 ? 'it' : 'them') + '.' : 'Your numbers bend on the day, not before.')}</div>
+        : startsInWords(today, pl.start) + '. ' + (hi ? hi + ' big day' + (hi === 1 ? '' : 's') + ' in there' + (pl.highFree ? ', and the other days stay put.' : ', and the other days cover ' + (hi === 1 ? 'it' : 'them') + '.') : 'Your numbers bend on the day, not before.')}</div>
     </button>
     {/* The way out, next to the thing it gets you out of. A window runs on the dates it was given,
         and those dates were a guess made before the trip: coming home a day early left the app
@@ -14844,7 +14919,7 @@ function checkinAsk(db, today, due) {
 }
 function closeDayAsk(db, today, now, effKcal, eatenKcal) {
   const p = db.profile || {};
-  if (!(p.carryover && p.carryover.enabled) || db.paused || !(eatenKcal > 0)) return null;
+  if (!(p.carryover && p.carryover.enabled) || db.paused || E.planPausedOn(db.week_plans, today) || !(eatenKcal > 0)) return null;
   if (now.getHours() < 19 || dayClosed(db, today) || p.closeAskSkip === today) return null;
   const rem = Math.round(effKcal - eatenKcal);
   const due = nextCheckinDueISO(db);
@@ -19386,6 +19461,16 @@ function GhDebug({ db, update }) {
 
 // Plans change, and a plan you can't edit is a plan you'll ignore. Reachable any time, not only
 // in the moment the check-in asks.
+// The named calories of a window that hasn't started. Saved on leaving the box, and only when it is a
+// number the app will run, so a half-typed "22" never becomes a target.
+function PlanKcalField({ plan, floor, onSet }) {
+  const [v, setV] = useState(String(plan.dayKcal));
+  const n = Math.round(+v || 0), ok = n >= floor && n <= AWAY_KCAL_MAX;
+  return <Field label="Calories a day" hint={ok ? null : 'Between ' + kcalText(floor) + ' and ' + kcalText(AWAY_KCAL_MAX) + '.'}>
+    <input type="number" inputMode="numeric" className={inputCls} value={v} onChange={e => setV(e.target.value)}
+      onBlur={() => { if (ok) { if (n !== plan.dayKcal) onSet(n); } else setV(String(plan.dayKcal)); }} />
+  </Field>;
+}
 function WeekPlansScreen({ db, update, onBack, showToast, isPremium }) {
   const [adding, setAdding] = useState(false);
   const [confirmDel, setConfirmDel] = useState(null);
@@ -19450,17 +19535,18 @@ function WeekPlansScreen({ db, update, onBack, showToast, isPremium }) {
     });
     showToast && showToast(v === 0 ? 'Holding steady for that one' : 'Aiming at ' + v + ' kg a week');
   };
+  const setDayKcal = (w, v) => update(d => { const x = (d.week_plans || []).find(y => y.id === w.id); if (x) x.dayKcal = v; });
   return (<SubScreen title="What's coming up" onBack={onBack} intro="Tell me about a holiday, an event or a rough week and I'll bend your plan around it instead of marking you down for it.">
     {adding
       ? <WeekAheadFlow db={db} update={update} showToast={showToast} compact isPremium={isPremium} onDone={() => setAdding(false)} />
       : <>
-        {upcoming.length ? <div className="space-y-2.5 mb-4">{upcoming.map(w => { const started = w.start <= today, rate = E.planRate(w, p); return (
+        {upcoming.length ? <div className="space-y-2.5 mb-4">{upcoming.map(w => { const started = w.start <= today; return (
           <div key={w.id} className="pixel-box p-3.5" style={{ background: 'var(--card)' }}>
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-sm font-semibold">{w.label}</div>
                 <div className="text-[12px] text-[var(--muted)] mt-0.5">{fmtRange(w.start, w.end)} &middot; {datesBetween(w.start, w.end).length} days</div>
-                <div className="text-[12px] mt-1" style={{ color: 'var(--accent-ink)' }}>{rate === 0 ? 'Holding steady' : 'Aiming at ' + rate + ' kg a week'}</div>
+                <div className="text-[12px] mt-1" style={{ color: 'var(--accent-ink)' }}>{planAimText(w, p)}{(w.highDays || []).length ? ' \u00b7 ' + w.highDays.length + ' big day' + (w.highDays.length === 1 ? '' : 's') + (w.highFree ? ' on top' : '') : ''}</div>
               </div>
               <button onClick={() => setConfirmDel(w)} className="w-11 h-11 flex items-center justify-center shrink-0 text-[var(--muted)] text-lg leading-none shrink-0" title="Cancel">&times;</button>
             </div>
@@ -19472,7 +19558,9 @@ function WeekPlansScreen({ db, update, onBack, showToast, isPremium }) {
               <Field label="To"><input type="date" className={inputCls} value={w.end} min={started ? today : w.start}
                 onChange={e => setDates(w, { end: e.target.value })} /></Field>
             </div>
-            {!started
+            {!started && E.planDayKcal(w)
+              ? <PlanKcalField plan={w} floor={E.kcalFloor(p)} onSet={v => setDayKcal(w, v)} />
+              : !started
               ? <Field label="Aiming at">
                   <Dropdown value={String(w.acceptRateKgPerWeek)} onChange={v => setRate(w, +v)}
                     options={acceptOptions(p, null).map(o => ({ v: String(o.v), l: o.l }))} />
@@ -19673,7 +19761,7 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
       const ranHigh = (iso) => {
         const s = shapingPlanOn(db, iso);
         const bk = (E.targetOn(db.targets, iso) || base).kcal;
-        if (s.plan) return E.planDayDelta(s.plan, p, iso, bk, E.kcalFloor(p), s.settleEnd) > (s.away ? E.planKcalDelta(s.plan, p) : 0);
+        if (s.plan) return E.planDayDelta(s.plan, p, iso, bk, E.kcalFloor(p), s.settleEnd) > (s.away ? E.planKcalDelta(s.plan, p, bk) : 0);
         // Read off the plan's own high days rather than the sign of the delta: with low days in the
         // week, a normal day goes UP to take what the low days hand it, and it is still not a high day.
         const pl = ranPlan(iso);
@@ -19715,10 +19803,11 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
         if (!stripWindow) return null;
         const hi = (stripWindow.highDays || []).filter(d => d >= today && d >= stripWindow.start && d <= stripEnd);
         if (!hi.length) return null;
-        const flat = hi[0] <= stripWindow.end ? E.planKcalDelta(stripWindow, p) : 0;
+        const flat = hi[0] <= stripWindow.end ? E.planKcalDelta(stripWindow, p, base.kcal) : 0;
         const got = E.planDayDelta(stripWindow, p, hi[0], base.kcal, E.kcalFloor(p), settleEnd) - flat;
-        const asked = Math.round(base.kcal * (stripWindow.deltaPct == null ? 0.25 : stripWindow.deltaPct));
-        return got < asked ? Math.max(0, Math.round((got / base.kcal) * 100)) : null;
+        const of = E.planDayKcal(stripWindow) || base.kcal;
+        const asked = Math.round(of * (stripWindow.deltaPct == null ? 0.25 : stripWindow.deltaPct));
+        return got < asked ? Math.max(0, Math.round((got / of) * 100)) : null;
       })();
       // WHO IS ACTUALLY PAYING, named, rather than asserted. The old line promised the big days were
       // "paid for right through to your weigh-in", which stopped being true the moment the payers
@@ -19729,7 +19818,7 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
       // Everything below is derived from planDayDelta rather than recomputed, so it cannot drift
       // from the numbers on the tiles.
       const w = stripWindow;
-      const natural = (iso) => base.kcal + ((w && iso >= w.start && iso <= w.end) ? E.planKcalDelta(w, p) : 0);
+      const natural = (iso) => base.kcal + ((w && iso >= w.start && iso <= w.end) ? E.planKcalDelta(w, p, base.kcal) : 0);
       const shaped = (iso) => base.kcal + E.planDayDelta(w, p, iso, base.kcal, E.kcalFloor(p), settleEnd);
       const paid = (iso) => Math.max(0, natural(iso) - shaped(iso));
       const name = (iso) => DOW_FULL[dow(iso)] + ' ' + (+iso.slice(8));
@@ -19748,7 +19837,7 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
           : listOf(payers.map(name)) + ' are covering ' + (many ? 'the ' + bigs.length + ' big days' : 'the big day') + ' between them.';
         // The days that look punished and are not. Their number IS their normal number.
         const rest = idle.length
-          ? ' ' + listOf(idle.map(name)) + (idle.length === 1 ? ' is' : ' are') + ' on your usual ' + base.kcal
+          ? ' ' + listOf(idle.map(name)) + (idle.length === 1 ? ' is' : ' are') + ' on ' + (E.planDayKcal(w) ? natural(idle[0]) : 'your usual ' + base.kcal)
             + ' kcal, the lowest I will take you, so ' + (idle.length === 1 ? 'it has' : 'they have') + ' nothing spare to give.'
           : '';
         return bill + rest;
@@ -19785,7 +19874,7 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
         const co = p.carryover || {};
         // Today is not counted until it is over, which is the right call and a surprising one when
         // you are sitting on a big under at 9pm, so the row says how to count it now.
-        const openToday = co.enabled && !db.paused && !dayClosed(db, today) && sumMacros(entriesOn(db, today)).kcal > 0
+        const openToday = co.enabled && !db.paused && !E.planPausedOn(db.week_plans, today) && !dayClosed(db, today) && sumMacros(entriesOn(db, today)).kcal > 0
           ? ' Today counts once it is over. Finished eating? Tap Done for today on Today and it counts now.' : '';
         if (!t0 || !t0.carry || !t0.carryDetail) return openToday ? openToday.trim() : null;
         const bal = Math.round(t0.carryDetail.balance || 0);
@@ -20071,13 +20160,13 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
           <div className="pt-2">
             <p className="text-[13px] mb-2 leading-snug" style={{ color: 'var(--muted)' }}>
               {windowLive
-                ? 'Tap a day to make it a big one. The rest come down to keep the total the same.'
+                ? 'Tap a day to make it a big one. ' + (stripWindow.highFree ? 'The others stay where they are.' : 'The rest come down to keep the total the same.')
                 : 'What each day comes to, with evening out and anything planned on top. Tap one to edit its weekday above.'}
               {eaten.length ? ' The greyed days have been eaten: they keep the numbers they ran under, so nothing you do here can move them.' : ''}
               {stripWindow ? (windowLive ? ' You\'re ' : ' You\'ll be ') + stripWindow.label.toLowerCase() + ' ' + fmtRange(stripWindow.start, stripWindow.end)
-                + ', at ' + (E.planRate(stripWindow, p) === 0 ? 'maintenance' : E.planRate(stripWindow, p) + ' kg a week')
-                + ', and the bill for any big day can be spread as far as your weigh-in on '
-                + new Date(shiftISO((settleEnd || stripWindow.end), 1) + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long' }) + '.' : ''}
+                + ', at ' + (E.planDayKcal(stripWindow) ? planAimText(stripWindow, p) : E.planRate(stripWindow, p) === 0 ? 'maintenance' : E.planRate(stripWindow, p) + ' kg a week')
+                + (stripWindow.highFree ? '.' : ', and the bill for any big day can be spread as far as your weigh-in on '
+                + new Date(shiftISO((settleEnd || stripWindow.end), 1) + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long' }) + '.') : ''}
               {stripWindow && !windowLive ? ' In force from ' + fmtShortDay(stripWindow.start) + ': the days before it run on your usual week.' : ''}
             </p>
             <div className="grid grid-cols-7 gap-1">{eaten.concat(strip).map(iso => {
@@ -20126,6 +20215,7 @@ function WeeklyShapeScreen({ db, update, onBack, onOpen }) {
 
     <Section title="Evening out">
       <RowToggle label="Even out an off day over the week" on={carry.enabled} onClick={() => setCarry({ enabled: !carry.enabled })} />
+      {carry.enabled && E.planPausedOn(db.week_plans, today) && <p className="text-[13px] pb-2 leading-snug" style={{ color: 'var(--text2)' }}>Paused while you're away. It starts fresh on {fmtShortDay(shiftISO(E.planPausedOn(db.week_plans, today).end, 1))}.</p>}
       {carry.enabled && <div className="pb-2">
         <Seg value={carry.mode} onChange={v => setCarry({ mode: v })} options={[{ v: 'dispersed', l: 'Across the week' }, { v: 'aggressive', l: 'Onto the next day' }]} />
         <p className="text-[13px] mt-2 mb-1 leading-snug" style={{ color: 'var(--muted)' }}>

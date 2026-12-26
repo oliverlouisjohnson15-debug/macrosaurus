@@ -134,13 +134,13 @@ test('the push and the app agree on when every check-in is due', async () => {
     }
   };
   const constant = (name) => SRC.match(new RegExp('^const ' + name + ' = \\d+;', 'm'))[0];
-  const appSide = new Function(`
+  const appSide = new Function('E', `
     const DOW_FULL = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
     const Store = { isoOf: (d) => [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-') };
     ${body('shiftISO')} ${body('daysBetween')}
-    ${['CHECKIN_MIN_DAYS', 'CHECKIN_DAY_MIN_DAYS', 'CHECKIN_STRETCH_MAX_DAYS', 'CHECKIN_MOVE_MIN_DAYS', 'CHECKIN_MOVE_MAX_DAYS'].map(constant).join('\n')}
+    ${['CHECKIN_MIN_DAYS', 'CHECKIN_DAY_MIN_DAYS', 'CHECKIN_STRETCH_MAX_DAYS', 'CHECKIN_MOVE_MIN_DAYS', 'CHECKIN_MOVE_MAX_DAYS', 'CHECKIN_LOOKAHEAD_DAYS'].map(constant).join('\n')}
     ${body('checkinDayMovePending')} ${body('checkinReadyOn')} ${body('checkinStatus')}
-    return checkinStatus;`)();
+    return checkinStatus;`)(require('../app/engine.js'));
   const m = await load();
   for (let from = 0; from <= 6; from++) {
     const lastISO = new Date(Date.UTC(2026, 7, 9 + from)).toISOString().slice(0, 10);   // 9th is a Sunday
@@ -367,4 +367,11 @@ test('every helper index.ts calls is imported or defined', () => {
   const calls = new Set((code.match(/(?<![.\w])([A-Za-z_]\w*)\s*\(/g) || []).map(s => s.replace(/\s*\($/, '')));
   const missing = [...calls].filter(n => !imported.has(n) && !declared.has(n) && !globals.has(n));
   assert.deepStrictEqual(missing, [], 'index.ts calls helpers that are not defined: ' + missing.join(', '));
+});
+
+test('a check-in held back by a trip is due the first day home, in the push as in the app', async () => {
+  const { checkinDueISO } = await load();
+  const d = { week_plans: [{ start: '2026-12-27', end: '2027-01-01', data: 'sparse', pause: true }] };
+  assert.equal(checkinDueISO('2026-12-23', { checkinDay: 5 }, d), '2027-01-02');
+  assert.equal(checkinDueISO('2026-12-23', { checkinDay: 5 }), '2027-01-01');
 });
