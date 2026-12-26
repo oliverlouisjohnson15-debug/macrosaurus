@@ -909,7 +909,14 @@ body:has(.ms-a:not(.ms-side *), button[style*="background: var(--accent)"]:not(:
 .tl-ways button { flex: 1; min-height: 48px; font-size: 15px; font-weight: 600; color: var(--link); }
 .tl-ways button + button { border-left: 1px solid var(--hairline); }
 
-.tl-prog { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 14px 0; text-align: left; border-bottom: 1px solid var(--hairline); }
+.tl-filters { display: flex; flex-wrap: wrap; margin: 0 -2px 16px; }
+.tl-filters .ms-chip { padding: 0 10px; }
+.tl-filters .ms-chip.on { background: #5B4FA6; color: #fffdf7; }
+.tl-prog { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 80px; padding: 10px 0; text-align: left; border-bottom: 1px solid var(--hairline); }
+.tl-prog-n { flex: none; width: 50px; height: 54px; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 2px solid var(--border); background: var(--card); }
+.tl-prog-n b { font-size: 24px; line-height: 26px; font-weight: 400; }
+.tl-prog-n i { font-size: 11px; line-height: 13px; font-style: normal; font-weight: 600; }
+.tl-prog.on .tl-prog-n { background: #5B4FA6; color: #fffdf7; }
 
 /* A live session owns the screen: no app bar, no tab bar, and the reps under your thumb. */
 .tl {
@@ -1075,6 +1082,10 @@ body:has(.ms-a:not(.ms-side *), button[style*="background: var(--accent)"]:not(:
 .lb-when b { font-size: 16px; line-height: 22px; font-weight: 600; color: var(--text); }
 /* The Train page: this week, as a page of the book. */
 .lb-home { margin: -24px -20px 0; }
+.lb-prog { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding: 0 16px; background: var(--lb-paper); border-bottom: 2px solid var(--lb-frame); }
+.lb-prog > button:first-child { flex: 1; min-width: 0; min-height: 56px; text-align: left; font-size: 13px; line-height: 18px; color: var(--muted); }
+.lb-prog b { font-size: 17px; line-height: 22px; font-weight: 700; color: var(--text); }
+.lb-switch { flex: none; min-height: 44px; padding: 0 16px; border: 2px solid var(--lb-frame); background: var(--bg); color: var(--link); font-size: 15px; font-weight: 700; }
 .lb-answers { display: flex; justify-content: flex-end; gap: 8px; padding: 0 8px; border-bottom: 1px solid var(--hairline); }
 .lb-days { position: relative; display: flex; justify-content: space-between; gap: 18px; overflow-x: auto; scrollbar-width: none; padding: 0 16px; }
 .lb-days::-webkit-scrollbar { display: none; }

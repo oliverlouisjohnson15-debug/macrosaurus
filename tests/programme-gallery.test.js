@@ -28,9 +28,8 @@ test('every shipped programme has a card, and a card opens the whole week', () =
     assert.ok(ui.has('Lower') && ui.has('Quad focus'), 'the preview lists the days and what each is for: ' + ui.text.slice(0, 300));
     assert.ok(ui.has('Pendulum squat or Back squat'), 'and says an either/or line is one');
     assert.ok(ui.has('4 × 8-12') || ui.has('4 × 8–12'), 'with the written set counts: ' + ui.text.slice(-600));
+    assert.ok(ui.has('Start today') && ui.has('Next: your days.'), 'one question - when - on the same sheet as the week');
     ui.click('Start this programme');
-    assert.ok(ui.findEl('Next: your days'), 'one question - when - before the days');
-    ui.clickEl(ui.findEl('Next: your days'));
     assert.deepEqual(picked, ['qp5', A.Store.todayISO()], 'starting it hands over the programme and the day');
     assert.equal(custom, null);
   } finally { ui.unmount(); }
@@ -68,7 +67,6 @@ test('three days a week finds Push Pull Legs, and it starts', () => {
     assert.ok(ui.has('Push Pull Legs') && !ui.has('Express Four') && !ui.has('Upper Lower PPL'), ui.text.slice(0, 300));
     ui.click('Push Pull Legs');
     ui.click('Start this programme');
-    ui.clickEl(ui.findEl('Next: your days'));
     assert.deepEqual(picked, ['qp3', A.Store.todayISO()]);
   } finally { ui.unmount(); }
 });
@@ -87,7 +85,6 @@ test('starting a programme from Train saves it running and asks which days', () 
   try {
     ui.click('Foundation Five');
     ui.clickEl(ui.findEl('Start this programme'));
-    ui.clickEl(ui.findEl('Next: your days'));
     const live = db.training.blocks.filter(b => !b.archived);
     assert.equal(live.length, 1, 'one running block');
     assert.equal(live[0].sourceRef.name, 'mac5');

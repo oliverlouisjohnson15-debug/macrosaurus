@@ -33,7 +33,7 @@ test('the tab describes the block it is actually running', () => {
   // this now checks: a prescribed rest day is a part of the plan, not a gap in it.
   const ui = mount(A.TrainHome, { db, update() {}, showToast() {}, isPremium: true, onUpgrade() {}, block: db.training.blocks[0], onOpen() {}, go() {} });
   try {
-    ui.click('Programme').click('See all 6 weeks');
+    ui.click('see the plan').click('See all 6 weeks');
     assert.ok(/aria-label="Wednesday, rest day"/.test(ui.host.innerHTML), 'rest days are prescribed and should be named');
   } finally { ui.unmount(); }
   assert.ok(/Intro week/.test(r.text), 'the easy first week should say it is meant to be easy');
@@ -60,7 +60,7 @@ test('the tab offers the programmes the app ships with', () => {
   assert.ok(r.has('Express Four'), 'the four-day should be on the tab: ' + r.text.slice(0, 200));
   assert.ok(r.has('Foundation Five'));
   // With their real shape on the card, not a claim that would need checking against the engine.
-  assert.ok(/5 days · \d+ sets/.test(r.text), 'days and sets on the card: ' + r.text.slice(0, 300));
+  assert.ok(/5 days.{0,80}\d+ sets/.test(r.text), 'days and sets on the card: ' + r.text.slice(0, 300));
   // One card per programme, each saying what KIND of plan it is.
   assert.ok(r.has('Tempo Split') && r.has('Bodybuilding'), 'and the bodybuilding split, said on its card');
   assert.ok(r.has('Machine Shop') && r.has('Machines'), 'and the machine one');

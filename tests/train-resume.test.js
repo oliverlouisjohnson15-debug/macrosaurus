@@ -96,7 +96,7 @@ test('starting straight from the Next card asks about the gym too', () => {
 // How much of the week is left, which the Programme page says.
 function left(db, block) {
   const ui = mount(A.TrainHome, { db, update() {}, showToast() {}, isPremium: true, onUpgrade() {}, block, onOpen() {}, go() {} });
-  try { return ui.click('Programme').text; } finally { ui.unmount(); }
+  try { return ui.click('see the plan').text; } finally { ui.unmount(); }
 }
 
 test('a session started and not finished is still yours to carry on with', () => {
@@ -205,7 +205,7 @@ test('the empty-session link actually starts an empty session', () => {
   });
   try {
     // One tap: nothing is saved until a set is, so there is nothing to confirm.
-    ui.click('Programme').click('Empty session');
+    ui.click('see the plan').click('Empty session');
   } finally { ui.unmount(); }
   assert.ok(freeform, 'and then starts one');
 });

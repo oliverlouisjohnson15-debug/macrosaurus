@@ -69,7 +69,6 @@ test('starting PPL Hybrid offers the kit before the days, and nothing has to be 
   try {
     ui.click('PPL Hybrid');
     ui.click('Start this programme');
-    ui.clickEl(ui.findEl('Next: your kit'));
     assert.ok(ui.has('7 to pick'), 'seven open: ' + ui.text.slice(0, 400));
     assert.ok(ui.has('Incline press') && ui.has('Upper · 2 × 6-10'), 'each slot named, with where it is');
     ui.clickEl(ui.host.querySelector('[aria-label="Incline press: not picked yet"]'));

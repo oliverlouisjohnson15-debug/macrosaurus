@@ -271,3 +271,5 @@ is not doing it (`Training.sessionState`), and what you finished today stays in 
 (17) It is read at arm's length: second-tier text is at least 7:1, rules are visible, a live session has the
 purple bar every page has, and the one row you are on is tinted with its number and steppers in solid purple.
 Gold stays for the one button; the outlined pair is for how many sets. (18) One or two warm-ups, never more.
+(19) The programme's name and **Switch** stand at the top of Train. Programmes is one list: running now, run before,
+new to you. Its preview starts it, and switching is undone, never confirmed (design-plans/55).

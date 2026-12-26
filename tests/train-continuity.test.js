@@ -148,7 +148,7 @@ test('a pointer at something that is no longer there opens nothing', () => {
     db, update(fn) { fn(db); }, showToast() {}, isPremium: true, onUpgrade() {}, onFocusMode() {},
   });
   try {
-    assert.ok(ui.has('Programme') && ui.has('Start '), 'it lands at home rather than on a screen it cannot draw');
+    assert.ok(ui.has('see the plan') && ui.has('Start '), 'it lands at home rather than on a screen it cannot draw');
     assert.ok(!IN_SESSION.test(ui), 'and not in a session: ' + ui.text.slice(0, 200));
   } finally { ui.unmount(); }
   assert.ok(!db.training.open, 'the dead pointer is cleared on the way past');
