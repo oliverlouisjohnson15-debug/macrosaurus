@@ -181,3 +181,35 @@ test('the logbook reads at arm\'s length: every ink on every ground it sits on, 
     assert.ok(ratio(c('lb-step'), c('lb-now')) >= 3, name + ' steppers stand off the row');
   });
 });
+
+test('a lift you add to a planned day asks how many sets, and a set can come off there', () => {
+  const g = setup(), before = g.items.length;
+  const ui = mount(A.SessionPreview, { db: g.db, update(fn) { fn(g.db); }, showToast() {}, session: g.session, block: g.db.training.blocks[0], onBack() {}, onStart() {} });
+  const added = () => T.sessionItems(g.db.training.blocks[0].sessions.find(s => s.id === g.session.id))[before];
+  const button = (rx) => Array.from(ui.doc.querySelectorAll('button')).find(b => rx.test(b.getAttribute('aria-label') || b.textContent));
+  try {
+    ui.clickEl(button(/^\+ Add a movement/));
+    ui.type(ui.doc.querySelector('input[aria-label^="Search exercises"]'), 'barbell hip thrust');
+    ui.clickEl(button(/^Barbell hip thrust/));
+    const n = added().target.sets;
+    assert.ok(n > 1 && ui.has('Sets and reps'), 'the sheet is open on it');
+    ui.clickEl(button(/^Fewer sets$/));
+    assert.equal(added().target.sets, n - 1);
+  } finally { ui.unmount(); }
+});
+
+test('a lift added mid-workout loses a set, and it stays lost when you come back', () => {
+  const g = setup();
+  let ui = g.player();
+  try {
+    S.all(ui); S.press(ui, 'Add a lift');
+    ui.type(ui.doc.querySelector('input[aria-label^="Search exercises"]'), 'barbell hip thrust');
+    S.press(ui, 'Barbell hip thrust');
+    const n = line(ui);
+    S.press(ui, 'One set fewer');
+    assert.equal(line(ui), n - 1);
+    ui.unmount(); ui = g.player();
+    S.goLift(ui, 'Barbell hip thrust');
+    assert.equal(line(ui), n - 1);
+  } finally { ui.unmount(); }
+});

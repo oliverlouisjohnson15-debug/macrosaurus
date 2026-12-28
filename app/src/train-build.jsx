@@ -1187,10 +1187,11 @@ function SessionPreview({ db, update, showToast, session, block, onBack, onStart
           }) : null}
           onPick={(exId) => {
             if (picking.mode === 'add') {
-              edit(s => Training.addExerciseToSession(s, exId, t.custom, exId + '_' + trainUid()));
-              const ex = Training.byId(exId, t.custom);
-              if (showToast) showToast((ex ? ex.name : 'Movement') + ' added to ' + live.name + '.');
+              const id = exId + '_' + trainUid();
+              edit(s => Training.addExerciseToSession(s, exId, t.custom, id));
               setPicking(null);
+              // Straight to how many sets of it: the count it arrives with is our guess, not yours.
+              openTuning(id);
               return;
             }
             const row = items.filter(x => x.id === picking.itemId)[0];

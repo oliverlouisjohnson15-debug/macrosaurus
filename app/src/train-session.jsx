@@ -442,8 +442,13 @@ function SessionPlayer({ db, update, showToast, sessionId, blockId, freeform, op
   // The set you are on is never under the button: a long lift scrolls itself to it, a new page starts at its top.
   const pageRef = useRef(null);
   useEffect(() => {
-    const el = pageRef.current && pageRef.current.querySelector('[data-line="now"]');
-    if (el && el.scrollIntoView && pageRef.current.scrollHeight > window.innerHeight) { try { el.scrollIntoView({ block: 'nearest' }); } catch (_) {} }
+    const page = pageRef.current;
+    if (!page || page.scrollHeight <= window.innerHeight) return;
+    const show = (el) => { if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: 'nearest' }); } catch (_) {} } };
+    // A lift you have just added came with our guess at its sets, so the count is in view to change.
+    const it = items[focus];
+    if (it && /^add_/.test(it.id || '') && !it.sets.some(s => s.done)) show(page.querySelector('.lb-sets'));
+    show(page.querySelector('[data-line="now"]'));
   }, [focus, items, sel]);
   // Once the stage has scrolled away, the clock takes the session's name's place at the top.
   const [away, setAway] = useState(false);

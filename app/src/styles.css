@@ -1003,7 +1003,7 @@ body:has(.ms-a:not(.ms-side *), button[style*="background: var(--accent)"]:not(:
 .lb-pm:disabled { opacity: 0.35; }
 .lb-reps { width: 52px; height: 48px; flex-shrink: 0; text-align: center; text-decoration: underline dotted 2px var(--lb-pencil); text-underline-offset: 8px; }
 /* How many sets, and the one place that changes it. */
-.lb-sets { min-height: 52px; display: flex; align-items: center; gap: 8px; padding: 0 16px 0 50px; font-size: 15px; color: var(--muted); border-bottom: 1px solid var(--hairline); background: linear-gradient(90deg, transparent 38px, var(--lb-margin) 38px, var(--lb-margin) 40px, transparent 40px); }
+.lb-sets { scroll-margin: 60px 0 calc(166px + env(safe-area-inset-bottom)); min-height: 52px; display: flex; align-items: center; gap: 8px; padding: 0 16px 0 50px; font-size: 15px; color: var(--muted); border-bottom: 1px solid var(--hairline); background: linear-gradient(90deg, transparent 38px, var(--lb-margin) 38px, var(--lb-margin) 40px, transparent 40px); }
 .lb-sets span { flex: 1; min-width: 0; }
 .lb-sets b { font-weight: 600; color: var(--text); }
 .lb-drag { display: flex; align-items: center; border-bottom: 1px solid var(--hairline); }
