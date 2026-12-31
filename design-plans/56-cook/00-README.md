@@ -68,8 +68,11 @@ with "what's for tonight" and leftovers. That was the wrong job and was replaced
 - The library is the page, not a tab behind a banner. "Everyone's | Yours" switches it.
 - Meal plan and What you have in stay, under More.
 - Failures sit in "Just in" with a next step. Nothing is a dead end.
-- **Open: is browsing the library free or Premium?** Recommended: free to browse, with Premium for
-  more AI reads. The library is what makes each import useful to someone else.
+- **Browsing the library stays Premium** (Olly's choice, 31 December 2026). A free account sees the
+  blurred preview and "Try Premium free". What it pastes is always its own to open, cook and shop from.
+- A free account that pastes a link the library already has gets that recipe at once. It brought the
+  link, so this gives away nothing it couldn't import, and it saves an AI read. (Claude's reading of
+  the choice above, easy to change.)
 
 ## Saved data
 
@@ -80,7 +83,8 @@ with "what's for tonight" and leftovers. That was the wrong job and was replaced
 
 ## Build order, once approved
 
-1. Library on the server: tidy links to one form, merge duplicates, check it before any AI read, stop
+1. Library on the server: check Premium in `browse_recipes` itself (in the migrations any signed-in
+   account can call it, and only the app hides the results), tidy links to one form, merge duplicates, check it before any AI read, stop
    a later edit replacing a good recipe, search ingredients.
 2. Import in the background, with "Just in", guesses marked, and sharing once calories are known.
 3. Cook home and recipe page.
