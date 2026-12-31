@@ -2185,131 +2185,6 @@ function PixelEgg({ size = 24, className, style }) {
   </span>;
 }
 
-/* ---------- Add to home screen / install (PWA) ----------
-   Macrosaurus is already an installable PWA (manifest + service worker). On Android/Chrome the
-   browser fires `beforeinstallprompt`; we stash it here at module load, BEFORE React mounts, so the
-   event is never lost, then a custom button can trigger the real native install dialog. iOS Safari
-   has no such event, so there we show the manual Add-to-Home-Screen steps instead. When the app is
-   already running installed (standalone display mode), every install affordance stays hidden. */
-let DEFERRED_INSTALL = null;
-if (typeof window !== 'undefined') {
-  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); DEFERRED_INSTALL = e; try { window.dispatchEvent(new Event('mac:installable')); } catch (_) {} });
-  window.addEventListener('appinstalled', function () { DEFERRED_INSTALL = null; try { window.dispatchEvent(new Event('mac:installed')); window.MTRACK && MTRACK('pwa_installed'); } catch (_) {} });
-}
-function isStandalonePWA() { try { return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true || (document.referrer || '').indexOf('android-app://') === 0; } catch (_) { return false; } }
-function isIOSDevice() { try { const ua = navigator.userAgent || ''; return /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); } catch (_) { return false; } }
-// iOS can only "Add to Home Screen" from Safari itself, not Chrome/Firefox/Edge on iOS (all WebKit but
-// no install path), so only surface the manual steps when we're actually in Safari.
-function isIOSSafari() { try { const ua = navigator.userAgent || ''; return isIOSDevice() && /WebKit/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA|mercury/i.test(ua); } catch (_) { return false; } }
-// React hook exposing install state: whether the app is already installed, whether a native prompt is
-// available (Android/Chrome), whether we're on iOS Safari (manual steps), and a trigger for the prompt.
-function useInstallPrompt() {
-  const [deferred, setDeferred] = useState(DEFERRED_INSTALL);
-  const [installed, setInstalled] = useState(isStandalonePWA());
-  useEffect(() => {
-    function onCan() { setDeferred(DEFERRED_INSTALL); }
-    function onDone() { setDeferred(null); setInstalled(true); }
-    window.addEventListener('mac:installable', onCan);
-    window.addEventListener('mac:installed', onDone);
-    setDeferred(DEFERRED_INSTALL); // in case the event fired between module load and mount
-    const mq = (window.matchMedia && window.matchMedia('(display-mode: standalone)')) || null;
-    function onMode(e) { if (e.matches) setInstalled(true); }
-    try { if (mq && mq.addEventListener) mq.addEventListener('change', onMode); } catch (_) {}
-    return function () {
-      window.removeEventListener('mac:installable', onCan);
-      window.removeEventListener('mac:installed', onDone);
-      try { if (mq && mq.removeEventListener) mq.removeEventListener('change', onMode); } catch (_) {}
-    };
-  }, []);
-  async function promptInstall() {
-    const d = deferred || DEFERRED_INSTALL;
-    if (!d) return 'unavailable';
-    try {
-      d.prompt();
-      const res = await d.userChoice;
-      DEFERRED_INSTALL = null; setDeferred(null);
-      window.MTRACK && MTRACK('pwa_install_prompt', { outcome: (res && res.outcome) || 'unknown' });
-      return (res && res.outcome) || 'dismissed';
-    } catch (_) { return 'error'; }
-  }
-  return { installed: installed, canInstall: !!deferred, isIOS: isIOSSafari(), promptInstall: promptInstall };
-}
-// The proactive home-screen nudge on the dashboard is dismissable per device, and comes back after a
-// couple of weeks so it keeps gently offering without nagging every launch.
-const INSTALL_DISMISS_KEY = 'mac_install_dismissed_at';
-const INSTALL_RESHOW_MS = 14 * 24 * 60 * 60 * 1000;
-function installRecentlyDismissed() { try { const v = +localStorage.getItem(INSTALL_DISMISS_KEY) || 0; return !!v && (Date.now() - v) < INSTALL_RESHOW_MS; } catch (_) { return false; } }
-function markInstallDismissed() { try { localStorage.setItem(INSTALL_DISMISS_KEY, String(Date.now())); } catch (_) {} }
-// Safari's Share glyph, so the iOS steps point at the exact button to tap.
-function ShareIOSIcon({ size }) {
-  const s = size || 16;
-  return (<svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'inline-block', verticalAlign: 'text-bottom' }} aria-hidden="true">
-    <path d="M12 15V4" /><path d="M8 8l4-4 4 4" /><path d="M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7" />
-  </svg>);
-}
-// The step-by-step Add-to-Home-Screen sheet for iOS Safari (which has no programmatic install).
-function IOSInstallSheet({ onClose }) {
-  useBackClose(onClose);
-  const steps = [
-    ['1', <span>Tap the <b>Share</b> button <ShareIOSIcon /> in Safari's toolbar.</span>],
-    ['2', <span>Scroll down and tap <b>Add to Home Screen</b>.</span>],
-    ['3', <span>Tap <b>Add</b>. Macrosaurus lands on your home screen like any app.</span>],
-  ];
-  return (<div className="fixed inset-0 z-[85] flex items-end sm:items-center justify-center" style={{ background: 'rgba(0,0,0,0.7)' }} onClick={onClose}>
-    <div className="w-full sm:max-w-sm sm:rounded-3xl p-5 pb-8 fade-in" style={{ background: 'var(--bg)' }} onClick={e => e.stopPropagation()}>
-      <div className="flex items-center justify-between mb-1"><div className="text-lg font-bold">Add to Home Screen</div><button onClick={onClose} className="w-11 h-11 flex items-center justify-center shrink-0 text-[var(--muted)] text-xl leading-none" aria-label="Close"><Icon.close width="16" /></button></div>
-      <div className="text-[12px] text-[var(--muted)] mb-4 leading-relaxed">Install Macrosaurus in three quick taps in Safari, for a full-screen app with its own icon.</div>
-      <div className="space-y-3">
-        {steps.map(([n, body]) => (<div key={n} className="flex items-start gap-3">
-          <span className="pixel-box w-6 h-6 flex items-center justify-center shrink-0 pf text-[11px]" style={{ background: 'var(--accent)', color: 'var(--on-accent)', borderColor: 'var(--border)' }}>{n}</span>
-          <div className="text-[13px] leading-snug pt-0.5">{body}</div>
-        </div>))}
-      </div>
-      <button onClick={onClose} className="w-full pixel-btn mt-6 py-3 text-[11px] pf" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}>Got it</button>
-    </div>
-  </div>);
-}
-// Proactive dashboard card: offers install to anyone who hasn't added the app yet, dismissable.
-function InstallCard() {
-  const { installed, canInstall, isIOS, promptInstall } = useInstallPrompt();
-  const [dismissed, setDismissed] = useState(installRecentlyDismissed());
-  const [iosOpen, setIosOpen] = useState(false);
-  if (installed || dismissed || (!canInstall && !isIOS)) return null;
-  function dismiss() { markInstallDismissed(); setDismissed(true); }
-  async function onInstall() {
-    if (canInstall) { const r = await promptInstall(); if (r === 'accepted') setDismissed(true); }
-    else { setIosOpen(true); window.MTRACK && MTRACK('pwa_ios_help', { from: 'dashboard' }); }
-  }
-  return (<Card className="p-4 mb-4 fade-in" style={{ borderColor: 'var(--accent)' }}>
-    <div className="flex items-start gap-3">
-      <div className="pixel-box w-10 h-10 flex items-center justify-center shrink-0" style={{ background: 'var(--accent)', borderColor: 'var(--border)' }}><PixelEgg size={22} /></div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-sm font-bold">Add Macrosaurus to your home screen</div>
-          <button onClick={dismiss} aria-label="Dismiss" className="w-11 h-11 flex items-center justify-center shrink-0 text-[var(--muted)] text-lg leading-none shrink-0"><Icon.close width="16" /></button>
-        </div>
-        <div className="text-[11px] text-[var(--muted)] mt-0.5 mb-3 leading-snug">{isIOS ? 'Install it like an app: full screen, its own icon, and faster launches, no App Store needed.' : 'Install the app for full-screen, offline-ready tracking and a home-screen icon, no Play Store needed.'}</div>
-        <button onClick={onInstall} className="pixel-btn px-4 py-2.5 text-[11px] pf" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}>{isIOS ? 'Show me how' : 'Install app'}</button>
-      </div>
-    </div>
-    {iosOpen && <IOSInstallSheet onClose={() => setIosOpen(false)} />}
-  </Card>);
-}
-// Persistent menu entry (in the Account tab) so install stays reachable even after the card is dismissed.
-function InstallMenuRow() {
-  const { installed, canInstall, isIOS, promptInstall } = useInstallPrompt();
-  const [iosOpen, setIosOpen] = useState(false);
-  if (installed || (!canInstall && !isIOS)) return null;
-  async function onClick() {
-    if (canInstall) promptInstall();
-    else { setIosOpen(true); window.MTRACK && MTRACK('pwa_ios_help', { from: 'menu' }); }
-  }
-  return (<React.Fragment>
-    <MenuRow icon={<Icon.plus width="24" />} label="Add to home screen" desc={isIOS ? 'Install Macrosaurus as an app from Safari' : 'Install Macrosaurus as an app on your device'} tone="accent" onClick={onClick} />
-    {iosOpen && <IOSInstallSheet onClose={() => setIosOpen(false)} />}
-  </React.Fragment>);
-}
-
 // Pixel flame, outer glow (fat/orange), inner core (accent). Replaces the 🔥 emoji.
 const FIRE_OUTER = ['...#...', '..###..', '.#.###.', '.#####.', '#####.#', '#######', '#######', '.#####.', '..###..'];
 const FIRE_INNER = ['.......', '.......', '.......', '...#...', '..###..', '..###..', '..###..', '...#...', '.......'];
@@ -15459,6 +15334,7 @@ function Dashboard({ db, update, onCheckIn, onReview, onWeigh, setView, onQuickA
       {hatching && <HatchCelebration buddy={db.buddy} suggestedName={randomBuddyName(db.game_salt)} onDone={(nm) => { setHatching(false); update(d => { d.buddy = d.buddy || { stage: 0 }; d.buddy.name = nm; d.buddy.hatched = true; d.buddy.stageSeen = Math.max(d.buddy.stageSeen || 0, d.buddy.stage || 0); d.onboarding = d.onboarding || {}; d.onboarding.hatched = true; }); if (showToast) showToast(nm + ' hatched! Keep logging to help it grow.'); }} />}
       {milestone && !hatching && <MilestoneCelebration db={db} milestone={milestone} etaText={milestoneEta} showToast={showToast} onClose={() => markMiles(milestone.coveredKeys)} onMaintain={milestone.kind === 'reached' ? () => { markMiles(milestone.coveredKeys); setView('goals'); } : null} />}
       {grewTo != null && !hatching && !milestone && <StageUpCelebration db={db} stage={grewTo} onClose={markGrown} />}
+      <InstallStrip db={db} />
       <OnboardingChecklist db={db} update={update} onLog={() => onQuickAdd(false)} onOpenDex={onOpenPlay} />
       {!isPremium && (!DEMO || new URLSearchParams(window.location.search).has('sale')) && <SaleCard />}
       {(() => {
@@ -21174,7 +21050,7 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
     </SettingsGroup>
     <SettingsGroup title="Your account">
       {isAdmin && <MenuRow icon={<Icon.lock width="24" />} label="Admin panel" desc="Manage users, AI limits and support" onClick={onOpenAdmin} />}
-      <InstallMenuRow />
+      <InstallMenuRow email={email} />
       <ChangePassword email={email} />
       <MenuRow icon={<Icon.play width="24" />} label="Replay the intro tour" desc="How Macrosaurus adapts your plan, logging and check-ins" onClick={() => setGuide(true)} />
     </SettingsGroup>
@@ -22001,7 +21877,7 @@ function InviteSheet({ rewards, onClose, toast }) {
         <div className="min-w-0 flex-1 text-[12px] tnum truncate">{link}</div>
         <button onClick={copy} className="pixel-btn px-3 py-1.5 text-[11px] pf shrink-0" style={{ background: 'var(--surface2)', color: 'var(--text)' }}>Copy</button>
       </div>
-      <button onClick={doShare} className="w-full pixel-btn py-3 text-[11px] pf inline-flex items-center justify-center gap-2" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}><ShareIOSIcon size={14} /> SHARE INVITE</button>
+      <button onClick={doShare} className="w-full pixel-btn py-3 text-[11px] pf inline-flex items-center justify-center gap-2" style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}><InstallGlyph kind="share" size={16} /> SHARE INVITE</button>
       <div className="flex gap-2 mt-4 text-center">
         <div className="flex-1 pixel-box p-3" style={{ background: 'var(--card)' }}><div className="text-lg font-bold tnum">{count}</div><div className="text-[11px] text-[var(--muted)]">friends joined</div></div>
         <div className="flex-1 pixel-box p-3" style={{ background: 'var(--card)' }}><div className="text-lg font-bold tnum" style={{ color: 'var(--accent-ink)' }}>{bonus}</div><div className="text-[11px] text-[var(--muted)]">bonus AI logs left</div></div>
@@ -25523,7 +25399,10 @@ function App() {
   // Signed out: a device that has never had an account starts on the goal, not a sign-in form
   // (design-plans/43). One that has, or anyone who taps "I already have an account", gets log in.
   if (!session) {
-    if (authMode === 'login' || (authMode == null && hadAccountHere())) return <Auth initialMode="login" onStart={() => setAuthMode('onboard')} />;
+    // An app on an iPhone's home screen starts with empty storage of its own, so somebody who has just
+    // added it looks like a stranger. They have an account: log in first, with Create account beside it.
+    const newIcon = isStandalonePWA() && /^ip/.test(installHere().os || '') && !loadOnboardingDraft();
+    if (authMode === 'login' || (authMode == null && (hadAccountHere() || newIcon))) return <Auth initialMode="login" onStart={() => setAuthMode('onboard')} />;
     return <Onboarding signedIn={false} offerEligible onLogin={() => setAuthMode('login')} />;
   }
   if (!db) return <Loading text="Digging up your data…" />;
@@ -25644,6 +25523,8 @@ function App() {
           no toast at all. */}
       <Toast toast={toast} onClose={() => setToast(null)} lifted={focusMode} />
       {showWelcome && <WelcomeCarousel theme={(db.profile && db.profile.theme) || 'light'} buddy={db.buddy} why={WHY_PHRASE[(db.profile || {}).why]} onDone={() => setShowWelcome(false)} />}
+      <InstallGate db={db} update={update} email={session.user.email}
+        hold={showWelcome || focusMode || !!(adding || settle || checkingIn || weighing || adjusting || shared || paywall || recipeImport)} />
     </div>
     </BoxCtx.Provider>
   );
