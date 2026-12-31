@@ -3468,12 +3468,15 @@ async function submitPublicRecipe(recipe) {
     const m = recipe.macros_per_serving || {}; if (!(m.kcal > 0)) return;
     const sess = (await supa.auth.getSession()).data.session; if (!sess) return;
     const t = recipe.tags || {};
+    // The library keeps its own copy of the cover, so a stored picture is read back first. Empty leaves
+    // whatever copy it already has.
+    const cover = Rcp.isImgRef(recipe.thumbnail) ? await loadRecipeImage(recipe.thumbnail) : recipe.thumbnail;
     await supa.rpc('submit_public_recipe', {
       p_source_url: recipe.source_url, p_source_platform: recipe.source_platform || '', p_title: recipe.title || 'Recipe', p_servings: recipe.servings || 1,
       p_ingredients: (recipe.ingredients || []).map(i => Rcp.lineOf(i)), p_steps: recipe.steps || [],
       p_kcal: m.kcal || 0, p_protein: m.protein || 0, p_carbs: m.carbs || 0, p_fat: m.fat || 0, p_fiber: m.fiber || 0, p_private: !!recipe.private,
       // Credit the original creator, carry the (inlined) thumbnail, and the taxonomy so the finder can filter.
-      p_source_author: recipe.source_author || '', p_thumbnail: recipe.thumbnail || '',
+      p_source_author: recipe.source_author || '', p_thumbnail: cover || '',
       p_meal: t.meal || '', p_cuisine: t.cuisine || '', p_main: t.main || '', p_effort: t.effort || '',
     });
   } catch (e) { /* fire and forget */ }
@@ -21001,9 +21004,14 @@ function More({ db, update, onSignOut, onReset, onFreshReset, onDeleteAccount, o
   const [legal, setLegal] = useState(null);
   const [feedback, setFeedback] = useState(false);
   async function doDelete() { setDelBusy(true); setDelErr(''); try { await onDeleteAccount(); } catch (e) { setDelErr(e.message || 'Something went wrong.'); setDelBusy(false); } }
-  function exportData() {
+  async function exportData() {
     try {
-      const blob = new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' });
+      // An export has to stand on its own, so stored pictures are put back into it.
+      const full = JSON.parse(JSON.stringify(db)), map = {};
+      const refs = new Set((full.recipes || []).flatMap(r => [r.photo, r.thumbnail]).filter(Rcp.isImgRef));
+      await Promise.all(Array.from(refs).map(async ref => { const v = await loadRecipeImage(ref); if (v) map[ref] = v; }));
+      Rcp.swapImages(full.recipes, map);
+      const blob = new Blob([JSON.stringify(full, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a'); a.href = url; a.download = 'macrosaurus-data-' + Store.todayISO() + '.json';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
@@ -22019,6 +22027,40 @@ const IDB_NAME = 'macrosaurus', IDB_STORE = 'kv';
 function _idbOpen() { return new Promise(function (res, rej) { try { const r = indexedDB.open(IDB_NAME, 1); r.onupgradeneeded = function () { r.result.createObjectStore(IDB_STORE); }; r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); }; } catch (e) { rej(e); } }); }
 function idbGet(key) { return _idbOpen().then(function (dbc) { return new Promise(function (res) { const q = dbc.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get(key); q.onsuccess = function () { res(q.result || null); }; q.onerror = function () { res(null); }; }); }).catch(function () { return null; }); }
 function idbSet(key, val) { return _idbOpen().then(function (dbc) { return new Promise(function (res) { const q = dbc.transaction(IDB_STORE, 'readwrite').objectStore(IDB_STORE).put(val, key); q.onsuccess = function () { res(true); }; q.onerror = function () { res(false); }; }); }).catch(function () { return false; }); }
+// ---- Recipe pictures: one private copy each in Supabase Storage, and one on this device ----
+const IMG_BUCKET = 'recipe-images';
+const imgMem = new Map();   // "img:<path>" -> data URL, or the promise fetching it
+// The picture behind a reference: memory, then this device (so recipes keep their art offline), then
+// storage. Resolves to '' when it cannot be had right now, and that miss is not remembered.
+function loadRecipeImage(ref) {
+  if (imgMem.has(ref)) return Promise.resolve(imgMem.get(ref));
+  const p = (async function () {
+    let v = await idbGet(ref);
+    if (!v && supa) {
+      const r = await supa.storage.from(IMG_BUCKET).download(ref.slice(4));
+      if (r.data) { v = await fileToDataURL(r.data); idbSet(ref, v); }
+    }
+    return v || '';
+  })().catch(function () { return ''; }).then(function (v) { if (v) imgMem.set(ref, v); else imgMem.delete(ref); return v; });
+  imgMem.set(ref, p);
+  return p;
+}
+// Store one inlined picture and return its reference, or null if it did not land. The name is a hash
+// of the bytes, so two devices moving the same picture agree on it and "already there" is a success.
+async function storeRecipeImage(uid, dataUrl) {
+  try {
+    const m = /^data:(image\/(jpeg|png|webp|gif));base64,(.+)$/.exec(dataUrl);
+    if (!m) return null;
+    const bin = atob(m[3]), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+    const path = uid + '/' + hash + '.' + (m[2] === 'jpeg' ? 'jpg' : m[2]), ref = 'img:' + path;
+    const r = await supa.storage.from(IMG_BUCKET).upload(path, new Blob([bytes], { type: m[1] }), { contentType: m[1], cacheControl: '31536000' });
+    if (r.error && !(String(r.error.statusCode) === '409' || /already exists/i.test(r.error.message || ''))) return null;
+    imgMem.set(ref, dataUrl); idbSet(ref, dataUrl);
+    return ref;
+  } catch (e) { return null; }
+}
 function localLoad(uid) { return idbGet('state:' + uid).then(unpackState); }
 function localSave(uid, data) { if (uid) idbSet('state:' + uid, packState(data)); }
 // A representative sample account for ?demo mode: a mid-cut male with a part-logged day, a fortnight
@@ -22828,9 +22870,18 @@ function listJoin(items) {
 }
 // Recipe art with a graceful pixel fallback: recipes imported before thumbnails were inlined can
 // hold expired CDN links, so a failed load swaps to the placeholder instead of a broken grey block.
-function RecipeImg({ src, iconSize = 48 }) {
+function RecipeImg({ src: given, iconSize = 48 }) {
   const [dead, setDead] = useState(false);
-  useEffect(() => { setDead(false); }, [src]);
+  const [, setLoaded] = useState(0);
+  const isRef = Rcp.isImgRef(given), held = isRef ? imgMem.get(given) : given;
+  const src = typeof held === 'string' ? held : '';
+  useEffect(() => {
+    setDead(false);
+    if (!isRef || src) return;
+    let gone = false;
+    loadRecipeImage(given).then(v => { if (!gone && v) setLoaded(n => n + 1); });
+    return () => { gone = true; };
+  }, [given]);
   if (!src || dead) return <div className="w-full h-full flex items-center justify-center"><Icon.recipe width={iconSize} height={iconSize} style={{ color: 'var(--muted)' }} /></div>;
   return <img src={src} className="w-full h-full object-cover" alt="" loading="lazy" onError={() => setDead(true)} />;
 }
@@ -24493,6 +24544,7 @@ function App() {
   // stays consistent.
   if (SPRITE_LAB) return <SpriteLab />;
   const [session, setSession] = useState(undefined);
+  const [syncedUid, setSyncedUid] = useState(null); // whose cloud copy this device has merged with since launch
   const [db, setDb] = useState(null);
   // `?demo&live` seeds a session already running and points t.open back at it, but t.open only
   // routes WITHIN the Train tab, so without this the app still opens on Today and the running
@@ -24860,6 +24912,7 @@ function App() {
           if (!remote || (merged.log_entries || []).length > ((remote.log_entries || []).length)
                        || (merged.weight_entries || []).length > ((remote.weight_entries || []).length)) cloudSave(uid, merged);
         } else { setDb(Store.defaultState()); }
+        setSyncedUid(uid);
       } catch (e) {
         if (!cancelled && !local) setDb(Store.defaultState()); // offline with no snapshot yet
       }
@@ -24868,11 +24921,36 @@ function App() {
   }, [session]);
 
   const dbRef = useRef(null); dbRef.current = db;
+  const sessionUid = useRef(null); sessionUid.current = session && session.user ? session.user.id : null;
   useEffect(() => {
     function flush() { if (session && dbRef.current) cloudSave(session.user.id, dbRef.current); }
     window.addEventListener('online', flush);
     return function () { window.removeEventListener('online', flush); };
   }, [session]);
+
+  // Move inlined recipe pictures to storage. A recipe only loses its inline copy once the upload has
+  // landed, so offline or on a failure it simply keeps it, and the next change or launch tries again.
+  // It waits for the first cloud merge: this is an edit nobody made, and stamping it on a copy that has
+  // not caught up yet would make that stale copy the newest one.
+  const movingImgs = useRef(false), imgRetryAt = useRef(0);
+  useEffect(() => {
+    if (DEMO || !supa || !session || !db || syncedUid !== session.user.id || movingImgs.current || Date.now() < imgRetryAt.current || !Rcp.inlineImages(db.recipes).length) return;
+    const uid = session.user.id;
+    const t = setTimeout(async () => {
+      if (movingImgs.current) return;
+      movingImgs.current = true;
+      const map = {}; let n = 0;
+      try {
+        for (const img of Rcp.inlineImages((dbRef.current || {}).recipes)) {
+          const ref = await storeRecipeImage(uid, img);
+          if (ref) { map[img] = ref; n++; } else imgRetryAt.current = Date.now() + 5 * 60 * 1000;
+        }
+      } finally { movingImgs.current = false; }
+      // One save for the lot, and only if this is still the account the pictures were stored under.
+      if (n && sessionUid.current === uid) update(d => { Rcp.swapImages(d.recipes, map); });
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [session, syncedUid, db && db.recipes]);
 
   // Offer a reload when a freshly deployed service worker takes over. This used to fire on any
   // controllerchange, which is not the same question: the worker also changes hands when it is torn

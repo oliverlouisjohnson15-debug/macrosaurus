@@ -36,6 +36,8 @@ To rebuild the database from scratch: `supabase db push` (or `supabase db reset`
 | 20260720173553 | app_secrets | `app_secrets` (server-only secrets, deny-all RLS) |
 | 20260720174224 | push_nudge_cron | hourly pg_cron job → `push-nudge` edge function |
 | 20261220084025 | free_settles | `free_settles` (first plate photo of a menu pick is free; deny-all RLS, ai-proxy only) |
+| 20261231160128 | user_state_history_keep_ten | newest 10 `user_state_history` snapshots per account, down from 50 |
+| 20261231162351 | recipe_images_bucket | private `recipe-images` storage bucket (owner reads and adds in their own folder) |
 
 ## RLS model (the important part)
 

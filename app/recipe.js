@@ -719,7 +719,36 @@
     return true;
   }
 
+  // ---- Recipe pictures ----
+  // A recipe's art (`photo` you took, `thumbnail` from the source) arrives as a data URL and is then
+  // moved to private storage, leaving "img:<path>" behind. Inlined, twenty covers were 1.3 MB of a
+  // 3.5 MB account, re-sent on every save.
+  var IMG_FIELDS = ['photo', 'thumbnail'];
+  function isImgRef(v) { return typeof v === 'string' && v.slice(0, 4) === 'img:'; }
+  function inlineImages(recipes) {
+    var seen = {}, out = [];
+    (recipes || []).forEach(function (r) {
+      IMG_FIELDS.forEach(function (f) {
+        var v = r && r[f];
+        if (typeof v === 'string' && /^data:image\//.test(v) && !seen[v]) { seen[v] = 1; out.push(v); }
+      });
+    });
+    return out;
+  }
+  // Swap by VALUE, not by recipe id: a picture changed while its predecessor was uploading no longer
+  // matches, so the new one is left alone and picked up on the next pass.
+  function swapImages(recipes, map) {
+    var n = 0;
+    (recipes || []).forEach(function (r) {
+      IMG_FIELDS.forEach(function (f) {
+        if (r && typeof r[f] === 'string' && Object.prototype.hasOwnProperty.call(map, r[f])) { r[f] = map[r[f]]; n++; }
+      });
+    });
+    return n;
+  }
+
   var Recipe = {
+    isImgRef: isImgRef, inlineImages: inlineImages, swapImages: swapImages,
     detectShare: detectShare, platformLabel: platformLabel, normalize: normalize,
     TAX: TAX, taxLabel: taxLabel, normTags: normTags, badges: badges, matchesFilters: matchesFilters,
     lineOf: lineOf, nameFromLine: nameFromLine, gramsFromLine: gramsFromLine, portionGrams: portionGrams,
