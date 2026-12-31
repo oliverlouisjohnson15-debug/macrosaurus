@@ -6201,26 +6201,30 @@ function EmailTypoHint({ id, typed, suggestion, onUse, onKeep }) {
 }
 /* After sign-up: the address, large, where the person can check it. This is the last moment a typo
    can be caught cheaply, so "Wrong email?" is a real button, not small print. */
-function SentToPanel({ email, onWrong, onResend, busy, msg }) {
+function SentToPanel({ email, onDone, onWrong, onResend, busy, msg }) {
   return (
     <div className="text-center">
       <div className="text-[13px]" style={{ color: 'var(--muted)' }}>We've sent a confirmation link to</div>
       <div className="text-[17px] font-bold mt-1 mb-3 break-all">{email}</div>
-      <div className="text-[13px] leading-relaxed mb-4" style={{ color: 'var(--text2)' }}>Tap the link in it, then come back and log in. It can take a minute. On Hotmail or Outlook, check Junk too.</div>
+      <div className="text-[13px] leading-relaxed mb-4" style={{ color: 'var(--text2)' }}>Tap the link in it, then come back here. It can take a minute. On Hotmail or Outlook, check Junk too.</div>
+      <Btn kind="accent" className="w-full mb-3" onClick={onDone}>{busy ? 'Please wait…' : 'I’ve confirmed my email'}</Btn>
       <Btn kind="ghost" className="w-full" onClick={onWrong}>Wrong email? Change it</Btn>
-      <button onClick={onResend} disabled={busy} className="hit w-full text-[13px] mt-3 text-center underline" style={{ color: 'var(--link)' }}>{busy ? 'Sending…' : 'Didn’t get it? Send it again'}</button>
+      <button onClick={onResend} disabled={busy} className="hit w-full text-[13px] mt-3 text-center underline" style={{ color: 'var(--link)' }}>Didn’t get it? Send it again</button>
       {msg && <div className="text-[12px] mt-2 leading-relaxed" style={{ color: 'var(--header)' }}>{msg}</div>}
     </div>
   );
 }
+// Supabase refuses a second email to the same address within a minute.
+function authTooSoon(e) { return !!e && (e.code === 'over_email_send_rate_limit' || /security purposes|rate limit/i.test(e.message || '')); }
 // `save` is the last screen of first-run Onboarding: "Save your plan", a sign-up that carries the
-// onboarding `draft` along as user metadata, one password with Show, and "Log in instead". `onStart`
+// onboarding `draft` along as user metadata, and one password with Show. `onStart`
 // sends "Create an account" back to Onboarding rather than to a bare form.
-function Auth({ save, draft, onStart, initialMode } = {}) {
+function Auth({ save, draft, onStart, initialMode, notice } = {}) {
   const [mode, setMode] = useState(save ? 'signup' : (initialMode || 'login'));
   const [showPw, setShowPw] = useState(false);
   const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [pw2, setPw2] = useState('');
   const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false); const [legal, setLegal] = useState(null);
+  const [linkNote, setLinkNote] = useState(notice || ''); // why the email link that opened the app did nothing
   const [needsConfirm, setNeedsConfirm] = useState(false);
   const [loginFailed, setLoginFailed] = useState(false); const [existing, setExisting] = useState(false);
   // The typo check speaks once you leave the field (or press Create), not while you are mid-word.
@@ -6229,6 +6233,20 @@ function Auth({ save, draft, onStart, initialMode } = {}) {
   const [sentTo, setSentTo] = useState('');       // where the confirmation link actually went
   const typo = mode !== 'login' && emailDone && email.trim().toLowerCase() !== keptEmail ? emailTypo(email) : null;
   function startOver() { setNeedsConfirm(false); setSentTo(''); setMsg(''); setMode('signup'); setEmailDone(false); }
+  // "I've confirmed my email": log in with what was typed at sign-up. The link often opens in a
+  // different browser from this one (an installed app, a mail app), so this screen can't just notice.
+  async function confirmed() {
+    if (busy || !supa) return;
+    setBusy(true); setMsg('');
+    try { const r = await supa.auth.signInWithPassword({ email: sentTo, password: pw }); if (r.error) throw r.error; }
+    catch (e) {
+      const m = e.message || '';
+      if (/confirm/i.test(m)) setMsg('Not confirmed yet. Tap the link in the email we sent, then try again.');
+      else if (/invalid login credentials/i.test(m)) { setSentTo(''); setNeedsConfirm(false); setMode('login'); setLoginFailed(true); setMsg('That password doesn\'t match this account. Try again, or reset it with the link below.'); }
+      else setMsg(m);
+    }
+    setBusy(false);
+  }
   async function resendConfirm() {
     if (!supa) { setMsg('Accounts need an internet connection. Open the deployed site.'); return; }
     if (!email) { setMsg('Enter your email above and we\'ll send the confirmation link again.'); return; }
@@ -6236,18 +6254,18 @@ function Auth({ save, draft, onStart, initialMode } = {}) {
     try { const r = await supa.auth.resend({ type: 'signup', email, options: { emailRedirectTo: window.location.origin } }); if (r.error) throw r.error; setMsg('Confirmation email sent again to ' + email + '. Give it a minute, and check your spam/junk folder - Hotmail and Outlook often file it there.'); }
     // An already-confirmed address can't be "resent" a signup link; Supabase errors instead of
     // sending. Don't leave the user waiting on an email that will never come - point them at login.
-    catch (e) { const m = e.message || ''; if (/already|confirm|registered/i.test(m)) { setNeedsConfirm(false); setMode('login'); setExisting(true); setMsg('This email is already confirmed - just log in below. Forgotten your password? Reset it with the link under the button.'); } else setMsg(m); }
+    catch (e) { const m = e.message || ''; if (authTooSoon(e)) setMsg('We\'ve only just sent one. Give it a minute, check Junk, then try again.'); else if (/already|confirm|registered/i.test(m)) { setNeedsConfirm(false); setSentTo(''); setMode('login'); setExisting(true); setMsg('This email is already confirmed - just log in below. Forgotten your password? Reset it with the link under the button.'); } else setMsg(m); }
     setBusy(false);
   }
   async function submit() {
     if (busy) return;   // a second tap while the first sign-up is in flight used to fire a second request
     if (!supa) { setMsg('Accounts need an internet connection. Open the deployed site.'); return; }
-    setNeedsConfirm(false); setLoginFailed(false); setExisting(false);
+    setNeedsConfirm(false); setLoginFailed(false); setExisting(false); setLinkNote('');
     if (mode === 'forgot') {
       if (!email) { setMsg('Enter your email and we\'ll send a reset link.'); return; }
       setBusy(true); setMsg('');
       try { const r = await supa.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin }); if (r.error) throw r.error; setMsg('If an account exists for ' + email + ", we've emailed a link to reset your password. It can take a minute to arrive."); }
-      catch (e) { setMsg(e.message); }
+      catch (e) { setMsg(authTooSoon(e) ? 'We\'ve only just sent one. Give it a minute, check Junk, then try again.' : e.message); }
       setBusy(false); return;
     }
     if (!email || !pw) { setMsg('Enter your email and a password.'); return; }
@@ -6281,7 +6299,7 @@ function Auth({ save, draft, onStart, initialMode } = {}) {
       // (reset) and surface the Forgot-password link.
       // Supabase refuses a second confirmation email within a minute. On sign-up that only happens
       // when one was JUST sent, so say where it went instead of "only request this after 43 seconds".
-      if (mode === 'signup' && (e.code === 'over_email_send_rate_limit' || /security purposes|rate limit/i.test(m))) { setNeedsConfirm(true); setSentTo(email.trim()); setMsg(''); }
+      if (mode === 'signup' && authTooSoon(e)) { setNeedsConfirm(true); setSentTo(email.trim()); setMsg(''); }
       else if (/confirm/i.test(m)) { setNeedsConfirm(true); setMsg('Your email isn\'t confirmed yet - check your inbox (and junk folder) for the link, or resend it below.'); }
       else if (mode === 'login' && /invalid login credentials/i.test(m)) { setLoginFailed(true); setMsg('That email and password don\'t match. If you\'ve forgotten your password, reset it with the link below.'); }
       else setMsg(m);
@@ -6296,7 +6314,8 @@ function Auth({ save, draft, onStart, initialMode } = {}) {
   const form = (<>
         {mode === 'forgot' && <h2 className="text-[20px] font-bold mb-3">Reset your password</h2>}
         <div>
-          {sentTo ? <SentToPanel email={sentTo} onWrong={startOver} onResend={resendConfirm} busy={busy} msg={msg} /> : <>
+          {sentTo ? <SentToPanel email={sentTo} onDone={confirmed} onWrong={startOver} onResend={resendConfirm} busy={busy} msg={msg} /> : <>
+          {linkNote && <div role="status" className="mb-4 px-3 py-2.5 text-[13px] leading-snug" style={{ background: 'var(--sunk)', boxShadow: 'inset 3px 0 0 var(--link)' }}>{linkNote}</div>}
           <Field label="Email"><input type="email" inputMode="email" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={inputCls} value={email}
             onChange={e => { setEmail(e.target.value); setEmailDone(false); }} onBlur={() => setEmailDone(true)} onKeyDown={e => e.key === 'Enter' && submit()} placeholder="you@email.com"
             aria-describedby={typo ? 'email-typo' : undefined} /></Field>
@@ -6307,11 +6326,12 @@ function Auth({ save, draft, onStart, initialMode } = {}) {
           {mode === 'forgot' && <div className="text-[12px] text-[var(--muted)] mb-3 leading-relaxed">Enter your account email and we'll send you a link to set a new password.</div>}
           {/* Purple, not gold. This is the one screen where the brand is the whole point, and the
               design spends the chrome colour on the button that gets you in. */}
-          <Btn kind="accent" className="w-full mt-1" onClick={submit}>{busy ? 'Please wait…' : (mode === 'signup' ? (save ? 'Save my plan' : 'Create account') : (mode === 'forgot' ? 'Send reset link' : 'Log in'))}</Btn>
+          <Btn kind="accent" className="w-full mt-1" onClick={submit}>{busy ? 'Please wait…' : (mode === 'signup' ? 'Create an account' : (mode === 'forgot' ? 'Send reset link' : 'Log in'))}</Btn>
           {mode === 'login' && <button onClick={() => { setMode('forgot'); setMsg(''); setNeedsConfirm(false); setLoginFailed(false); setExisting(false); }} className={'w-full text-[12px] mt-3 text-center underline' + (loginFailed ? ' font-semibold' : '')} style={{ color: 'var(--link)' }}>{loginFailed ? 'Reset your password' : 'Forgot your password?'}</button>}
           {msg && <div className="text-[12px] mt-3 text-center leading-relaxed" style={{ color: (existing || needsConfirm || loginFailed || mode === 'forgot') ? 'var(--header)' : 'var(--danger-ink)' }}>{msg}</div>}
           {needsConfirm && <button onClick={resendConfirm} disabled={busy} className="hit w-full text-[12px] mt-3 text-center underline" style={{ color: 'var(--header)' }}>Didn't get the email? Resend confirmation link</button>}
-          {save && mode !== 'forgot' && <button onClick={() => switchMode(mode === 'signup' ? 'login' : 'signup')} className="w-full text-[15px] mt-2 text-center" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>{mode === 'signup' ? 'Log in instead' : 'Create an account instead'}</button>}
+          {/* Saving a plan offers one thing: an account. An email that already has one moves to log in by itself. */}
+          {save && mode === 'login' && <button onClick={() => switchMode('signup')} className="w-full text-[15px] mt-2 text-center" style={{ color: 'var(--link)', fontWeight: 600, minHeight: 44 }}>Create an account instead</button>}
           </>}
         </div>
         {mode === 'forgot' && <button onClick={() => { setMode('login'); setMsg(''); setNeedsConfirm(false); setLoginFailed(false); setExisting(false); }} className="w-full text-[12px] mt-4 text-center underline" style={{ color: 'var(--link)' }}><Icon.arrow_left width="16" /> Back to log in</button>}
@@ -6322,8 +6342,8 @@ function Auth({ save, draft, onStart, initialMode } = {}) {
   </>);
   // Inside Onboarding: the title and one line, then the form. Onboarding draws the frame around it.
   if (save) return (<div>
-    <h1 className="text-[24px] font-bold leading-tight mt-3">{mode === 'login' ? 'Log in to save your plan' : mode === 'forgot' ? 'Reset your password' : 'Save your plan'}</h1>
-    {mode !== 'forgot' && <div className="text-[15px] mt-1 mb-5 leading-snug" style={{ color: 'var(--muted)' }}>So it's here tomorrow, on any device. Your plan, egg and answers come with you.</div>}
+    <h1 className="text-[24px] font-bold leading-tight mt-3">{sentTo ? 'Check your email' : mode === 'login' ? 'Log in to save your plan' : mode === 'forgot' ? 'Reset your password' : 'Save your plan'}</h1>
+    {sentTo ? <div className="mb-5" /> : mode !== 'forgot' && <div className="text-[15px] mt-1 mb-5 leading-snug" style={{ color: 'var(--muted)' }}>So it's here tomorrow, on any device. Your plan, egg and answers come with you.</div>}
     {form}
     {legal && <LegalDoc doc={legal} onClose={() => setLegal(null)} />}
   </div>);
@@ -21892,7 +21912,28 @@ function AdminUserDetail({ detail, onBack, reload, adminEmail }) {
    ===================================================================== */
 const SUPA_URL = 'https://wnbksotvcjqfslrttjxy.supabase.co';
 const SUPA_KEY = 'sb_publishable_IMKN6PzhKwUZQp8n1RlKaQ_t2_1iQXB';
+/* An email link that failed comes back as #error=...&error_code=otp_expired. Outlook and Hotmail open
+   links to scan them, which uses the link up before the person taps it: their email IS confirmed, and
+   the app used to open with no explanation. Read before createClient, which owns the hash after that. */
+function authLinkNotice(hash) {
+  const q = new URLSearchParams(String(hash || '').replace(/^#/, ''));
+  if (!q.get('error') && !q.get('error_code')) return '';
+  return 'That email link has expired or was already used. If you were confirming your email, try logging in: it may already be done. If you were resetting your password, ask for a new link below.';
+}
+const AUTH_LINK_NOTICE = typeof window !== 'undefined' && window.location ? authLinkNotice(window.location.hash) : '';
 const supa = (typeof window !== 'undefined' && window.supabase) ? window.supabase.createClient(SUPA_URL, SUPA_KEY) : null;
+
+/* End the session on this device only ('local'), so signing out here leaves your other devices alone.
+   If the library still could not finish (offline, server error), drop the saved login ourselves, or
+   the next launch would sign you straight back in. */
+async function endSession(client) {
+  if (!client) return;
+  let failed = false;
+  // An expired login with no signal is retried for up to 30 seconds first: too long to leave it saved.
+  const slow = new Promise(res => setTimeout(() => res({ error: true }), 1000));
+  try { const r = await Promise.race([client.auth.signOut({ scope: 'local' }), slow]); failed = !!(r && r.error); } catch (_) { failed = true; }
+  if (failed) { try { localStorage.removeItem('sb-' + new URL(SUPA_URL).hostname.split('.')[0] + '-auth-token'); } catch (_) {} }
+}
 
 /* ---------- Web Push nudges ----------
    The buddy reaches you outside the app: at your nudge hour on a day you have not logged, the
@@ -24731,6 +24772,7 @@ function App() {
 
   useEffect(() => {
     if (DEMO) { setSession({ user: { id: 'demo', email: 'demo@macrosaurus.app' } }); return; }
+    if (AUTH_LINK_NOTICE) { try { window.history.replaceState({}, '', window.location.pathname + window.location.search); } catch (_) {} }
     if (!supa) { setSession(null); return; }
     supa.auth.getSession().then(function (r) { const ss = r.data.session || null; setSession(ss); if (ss && ss.user) window.MIDENTIFY && MIDENTIFY(ss.user.id); });
     const sub = supa.auth.onAuthStateChange(function (e, s) { if (e === 'PASSWORD_RECOVERY') setRecovering(true); setSession(s || null); if (!s) setDb(null); if (s && s.user) { window.MIDENTIFY && MIDENTIFY(s.user.id); } else { window.MRESET && MRESET(); } });
@@ -25439,7 +25481,13 @@ function App() {
     update(d => { d.saved_meals = (d.saved_meals || []).concat([{ id: Store.uid(), name: recipe.title, items: items, created_at: Date.now() }]); });
     showToast('Saved ' + recipe.title + ' as a meal you can quick-log');
   }
-  async function signOut() { if (supa) await supa.auth.signOut(); setDb(null); setView('dashboard'); }
+  // Signing out never waits on the network. supabase-js hands back an error and KEEPS the session when
+  // its server call fails, so waiting for it left you on "Digging up your data" with the login still
+  // saved. The screen changes first, then endSession clears this device whatever the server says.
+  async function signOut() {
+    setSession(null); setDb(null); setAuthMode('login'); setView('dashboard');
+    if (!DEMO) await endSession(supa);
+  }
   /* Reset, itemised (ResetScreen). `keep` says which groups survive, exactly as a fresh start does,
      and the surgery is Store.freshStart for both: one code path, one field list, one watermark the
      merge understands. That last part is the point. The old reset handed back defaultState under a
@@ -25503,8 +25551,8 @@ function App() {
     // Server-side function verifies the caller's own JWT, then deletes their data + auth record.
     const r = await supa.functions.invoke('delete-account');
     if (r.error) throw new Error((r.error && r.error.message) || 'Could not delete your account. Please try again.');
-    await supa.auth.signOut();
     setDb(null); setSession(null); setView('dashboard');
+    await endSession(supa);
   }
 
   // The finished onboarding draft waiting for this account, if any: this device's, or the one that
@@ -25523,7 +25571,7 @@ function App() {
   // Signed out: a device that has never had an account starts on the goal, not a sign-in form
   // (design-plans/43). One that has, or anyone who taps "I already have an account", gets log in.
   if (!session) {
-    if (authMode === 'login' || (authMode == null && hadAccountHere())) return <Auth initialMode="login" onStart={() => setAuthMode('onboard')} />;
+    if (authMode === 'login' || (authMode == null && (AUTH_LINK_NOTICE || hadAccountHere()))) return <Auth initialMode="login" notice={authMode == null ? AUTH_LINK_NOTICE : ''} onStart={() => setAuthMode('onboard')} />;
     return <Onboarding signedIn={false} offerEligible onLogin={() => setAuthMode('login')} />;
   }
   if (!db) return <Loading text="Digging up your data…" />;

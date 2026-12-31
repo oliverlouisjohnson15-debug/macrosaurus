@@ -135,11 +135,31 @@ test('the offer shows the real price, the struck list price and a live countdown
   assert.ok(r.has('1d 22h left') || r.has('1d 23h left'), 'about 47 hours left: ' + r.text);
 });
 
-test('the account screen saves the plan with one password and a way to log in', () => {
+test('the account screen saves the plan with one password and only offers an account', () => {
   const r = render(A.Auth, { save: true, draft: base({ done: true }) });
   assert.ok(r.has('Save your plan'));
-  assert.ok(r.has('Save my plan'));
-  assert.ok(r.has('Log in instead'));
+  assert.ok(r.has('Create an account'));
+  assert.ok(!r.has('Log in instead'));
   assert.ok(!r.has('Confirm password'));
   assert.ok(r.has('Show'));
+});
+
+test('signing out clears the saved login even when the server cannot be reached', async () => {
+  const saved = 'sb-wnbksotvcjqfslrttjxy-auth-token';
+  const run = async (signOut) => { A.localStorage.setItem(saved, 'x'); await A.endSession({ auth: { signOut } }); return A.localStorage.getItem(saved); };
+  assert.ok(!(await run(async () => ({ error: { message: 'offline' } }))));
+  assert.ok(!(await run(async () => { throw new Error('offline'); })));
+  assert.ok(!(await run(() => new Promise(() => {}))), 'a call that never answers');
+  // When it works, the library does its own clearing, and only this device is signed out.
+  let opts = null;
+  assert.strictEqual(await run(async (o) => { opts = o; return { error: null }; }), 'x');
+  assert.strictEqual(opts.scope, 'local');
+});
+
+test('an email link that failed says so, and an ordinary address says nothing', () => {
+  const note = A.authLinkNotice('#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid');
+  assert.match(note, /already used/);
+  assert.strictEqual(A.authLinkNotice(''), '');
+  assert.strictEqual(A.authLinkNotice('#access_token=x&type=signup'), '');
+  assert.ok(render(A.Auth, { initialMode: 'login', notice: note }).has('try logging in'));
 });
