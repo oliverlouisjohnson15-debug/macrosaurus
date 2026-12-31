@@ -6,6 +6,7 @@
   "sources": [
     "app/src/sprite-manifest.js",
     "app/src/prompts.jsx",
+    "app/src/install.jsx",
     "app/src/app.jsx",
     "app/src/camera.jsx",
     "app/src/box-talk.jsx",

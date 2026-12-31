@@ -182,6 +182,13 @@ Added 2026-12-21 with design-plans/48 (notes 04–08).
 - **Home (R7Home).** kcal left sits in the valley's sky with "eaten of" under it, the macros are a
   strip under the band, then the box, then one card with the valley, Next and Recovery.
 
+## Add to home screen (design 56)
+
+On a phone, until it's added: a full screen once a day (`InstallGate`), one `--sunk` line at the top of
+Home with no ✕ (`InstallStrip`), and a row in You. Steps are written per browser in `installSteps`;
+never show one browser's taps in another. The browser's own glyphs are drawn as the phone draws them,
+which is the one exception to the pixel icon family. It never covers a sheet or a live session.
+
 ## Page rules
 
 Added 2026-12-04 with design-plans/42 (Weekly shape is the worked example). The sections above

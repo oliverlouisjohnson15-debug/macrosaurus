@@ -1004,6 +1004,8 @@
       welcomed: !!(oa.welcomed || ob.welcomed), sawDex: !!(oa.sawDex || ob.sawDex), dismissed: !!(oa.dismissed || ob.dismissed),
       // Hatch staples once done stay done (see hatchTasks), so they OR across copies the same way.
       staples: Object.assign({}, oa.staples, ob.staples),
+      // Which kinds of device have opened it from the home screen. Each is written by its own device.
+      homeApp: Object.assign({}, oa.homeApp, ob.homeApp),
     });
 
     // Dino-fight progress has no append-only ledger, so a wholesale copy loses wins/rank earned on the
