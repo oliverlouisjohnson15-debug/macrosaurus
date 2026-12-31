@@ -49,7 +49,8 @@ with "what's for tonight" and leftovers. That was the wrong job and was replaced
 
 1. **One tap to import.** Paste and carry on. It reads in the background, several at a time.
 2. **It reads everything it can**, in order, and stops at a whole recipe: caption, voice, screen.
-3. **A guess is never hidden.** A missing amount is marked with why, and shows the calories it moves.
+3. **Gaps are filled, and never hidden.** On Premium, AI works out what's missing. Each filled figure is
+   marked and can be changed.
 4. **Every import joins the library**, credited to the creator, never to the person who added it. One
    switch on the recipe keeps it private.
 5. **Nobody reads the same video twice.** The library is checked first. A match is instant and costs
@@ -74,6 +75,36 @@ with "what's for tonight" and leftovers. That was the wrong job and was replaced
   link, so this gives away nothing it couldn't import, and it saves an AI read. (Claude's reading of
   the choice above, easy to change.)
 
+### Round 2 (31 December 2026)
+
+> can we use an image from what has been imported i think it would look a lot better - we always want to
+> credit and link to riignal feel free to use some ai to cover gaps in reciepes for premium accounts
+> only sonnet though
+
+> the ai will improve the reciepe so that it's logged correctly
+
+- **Covers lead.** The post's own cover is the picture on the library card, recipe page, cook step and
+  shopping list. The import already saves it (640 px, inlined). No cover: the pot icon on sunk paper.
+- **Always credited, always linked.** The creator's name is on every card. The recipe page says "By
+  Emily English, original on Instagram", and the cover and each cook step link to the post. If the
+  name can't be read, the link still shows, and we try for the name again.
+- **AI fills gaps on Premium only, with Sonnet** (`AI_MODEL`, never the fast model). It works out
+  missing amounts, portions, carbs, fat and calories. What the post states is kept. Each filled figure
+  says "AI filled" and can be changed.
+- **Everyone:** a missing figure says "missing", never 0. The macros are checked against the calories.
+- A filled recipe carries its fills into the library, so nobody pays for the same gap twice. (Claude's
+  choice, easy to change.)
+
+What the live shared library showed (read-only, 31 shared rows, 3 of them demo rows on example.com):
+
+- All 28 real rows have a saved cover. 16 of the 28 have no creator name.
+- 7 of the 28 have macros that can't add up to their calories. Six have carbs and fat saved as 0,
+  because a post that states only calories or protein is treated as complete. Example: a creamy salmon
+  orzo at 160 kcal a portion. This logs wrong today.
+- All 25 Instagram links carry tracking parameters. No duplicates yet.
+- Some Instagram covers have a play button baked in, and one is an empty plate, so a person can swap
+  the picture for their own.
+
 ## Saved data
 
 - `db.recipes`, `shopping_list`, `pantry`, `meal_plan` and `recipe.batch` keep their shape and read as
@@ -87,9 +118,12 @@ with "what's for tonight" and leftovers. That was the wrong job and was replaced
    account can call it, and only the app hides the results), tidy links to one form, merge duplicates, check it before any AI read, stop
    a later edit replacing a good recipe, search ingredients.
 2. Import in the background, with "Just in", guesses marked, and sharing once calories are known.
-3. Cook home and recipe page.
-4. Cook along, with logging at the end.
-5. Shopping list worked out from recipes.
-6. Recipe websites as a fourth source.
+3. Gaps: stop saving a missing macro as 0, add the calorie check, fill with Sonnet on Premium, and offer
+   to repair recipes already saved. Remove the demo rows from the live library (needs Olly's go-ahead).
+4. Cook home and recipe page, with covers and credit.
+5. Cook along, with logging at the end.
+6. Shopping list worked out from recipes.
+7. Recipe websites as a fourth source.
 
-Server changes go live only with Olly's go-ahead. Recipes, creators and figures on the canvas are made up.
+Server changes go live only with Olly's go-ahead. The canvas uses real recipes from the shared
+library, with covers and links. Cooking times, the filled figures, the chilli and the traybake are made up.
