@@ -2374,6 +2374,14 @@ function SaleCard() {
 // changes network mid-request is the usual way) leaves the caller awaiting forever, which is how a
 // batch of screenshots ends up stuck on "reading 4 of 5" with nothing to press. Opt-in rather than
 // global, because a caller that has no way to recover is better off waiting than failing.
+const NET_ERROR_TEXT = 'Could not reach Macrosaurus. Check your connection and try again.';
+const NET_ERROR_RE = /failed to fetch|load failed|networkerror|network request failed/i;
+// What the login screen says when a request fails. Supabase hands a dropped request back as the browser's own
+// "Failed to fetch". Everything else it says is already written for people, so it passes through.
+function authErrorText(e) {
+  const m = String((e && e.message) || '').trim();
+  return NET_ERROR_RE.test(m) ? NET_ERROR_TEXT : (m || 'Something went wrong. Try again.');
+}
 // What to put on screen when an AI call fails. The raw error is for the logs: a dropped connection
 // reads "Failed to fetch" and a garbled reply reads "Unexpected token", and neither tells anyone what
 // to do next. Messages the app or the proxy wrote for people (sign in, free limit, a link that has no
@@ -2381,7 +2389,7 @@ function SaleCard() {
 function aiErrorText(e, fallback) {
   const m = String((e && ((e.aiError && e.aiError.message) || e.message)) || '').trim();
   if (e && e.timedOut) return 'That took too long to come back. Try again.';
-  if ((e && e.name === 'TypeError') || /failed to fetch|load failed|networkerror|network request failed/i.test(m)) return 'Could not reach Macrosaurus. Check your connection and try again.';
+  if ((e && e.name === 'TypeError') || NET_ERROR_RE.test(m)) return NET_ERROR_TEXT;
   if (!m || /json|unexpected (token|end)|is not valid|undefined|cannot read|^ai error$/i.test(m)) return fallback || 'Something went wrong. Try again.';
   return m.charAt(0).toUpperCase() + m.slice(1);
 }
@@ -6111,7 +6119,7 @@ function Auth({ save, draft, onStart, initialMode } = {}) {
     try { const r = await supa.auth.resend({ type: 'signup', email, options: { emailRedirectTo: window.location.origin } }); if (r.error) throw r.error; setMsg('Confirmation email sent again to ' + email + '. Give it a minute, and check your spam/junk folder - Hotmail and Outlook often file it there.'); }
     // An already-confirmed address can't be "resent" a signup link; Supabase errors instead of
     // sending. Don't leave the user waiting on an email that will never come - point them at login.
-    catch (e) { const m = e.message || ''; if (/already|confirm|registered/i.test(m)) { setNeedsConfirm(false); setMode('login'); setExisting(true); setMsg('This email is already confirmed - just log in below. Forgotten your password? Reset it with the link under the button.'); } else setMsg(m); }
+    catch (e) { const m = e.message || ''; if (/already|confirm|registered/i.test(m)) { setNeedsConfirm(false); setMode('login'); setExisting(true); setMsg('This email is already confirmed - just log in below. Forgotten your password? Reset it with the link under the button.'); } else setMsg(authErrorText(e)); }
     setBusy(false);
   }
   async function submit() {
@@ -6122,7 +6130,7 @@ function Auth({ save, draft, onStart, initialMode } = {}) {
       if (!email) { setMsg('Enter your email and we\'ll send a reset link.'); return; }
       setBusy(true); setMsg('');
       try { const r = await supa.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin }); if (r.error) throw r.error; setMsg('If an account exists for ' + email + ", we've emailed a link to reset your password. It can take a minute to arrive."); }
-      catch (e) { setMsg(e.message); }
+      catch (e) { setMsg(authErrorText(e)); }
       setBusy(false); return;
     }
     if (!email || !pw) { setMsg('Enter your email and a password.'); return; }
@@ -6159,7 +6167,7 @@ function Auth({ save, draft, onStart, initialMode } = {}) {
       if (mode === 'signup' && (e.code === 'over_email_send_rate_limit' || /security purposes|rate limit/i.test(m))) { setNeedsConfirm(true); setSentTo(email.trim()); setMsg(''); }
       else if (/confirm/i.test(m)) { setNeedsConfirm(true); setMsg('Your email isn\'t confirmed yet - check your inbox (and junk folder) for the link, or resend it below.'); }
       else if (mode === 'login' && /invalid login credentials/i.test(m)) { setLoginFailed(true); setMsg('That email and password don\'t match. If you\'ve forgotten your password, reset it with the link below.'); }
-      else setMsg(m);
+      else setMsg(authErrorText(e));
     }
     setBusy(false);
   }
@@ -25315,7 +25323,9 @@ function App() {
     update(d => { d.saved_meals = (d.saved_meals || []).concat([{ id: Store.uid(), name: recipe.title, items: items, created_at: Date.now() }]); });
     showToast('Saved ' + recipe.title + ' as a meal you can quick-log');
   }
-  async function signOut() { if (supa) await supa.auth.signOut(); setDb(null); setView('dashboard'); }
+  // This device only. Supabase's default is every device, so signing out on a laptop used to log the
+  // phone out too, the next time its session came up for renewal.
+  async function signOut() { if (supa) await supa.auth.signOut({ scope: 'local' }); setDb(null); setView('dashboard'); }
   /* Reset, itemised (ResetScreen). `keep` says which groups survive, exactly as a fresh start does,
      and the surgery is Store.freshStart for both: one code path, one field list, one watermark the
      merge understands. That last part is the point. The old reset handed back defaultState under a
