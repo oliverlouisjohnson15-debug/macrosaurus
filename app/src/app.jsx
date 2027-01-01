@@ -18303,13 +18303,18 @@ function useCaptureCamera(videoRef) {
   const [zooms, setZooms] = useState(null); const [zoomed, setZoomed] = useState(false);   // { from, to } where the lens allows 2x
   const focus = useRef(false);
   const trackRef = useRef(null);
+  const [tries, setTries] = useState(0);        // each "Try again" asks the phone afresh
+  const [asking, setAsking] = useState(false);  // the phone's own Allow box is probably up
   useEffect(() => {
     let stream, stopped = false;
+    const wait = setTimeout(() => setAsking(true), 1200);
     (async () => {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setErr('nocam'); return; }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { clearTimeout(wait); setErr('nocam'); return; }
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+        clearTimeout(wait);
         if (stopped) { stream.getTracks().forEach(t => t.stop()); return; }
+        setAsking(false);
         const track = stream.getVideoTracks()[0]; trackRef.current = track;
         try {
           const caps = (track && track.getCapabilities) ? track.getCapabilities() : {};
@@ -18319,17 +18324,32 @@ function useCaptureCamera(videoRef) {
           if (focus.current) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
         } catch (_) { /* constraints unsupported - the default focus still works */ }
         videoRef.current.srcObject = stream; await videoRef.current.play(); setReady(true);
-      } catch (e) { setErr('blocked'); }
+      } catch (e) {
+        clearTimeout(wait);
+        if (stopped) return;
+        // Once there is a stream the permission was given, so a failure after that is never "blocked".
+        const why = stream ? 'failed' : cameraErrKind(e);
+        if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; trackRef.current = null; }
+        setAsking(false); setErr(why);
+      }
     })();
-    return () => { stopped = true; if (stream) stream.getTracks().forEach(t => t.stop()); };
-  }, []);
+    return () => { stopped = true; clearTimeout(wait); if (stream) stream.getTracks().forEach(t => t.stop()); };
+  }, [tries]);
+  const retry = () => { setErr(''); setReady(false); setAsking(false); setTries(n => n + 1); };
+  // Back from the settings: try by itself, so turning the camera on is the last thing they have to do.
+  useEffect(() => {
+    if (err !== 'blocked' && err !== 'failed') return;
+    const back = () => { if (document.visibilityState === 'visible') retry(); };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, [err]);
   // Constraints replace each other, so the light, the zoom and the focus are always sent together.
   const apply = async (light, zoom) => {
     const t = trackRef.current; if (!t) return;
     const c = {}; if (focus.current) c.focusMode = 'continuous'; if (hasTorch) c.torch = light; if (zooms) c.zoom = zoom ? zooms.to : zooms.from;
     try { await t.applyConstraints({ advanced: [c] }); setTorch(light); setZoomed(zoom); } catch (_) {}
   };
-  return { err, ready, hasTorch, torch, toggleTorch: () => apply(!torch, zoomed), canZoom: !!zooms, zoomed, toggleZoom: () => apply(torch, !zoomed) };
+  return { err, ready, asking, tries, retry, hasTorch, torch, toggleTorch: () => apply(!torch, zoomed), canZoom: !!zooms, zoomed, toggleZoom: () => apply(torch, !zoomed) };
 }
 // Is a label OCR result reliable enough to trust the cheap fast model, or should we escalate to the
 // strong model? We escalate when the AI estimated a macro, when numbers are missing, or when the

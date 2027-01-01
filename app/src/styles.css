@@ -1102,6 +1102,9 @@ body:has(.ms-a:not(.ms-side *), button[style*="background: var(--accent)"]:not(:
 .cam-bar { flex: none; display: flex; align-items: center; padding: env(safe-area-inset-top) 6px 0; min-height: calc(56px + env(safe-area-inset-top)); background: var(--header); color: #ffffff; border-bottom: 3px solid var(--border); }
 .cam-ic { width: 44px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; color: #ffffff; }
 .cam-view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #17131f; display: flex; align-items: center; justify-content: center; }
+.cam-steps { position: relative; width: 100%; max-width: 420px; max-height: 100%; overflow-y: auto; margin: 0 auto; padding: 18px 24px; display: flex; flex-direction: column; gap: 20px; list-style: none; color: #ffffff; font-size: 17px; line-height: 1.35; font-weight: 500; }
+.cam-steps li { display: flex; align-items: flex-start; gap: 14px; }
+.cam-steps .num { flex: none; width: 22px; color: #FFD05E; font-size: 20px; line-height: 23px; }
 .cam-deck { flex: none; border-top: 3px solid var(--border); padding: 18px 18px calc(18px + env(safe-area-inset-bottom)); }
 .cam-deck-in { max-width: 420px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
 .cam-say { display: flex; align-items: center; gap: 12px; min-height: 76px; padding: 10px 14px; background: var(--card); box-shadow: 0 -2px 0 0 var(--border), 0 2px 0 0 var(--border), -2px 0 0 0 var(--border), 2px 0 0 0 var(--border); }

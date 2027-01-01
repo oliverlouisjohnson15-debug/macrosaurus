@@ -212,3 +212,39 @@ test('2x is offered only where the lens can double what it shows', () => {
   assert.strictEqual(z({ zoom: { min: 1, max: 1.5 } }, { zoom: 1 }), null);
   assert.strictEqual(z({}, {}), null);
 });
+
+/* ---- when there is no picture ---- */
+const IOS = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ';
+const AND = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) ';
+test('a refused camera gets the steps for the browser it was refused in', () => {
+  const s = (ua, err = 'blocked', tries = 0, x) => (A.cameraSteps(Object.assign({ ua, touch: 5 }, x), err, tries) || []).join(' ');
+  assert.match(s(IOS + 'CriOS/140.0 Mobile/15E148 Safari/604.1'), /search for Chrome\. Turn Camera on/);
+  assert.match(s(IOS + 'GSA/380.0 Mobile/15E148 Safari/604.1'), /search for Google\./);
+  assert.match(s(IOS + 'Version/18.6 Mobile/15E148 Safari/604.1'), /search for Safari\. Tap Camera and choose Allow/);
+  assert.match(s(IOS + 'Mobile/15E148 Instagram 300', 'nocam'), /Open Safari\. Go to macrosaurus\.com/);
+  assert.match(s(AND + 'Chrome/140.0 Mobile Safari/537.36'), /beside the web address/);
+  assert.match(s(AND + 'Chrome/140.0 Mobile Safari/537.36', 'blocked', 0, { standalone: true }), /Hold the Macrosaurus icon/);
+  assert.match(s(IOS + 'CriOS/140.0 Mobile/15E148 Safari/604.1', 'blocked', 1), /Close Macrosaurus fully/, 'a second refusal needs a fresh start');
+  assert.strictEqual(s(IOS + 'CriOS/140.0 Mobile/15E148 Safari/604.1', 'failed'), '', 'a camera in use is not a settings problem');
+});
+
+test('Try again, or coming back from the settings, asks for the camera again', async () => {
+  const had = Object.getOwnPropertyDescriptor(A.navigator, 'mediaDevices'); let asked = 0, name = 'NotAllowedError';
+  Object.defineProperty(A.navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => { asked++; throw Object.assign(new Error('no'), { name }); } } });
+  let r;
+  try {
+    r = mount(A.LabelScanner, { onCapture() {}, onClose() {}, aiLeft: 3 });
+    await settle();
+    assert.ok(r.has('how to turn the camera on') && r.has('Upload') && asked === 1);
+    await React.act(async () => { r.click('Try again'); }); await settle();
+    assert.strictEqual(asked, 2);
+    Object.defineProperty(A.document, 'visibilityState', { configurable: true, value: 'visible' });
+    name = 'NotReadableError';
+    await React.act(async () => { A.document.dispatchEvent(new A.Event('visibilitychange')); }); await settle();
+    assert.strictEqual(asked, 3);
+    assert.ok(r.has('Another app may be using it') && !r.has('turn the camera on'));
+  } finally {
+    if (r) r.unmount(); delete A.document.visibilityState;
+    if (had) Object.defineProperty(A.navigator, 'mediaDevices', had); else delete A.navigator.mediaDevices;
+  }
+});
