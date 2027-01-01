@@ -33,6 +33,38 @@ function CamInput({ upload, multiple }) {
   return <input type="file" accept="image/*" multiple={!!multiple} className="sr-only" aria-label="Upload a photo"
     onChange={e => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) upload(fs); }} />;
 }
+/* WHY THERE IS NO PICTURE. 'blocked' was refused (by the person, the browser or the phone), 'nocam' has
+   no camera to give, 'failed' is anything else: another app holding it, or a start that didn't take. */
+function cameraErrKind(e) {
+  const n = (e && e.name) || '';
+  if (n === 'NotAllowedError' || n === 'SecurityError' || n === 'PermissionDeniedError') return 'blocked';
+  if (n === 'NotFoundError' || n === 'DevicesNotFoundError') return 'nocam';
+  return 'failed';
+}
+/* The taps that turn the camera on, for the browser they are in. Pure, like installWay. A page can't open
+   the phone's settings or ask past a refusal, so the steps have to be right. Settings moved on iOS 18,
+   so they are searched for rather than walked to. null when there is nothing to change. */
+function cameraSteps(env, err, tries) {
+  if (err !== 'blocked' && err !== 'nocam') return null;
+  const ua = env.ua || '', { os, way } = installWay(env), ios = os === 'iphone' || os === 'ipad';
+  const google = /GSA\//i.test(ua);
+  // Inside another app (Instagram, Facebook) the camera is that app's to refuse.
+  if (way === 'inapp' && !google) return ['Open ' + (ios ? 'Safari' : 'Chrome') + '.', 'Go to macrosaurus.com.', 'Open the camera and tap Allow.'];
+  if (err === 'nocam') return null;
+  const last = tries > 0 ? 'Close Macrosaurus fully, then open it again.' : 'Come back and tap Try again.';
+  if (ios) {
+    const name = google ? 'Google' : /CriOS/i.test(ua) ? 'Chrome' : /FxiOS/i.test(ua) ? 'Firefox' : /EdgiOS/i.test(ua) ? 'Edge'
+      : /DuckDuckGo/i.test(ua) ? 'DuckDuckGo' : way === 'ios-other' ? 'your browser' : 'Safari';
+    return ['Open your ' + (os === 'ipad' ? 'iPad' : 'iPhone') + '\u2019s Settings and search for ' + name + '.',
+      name === 'Safari' ? 'Tap Camera and choose Allow.' : 'Turn Camera on.', last];
+  }
+  if (os === 'android' && google) return ['Open your phone\u2019s Settings, then Apps, then Google.', 'Tap Permissions and allow Camera.', last];
+  if (os === 'android' && env.standalone) return ['Hold the Macrosaurus icon and tap App info.', 'Tap Permissions and allow Camera.', last];
+  return ['Tap the icon beside the web address.', 'Open Permissions and allow Camera.', last];
+}
+function cameraEnv() {
+  return { ua: navigator.userAgent, platform: navigator.platform, touch: navigator.maxTouchPoints || 0, standalone: isStandalonePWA() };
+}
 /* title, line   the bar and what the buddy says while it waits
    frame         'full' | 'tall' (a label) | 'wide' (a barcode)
    onPhotos      gets the files; leave it out and the shutter only reads barcodes
@@ -49,7 +81,7 @@ function CamInput({ upload, multiple }) {
 function CameraScreen({ buddy, title, line, frame = 'full', onPhotos, onBarcode, steady = 1, onSearch, alt, onClose, reading, onCancelRead, note, ask, ignore, zoom, aiLeft, foot, tip, multiple, fileName = 'photo.jpg' }) {
   useBackClose(reading && onCancelRead ? onCancelRead : onClose);
   const videoRef = useRef(null); const viewRef = useRef(null);
-  const { err, ready, hasTorch, torch, toggleTorch, canZoom, zoomed, toggleZoom } = useCaptureCamera(videoRef);
+  const { err, ready, asking, tries, retry, hasTorch, torch, toggleTorch, canZoom, zoomed, toggleZoom } = useCaptureCamera(videoRef);
   const [holding, setHolding] = useState(false);   // letting autofocus settle
   const [blur, setBlur] = useState(null);          // a soft shot awaiting retake or use
   const [still, setStill] = useState(null);        // the shot being read
@@ -142,9 +174,14 @@ function CameraScreen({ buddy, title, line, frame = 'full', onPhotos, onBarcode,
   };
   const retake = () => { setBlur(null); setStill(null); };
 
+  const steps = err ? cameraSteps(cameraEnv(), err, tries) : null;
+  const again = err === 'blocked' || err === 'failed';
+  const way = again ? 'cam-btn' : 'cam-btn gold';   // one gold button: Try again, when that can work
   const says = reading ? reading : ask ? ask.line : blur ? 'That came out blurry. Shall we try again?'
-    : err ? (onPhotos ? (err === 'blocked' ? 'I can\u2019t see! Turn the camera on in your settings, or upload a photo.' : 'There\u2019s no camera here. Upload a photo instead.')
-      : 'I can\u2019t see! Turn the camera on in your settings, or try another way.')
+    : err === 'failed' ? 'The camera didn\u2019t start. Another app may be using it.'
+    : err ? (steps ? (err === 'blocked' ? 'I can\u2019t see! Here\u2019s how to turn the camera on.' : 'This app won\u2019t lend me its camera. Here\u2019s the way round.')
+      : onPhotos ? 'There\u2019s no camera here. Upload a photo instead.' : 'There\u2019s no camera here. Try another way.')
+    : asking && !ready ? 'Tap Allow if your phone asks, so I can see.'
     : holding ? 'Hold still\u2026' : miss || note || (none ? (reads ? 'Barcodes are still free. Photos come back on the 1st.' : 'You\u2019re out of free photos until the 1st.') : line);
   const cost = foot || (!onPhotos ? (reads ? 'Barcodes are free.' : null) : aiLeft == null ? null
     : <><span className="num text-[14px]" style={{ color: 'var(--text)' }}>{aiLeft}</span>{' free AI ' + (aiLeft === 1 ? 'log' : 'logs') + ' left.' + (reads && !none ? ' Barcodes are free.' : '')}</>);
@@ -155,10 +192,11 @@ function CameraScreen({ buddy, title, line, frame = 'full', onPhotos, onBarcode,
   else if (ask) controls = <>{ask.other && <button type="button" className="cam-btn" onClick={ask.other.onClick}>{ask.other.label}</button>}<button type="button" className="cam-btn gold" onClick={ask.main.onClick}>{ask.main.label}</button></>;
   else if (blur) controls = <><button type="button" className="cam-btn" onClick={() => use([blur])}>Use it anyway</button><button type="button" className="cam-btn gold" onClick={retake}>Retake</button></>;
   else if (err) controls = <>
-    {upload && !none ? <label className="cam-btn gold">Upload a photo<CamInput upload={upload} multiple={multiple} /></label>
-      : none ? <button type="button" className="cam-btn gold" onClick={upsell}>Go unlimited</button>
-      : alt ? <button type="button" className="cam-btn gold" onClick={alt.onClick}>{alt.label}</button>
-      : <button type="button" className="cam-btn gold" onClick={onClose}>Go back</button>}
+    {upload && !none ? <label className={way}>{again ? 'Upload' : 'Upload a photo'}<CamInput upload={upload} multiple={multiple} /></label>
+      : none ? <button type="button" className={way} onClick={upsell}>Go unlimited</button>
+      : alt ? <button type="button" className={way} onClick={alt.onClick}>{alt.label}</button>
+      : !again ? <button type="button" className={way} onClick={onClose}>Go back</button> : null}
+    {again && <button type="button" className="cam-btn gold" onClick={retry}>Try again</button>}
     {onSearch && right}</>;
   else controls = <div className="cam-trio">{left}
     <button type="button" className={'cam-shutter' + (none ? ' off' : '')} onClick={shoot} disabled={!ready || holding}
@@ -175,7 +213,8 @@ function CameraScreen({ buddy, title, line, frame = 'full', onPhotos, onBarcode,
       <div ref={viewRef} className="cam-view">
         <video ref={videoRef} playsInline muted className="absolute inset-0 w-full h-full object-cover" />
         {still && <img src={still} alt="" className="absolute inset-0 w-full h-full object-cover" />}
-        {err && !still && <Icon.cam width="96" height="96" style={{ color: '#8d86a0' }} />}
+        {err && !still && (steps ? <ol className="cam-steps">{steps.map((t, i) => <li key={i}><span className="num" aria-hidden="true">{i + 1}</span><span>{t}</span></li>)}</ol>
+          : <Icon.cam width="96" height="96" style={{ color: '#8d86a0' }} />)}
         {!err && ready && !blur && !ask && !(reading && still) && <CamFrame shape={frame} box={at} />}
         {zoom && canZoom && ready && !hold && !blur && <button type="button" onClick={toggleZoom} aria-label="Zoom in 2 times" aria-pressed={zoomed} className="cam-zoom">2x</button>}
         {reading && <div className="cam-pips" aria-hidden="true">{[0, 1, 2, 3, 4, 5, 6, 7].map(k => <i key={k} style={{ animationDelay: (k * 0.14) + 's' }} />)}</div>}
