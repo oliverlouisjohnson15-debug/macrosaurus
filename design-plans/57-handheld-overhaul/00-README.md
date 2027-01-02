@@ -23,10 +23,12 @@ Mockup: the "Macrosaurus, handheld overhaul" design canvas. Nothing here is buil
 | The goal forecast starts from the saved profile weight, so it says 12 weeks where the trend gives 10 | `projectGoal`, and the `Game.goalETA` call in the Goal page | Both start from the trend weight, and fall back to the profile weight only before the first weigh-in | Step 1, shown on Goal and Progress |
 
 ## Build order
+0. **The setup safety fixes** in `02-first-run.md`. Small, and can ship on the current look.
 1. **Figures first.** `figures(db)`, the verdict wording and the forecast, each pinned by tests. No new
    look yet, so a wrong number can't hide behind a new page.
 2. **Tokens and parts.** Page titles, frames, buttons, meters, both themes. Update `DESIGN.md`.
-3. **Home.** The valley opens the page, Chompers stands on the readout, one suggestion to log.
+3. **First run and Home, together.** See `02-first-run.md`. Brought forward for January: they share the
+   scene, the readout and the first log. Home: the valley opens the page, Chompers stands on the readout, one suggestion to log.
 4. **Progress.** Trends and Plan, in question order.
 5. **The valley page.** New art, seven arrivals, look ahead.
 6. **Food, Train, Cook, Check-in, You.** Then the awkward days: first day, over, back after a gap, large text.
@@ -38,4 +40,4 @@ Mockup: the "Macrosaurus, handheld overhaul" design canvas. Nothing here is buil
 - Reduced motion gets the end state at once. The number is real text throughout.
 - "Dinner next" stays above the fold on a 390 × 844 phone.
 
-Previews: `home.png`, `progress.png`, `valley.png`.
+Previews: `first-run.png`, `home.png`, `progress.png`, `valley.png`.
