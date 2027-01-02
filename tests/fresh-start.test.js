@@ -488,3 +488,38 @@ test('the legacy bare-timestamp mark carries no line, so it floors nothing', () 
   const s = livedIn(); s._soft = 5000;
   assert.strictEqual(Store.migrate(JSON.parse(JSON.stringify(s))).log_entries.length, 5);
 });
+
+/* ---- the plan set up after a fresh start is the one in force, and stays in force ----
+   Reported on 2 Jan 2027: a fresh start was run on a day that already had a target of its own. Setup
+   saved the new plan, and the next sync unioned the replaced targets back in AFTER it. The last target
+   is the one in force, so the old calories were back and the reset looked as if it had done nothing. */
+
+const inForce = (s) => s.targets[s.targets.length - 1];
+function setUpAgain(s, kcal) { // what saveProfile does when the wizard is finished
+  const n = JSON.parse(JSON.stringify(s));
+  Store.setTargetFrom(n, { id: 'wizard', kcal, source: 'formula' }, TODAY);
+  n.onboarding.needsSetup = false; n._rev = 6000;
+  return n;
+}
+
+test('a target already set today does not come back over the new plan at the next sync', () => {
+  const before = livedIn();
+  before.targets.push({ id: 'old-today', effective_date: TODAY, kcal: 2758, source: 'manual' });
+  const reset = run(before, KEEP_ALL);
+  const done = setUpAgain(reset, 2322);
+  // The cloud may hold the copy from before the reset, or the one from between reset and setup.
+  [before, reset, Store.mergeStates(reset, before)].forEach(cloud => {
+    [Store.mergeStates(done, cloud), Store.mergeStates(cloud, done)].forEach(m => {
+      assert.strictEqual(inForce(m).id, 'wizard');
+      assert.deepStrictEqual(m.targets.filter(t => t.effective_date === TODAY).map(t => t.id), ['wizard']);
+      assert.ok(m.targets.some(t => t.id === 't0'), 'past targets still score past days');
+    });
+  });
+});
+
+test('finishing setup goes through the shared helper and stamps a newer revision', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../app/src/app.jsx'), 'utf8');
+  const body = src.slice(src.indexOf('function saveProfile('), src.indexOf('function applyOnboarding('));
+  assert.match(body, /Store\.setTargetFrom\(n, t, today\)/);
+  assert.match(body, /n\._rev = Date\.now\(\)/);
+});

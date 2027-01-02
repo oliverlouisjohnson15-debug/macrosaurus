@@ -25120,8 +25120,9 @@ function App() {
       const t = E.computeInitialTargets(withActivity(profile)); t.id = Store.uid(); t.effective_date = today;
       // Today can only have ONE target in force. A fresh start writes a fallback anchor before handing
       // over to this wizard (so bailing out still leaves a usable plan), and pushing on top of it would
-      // leave two entries dated today with only their order deciding which wins.
-      n.targets = (n.targets || []).filter(x => x && x.effective_date && x.effective_date < today).concat([t]);
+      // leave two entries dated today with only their order deciding which wins. The helper also
+      // tombstones what it replaces, or the next sync puts the old target back on top.
+      Store.setTargetFrom(n, t, today);
       if (o.syncWeighIn && profile.weightKg > 0) {
         const kg = +(+profile.weightKg).toFixed(2);
         const ex = n.weight_entries.find(x => x.date === today);
@@ -25135,6 +25136,7 @@ function App() {
       // Explicitly false, never deleted: mergeStates layers newer over older, so a removed key would
       // let a stale device's `true` survive and put the user back through setup they have just done.
       n.onboarding = Object.assign({}, n.onboarding, { needsSetup: false });
+      n._rev = Date.now(); // or a device still on the reset's copy ties with this one and can win
       if (session) { localSave(session.user.id, n); cloudSave(session.user.id, n); } return n;
     });
     setFresh(false);

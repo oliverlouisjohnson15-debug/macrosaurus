@@ -518,6 +518,20 @@
     return out;
   }
 
+  // Put `t` in force from `today`, replacing any target already dated today or later. The replaced ones
+  // are tombstoned, not just dropped: targets are unioned by id in mergeStates, so a target that is
+  // only missing comes straight back from the cloud copy at the next sync, and lands AFTER the new one.
+  // The last target is the one in force, so the plan just set up was being undone by the one it replaced.
+  function setTargetFrom(s, t, today) {
+    var now = Date.now();
+    s.deleted = s.deleted || {};
+    s.targets = (s.targets || []).filter(function (x) {
+      if (x && x.effective_date && x.effective_date < today) return true;
+      if (x && x.id != null && x.id !== t.id) s.deleted[x.id] = now;
+      return false;
+    }).concat([Object.assign(t, { effective_date: today })]);
+  }
+
   function freshStart(state, opts) {
     var o = opts || {};
     var keep = o.keep || {};
@@ -579,7 +593,7 @@
       t.source = t.source || 'fresh-start';
       // Appended, never substituted: a kept history is what lets every day already eaten keep the
       // bar it was actually set. When the history went, this is simply the first entry of the new one.
-      s.targets = (s.targets || []).filter(function (x) { return x && x.effective_date && x.effective_date < today; }).concat([t]);
+      setTargetFrom(s, t, today);
     }
 
     // The watermark, the narrower counterpart to _wipe. Without it the very next merge from a device
@@ -915,6 +929,7 @@
     out.shopping_list  = alive(out.shopping_list);
     out.meal_plan      = alive(out.meal_plan);
     out.week_plans     = alive(out.week_plans);
+    out.targets        = alive(out.targets); // replaced by a fresh start or setup (setTargetFrom)
     out.training.blocks = alive(out.training.blocks);
     out.training.logs   = alive(out.training.logs);
     // A movement folded into another is tombstoned, or the older copy's list would put it back.
@@ -1054,6 +1069,7 @@
     save: save,
     reset: reset,
     freshStart: freshStart,
+    setTargetFrom: setTargetFrom,
     FRESH_PARTS: FRESH_PARTS,
     FRESH_GROUPS: FRESH_GROUPS,
     RESET_GROUPS: RESET_GROUPS,
