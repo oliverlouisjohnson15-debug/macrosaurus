@@ -7,11 +7,13 @@ give Home more wow, and **tie the fixes into the overhaul** rather than shipping
 Mockup: the "Macrosaurus, handheld overhaul" design canvas. Nothing here is built yet.
 
 ## The model
-1. Playful frame, serious numbers. Pixel type is for the ribbon, the big number and the main button.
+1. Playful frame, serious numbers. Pixel type is for the page title, the big number and the main button.
 2. One heavy frame a page, one gold button a page.
 3. Every figure has one source, and every target opens its working.
 4. Losing faster than planned is never praised. Over target is never a warning.
 5. Only logging moves the valley. Green never goes away.
+6. No top bar. Home and the valley wear their title on the sky; every other page has a plain title on
+   the paper, with settings at the right and Back at the left.
 
 ## Three fixes, built in
 | What's wrong today | Where | What the overhaul does | Lands in |
@@ -23,7 +25,7 @@ Mockup: the "Macrosaurus, handheld overhaul" design canvas. Nothing here is buil
 ## Build order
 1. **Figures first.** `figures(db)`, the verdict wording and the forecast, each pinned by tests. No new
    look yet, so a wrong number can't hide behind a new page.
-2. **Tokens and parts.** Ribbon, frames, buttons, meters, both themes. Update `DESIGN.md`.
+2. **Tokens and parts.** Page titles, frames, buttons, meters, both themes. Update `DESIGN.md`.
 3. **Home.** The valley opens the page, Chompers stands on the readout, one suggestion to log.
 4. **Progress.** Trends and Plan, in question order.
 5. **The valley page.** New art, seven arrivals, look ahead.
